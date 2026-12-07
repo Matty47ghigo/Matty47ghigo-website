@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useGoogleLogin, GoogleLogin } from "@react-oauth/google";
 import {
   Briefcase,
+  Coffee,
   Code,
   Terminal,
   MessageSquare,
@@ -25,7 +26,7 @@ import {
 import axios from "axios";
 import { Link } from "react-router-dom";
 import logo from "../assets/logo.png";
-import profileAbout from "../assets/profile-about.jpg";
+import profileAbout from "../assets/profile-about.webp";
 
 const Home = () => {
   const [showAccessMenu, setShowAccessMenu] = React.useState(false);
@@ -134,47 +135,101 @@ const Home = () => {
 
   const experience = [
     {
+      company: "Auser Savona",
+      role: "Segretario (tirocinio)",
+      location: "Savona (SV)",
+      period: "07/2026 - 08/2026",
+      icon: <Briefcase size={20} />,
+      desc: "Supporto alla segreteria e all'organizzazione dei trasporti dei volontari.",
+      details: [
+        "Sistemazione dei trasporti dei volontari su documenti Excel",
+        "Smistamento delle e-mail",
+        "Cura e rinvaso delle piante grasse nelle serre dei Giardini Robert Baden Powell, con Isforcoop",
+      ],
+    },
+    {
       company: "Antico Borgo",
-      role: "Stagista Bar",
-      period: "11/2025 - Attuale",
-      icon: <Globe size={20} />,
-      desc: "Gestione del servizio al banco e supporto alla clientela in ambiente dinamico.",
+      role: "Barista (stage formativo)",
+      location: "Carcare (SV)",
+      period: "11/2025 - 06/2026",
+      icon: <Coffee size={20} />,
+      desc: "Servizio al banco e in sala, con preparazione di cibi e bevande.",
+      details: [
+        "Preparazione di cibi e bevande",
+        "Servizio e pulizia dei tavoli, servizio al banco",
+        "Rapporti con i clienti e i colleghi, stoccaggio e rifornimento prodotti",
+      ],
     },
     {
       company: "Salesiani Don Bosco",
-      role: "Animatore Volontario",
+      role: "Animatore socioeducativo (volontariato)",
+      location: "Cuneo (CN)",
       period: "10/2025 - Attuale",
       icon: <MessageSquare size={20} />,
-      desc: "Coordinamento di attività educative e ricreative per ragazzi.",
+      desc: "Animazione e accompagnamento di bambini e ragazzi in attività educative.",
+      details: [
+        "Accoglienza dei bambini e dei ragazzi",
+        "Creazione e organizzazione di attività ludico-educative",
+        "Lavoro in team",
+      ],
     },
     {
       company: "Isforcoop",
-      role: "Barista (Laboratorio)",
-      period: "02/2025 - Attuale",
-      icon: <Briefcase size={20} />,
-      desc: "Formazione pratica avanzata in tecniche di caffetteria e servizio.",
+      role: "Barista - laboratorio di caffetteria",
+      location: "Savona (SV)",
+      period: "02/2025 - 06/2026",
+      icon: <Coffee size={20} />,
+      desc: "Formazione pratica in caffetteria, con gestione della cassa e del banco.",
+      details: [
+        "Preparazione di bevande calde",
+        "Gestione cassa",
+        "Rapporti con i clienti e i colleghi, stoccaggio e rifornimento prodotti",
+      ],
     },
     {
       company: "Letimbro Computers",
-      role: "Tecnico Informatico (Stage)",
+      role: "Tecnico informatico (stage formativo)",
+      location: "Savona (SV)",
       period: "03/2025 - 05/2025",
       icon: <Cpu size={20} />,
-      desc: "Riparazione hardware, configurazione software e assistenza tecnica diretta agli utenti.",
+      desc: "Manutenzione e configurazione di sistemi informatici a contatto con i clienti.",
+      details: [
+        "Manutenzione di computer",
+        "Configurazione del registratore di cassa e delle reti internet",
+        "Rapporti con i clienti",
+      ],
     },
   ];
 
   const education = [
     {
+      title: "Tecniche di lavoro",
+      institution: "Corso di formazione Isforcoop, Savona",
+      period: "02/2025 - 06/2026",
+      details: [
+        "Pane comune, pane elaborato e prodotti di pasticceria",
+        "Scienza applicata all'alimentazione e all'attrezzatura",
+        "Tecnologia del lavoro, igiene e sicurezza",
+        "Conoscenza dell'impresa e del suo contesto economico, giuridico e sociale",
+      ],
+    },
+    {
       title: "Biennio ITIS - Informatica",
-      institution: "ITIS Mario Del Pozzo Cuneo",
+      institution: "ITIS Mario Del Pozzo, Cuneo",
       period: "09/2022 - 06/2024",
     },
     {
-      title: "Corsi Professionali Isforcoop",
-      institution: "Savona",
-      period: "2025 - Attuale",
-      details: ["Cocktail", "Sartoria", "Sicurezza sul lavoro"],
+      title: "Licenza media",
+      institution: "I.C. Cervasca",
+      period: "09/2019 - 06/2021",
     },
+  ];
+
+  const certifications = [
+    "Cocktail - Isforcoop (6 ore)",
+    "Sartoria - Isforcoop (12 ore, 2025)",
+    "Sicurezza sul lavoro - base 2025, aggiornamento 2026",
+    "HACCP - 2026",
   ];
 
   return (
@@ -273,17 +328,6 @@ const Home = () => {
             Chi Sono
           </a>
           <a
-            href="#experience"
-            className="nav-link"
-            style={{
-              textDecoration: "none",
-              fontSize: "0.85rem",
-              fontWeight: 600,
-            }}
-          >
-            Esperienza
-          </a>
-          <a
             href="#services"
             className="nav-link"
             style={{
@@ -293,6 +337,17 @@ const Home = () => {
             }}
           >
             Servizi
+          </a>
+          <a
+            href="#experience"
+            className="nav-link"
+            style={{
+              textDecoration: "none",
+              fontSize: "0.85rem",
+              fontWeight: 600,
+            }}
+          >
+            Esperienza
           </a>
           <Link
             to="/shop"
@@ -476,18 +531,18 @@ const Home = () => {
                 Chi Sono
               </a>
               <a
-                href="#experience"
-                onClick={() => setIsMobileMenuOpen(false)}
-                style={{ color: "white", textDecoration: "none" }}
-              >
-                Esperienza
-              </a>
-              <a
                 href="#services"
                 onClick={() => setIsMobileMenuOpen(false)}
                 style={{ color: "white", textDecoration: "none" }}
               >
                 Servizi
+              </a>
+              <a
+                href="#experience"
+                onClick={() => setIsMobileMenuOpen(false)}
+                style={{ color: "white", textDecoration: "none" }}
+              >
+                Esperienza
               </a>
               <Link
                 to="/shop"
@@ -836,20 +891,25 @@ const Home = () => {
               style={{
                 position: "relative",
                 zIndex: 1,
+                aspectRatio: "4 / 5",
                 borderRadius: "24px",
                 overflow: "hidden",
                 border: "1px solid rgba(255,255,255,0.1)",
                 boxShadow: "0 20px 40px rgba(0,0,0,0.5)",
+                background: "#0d0e1b",
               }}
             >
               <img
                 src={profileAbout}
-                alt="Mattia Ghigo"
+                alt="Mattia Ghigo durante una passeggiata in campagna"
+                loading="lazy"
+                decoding="async"
                 style={{
                   width: "100%",
-                  height: "auto",
+                  height: "100%",
                   display: "block",
-                  transform: "scale(1.02)",
+                  objectFit: "cover",
+                  objectPosition: "54% 50%",
                 }}
               />
             </div>
@@ -939,209 +999,6 @@ const Home = () => {
         </div>
       </section>
 
-      {/* Experience Section */}
-      <section
-        id="experience"
-        className="section container"
-        style={{ padding: "10rem 1.5rem" }}
-      >
-        <div style={{ marginBottom: "5rem" }}>
-          <h2
-            className="title"
-            style={{ fontSize: "2.5rem", marginBottom: "1rem" }}
-          >
-            Traiettoria Professionale
-          </h2>
-          <p className="text-muted">
-            Il mio percorso nel mondo del tech e oltre.
-          </p>
-        </div>
-
-        {/* Changed grid-cols-2 to grid-cols-1 md:grid-cols-2 */}
-        <div className="grid grid-cols-1 md-grid-cols-2 gap-10">
-          <div className="flex-col gap-6">
-            <h3
-              style={{
-                fontSize: "1rem",
-                fontWeight: 800,
-                textTransform: "uppercase",
-                letterSpacing: "0.2em",
-                color: "var(--text-dim)",
-                marginBottom: "1rem",
-              }}
-            >
-              Esperienza Lavorativa
-            </h3>
-            {experience.map((exp, i) => (
-              <motion.div
-                key={i}
-                initial={{ opacity: 0, x: -20 }}
-                whileInView={{ opacity: 1, x: 0 }}
-                viewport={{ once: true }}
-                transition={{ delay: i * 0.1 }}
-                className="card"
-                style={{
-                  padding: "2rem",
-                  display: "flex",
-                  gap: "1.5rem",
-                  alignItems: "flex-start",
-                }}
-              >
-                <div
-                  style={{
-                    background: "rgba(255,255,255,0.05)",
-                    padding: "0.75rem",
-                    borderRadius: "12px",
-                    border: "1px solid var(--border-subtle)",
-                  }}
-                >
-                  {exp.icon}
-                </div>
-                <div>
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "flex-start",
-                      marginBottom: "0.5rem",
-                    }}
-                  >
-                    <h4 style={{ fontSize: "1.125rem", fontWeight: 700 }}>
-                      {exp.company}
-                    </h4>
-                    <span
-                      style={{
-                        fontSize: "0.7rem",
-                        color: "var(--text-dim)",
-                        fontWeight: 800,
-                        textTransform: "uppercase",
-                      }}
-                    >
-                      {exp.period}
-                    </span>
-                  </div>
-                  <p
-                    style={{
-                      fontSize: "0.9rem",
-                      color: "var(--text-muted)",
-                      marginBottom: "0.75rem",
-                    }}
-                  >
-                    {exp.role}
-                  </p>
-                  <p
-                    style={{
-                      fontSize: "0.8rem",
-                      color: "var(--text-dim)",
-                      lineHeight: 1.6,
-                    }}
-                  >
-                    {exp.desc}
-                  </p>
-                </div>
-              </motion.div>
-            ))}
-          </div>
-
-          <div className="flex-col gap-6">
-            <h3
-              style={{
-                fontSize: "1rem",
-                fontWeight: 800,
-                textTransform: "uppercase",
-                letterSpacing: "0.2em",
-                color: "var(--text-dim)",
-                marginBottom: "1rem",
-              }}
-            >
-              Formazione Scolastica
-            </h3>
-            {education.map((edu, i) => (
-              <motion.div
-                key={i}
-                initial={{ opacity: 0, x: 20 }}
-                whileInView={{ opacity: 1, x: 0 }}
-                viewport={{ once: true }}
-                transition={{ delay: i * 0.1 }}
-                className="card"
-                style={{ padding: "2rem" }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    marginBottom: "1rem",
-                  }}
-                >
-                  <h4 style={{ fontSize: "1.125rem", fontWeight: 700 }}>
-                    {edu.title}
-                  </h4>
-                  <span
-                    style={{
-                      fontSize: "0.7rem",
-                      color: "var(--text-dim)",
-                      fontWeight: 800,
-                    }}
-                  >
-                    {edu.period}
-                  </span>
-                </div>
-                <p
-                  style={{
-                    fontSize: "0.9rem",
-                    color: "var(--text-muted)",
-                    marginBottom: "1rem",
-                  }}
-                >
-                  {edu.institution}
-                </p>
-                {edu.details && (
-                  <div
-                    style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}
-                  >
-                    {edu.details.map((d, k) => (
-                      <span
-                        key={k}
-                        style={{
-                          fontSize: "0.65rem",
-                          background: "rgba(255,255,255,0.03)",
-                          padding: "0.25rem 0.75rem",
-                          borderRadius: "50px",
-                          border: "1px solid var(--border-subtle)",
-                        }}
-                      >
-                        {d}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </motion.div>
-            ))}
-
-            <div
-              className="card"
-              style={{
-                marginTop: "2rem",
-                background:
-                  "linear-gradient(135deg, rgba(255,255,255,0.05) 0%, transparent 100%)",
-                borderStyle: "dashed",
-              }}
-            >
-              <div
-                className="flex-center"
-                style={{ padding: "2rem", textAlign: "center", gap: "1rem" }}
-              >
-                <ShieldCheck size={32} style={{ opacity: 0.3 }} />
-                <p style={{ fontSize: "0.8rem", color: "var(--text-dim)" }}>
-                  Sempre in aggiornamento con le ultime tecnologie
-                  industrial-grade.
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
       {/* Services Boosted */}
       <section
         id="services"
@@ -1227,6 +1084,282 @@ const Home = () => {
               </p>
             </motion.div>
           ))}
+        </div>
+      </section>
+
+      {/* Experience Section */}
+      <section
+        id="experience"
+        className="section container"
+        style={{ padding: "10rem 1.5rem" }}
+      >
+        <div style={{ marginBottom: "5rem" }}>
+          <h2
+            className="title"
+            style={{ fontSize: "2.5rem", marginBottom: "1rem" }}
+          >
+            Traiettoria Professionale
+          </h2>
+          <p className="text-muted">
+            Esperienze, formazione e certificazioni riportate nel mio CV.
+          </p>
+        </div>
+
+        {/* Changed grid-cols-2 to grid-cols-1 md:grid-cols-2 */}
+        <div className="grid grid-cols-1 md-grid-cols-2 gap-10">
+          <div className="flex-col gap-6">
+            <h3
+              style={{
+                fontSize: "1rem",
+                fontWeight: 800,
+                textTransform: "uppercase",
+                letterSpacing: "0.2em",
+                color: "var(--text-dim)",
+                marginBottom: "1rem",
+              }}
+            >
+              Esperienza Lavorativa
+            </h3>
+            {experience.map((exp, i) => (
+              <motion.div
+                key={i}
+                initial={{ opacity: 0, x: -20 }}
+                whileInView={{ opacity: 1, x: 0 }}
+                viewport={{ once: true }}
+                transition={{ delay: i * 0.1 }}
+                className="card"
+                style={{
+                  padding: "2rem",
+                  display: "flex",
+                  gap: "1.5rem",
+                  alignItems: "flex-start",
+                }}
+              >
+                <div
+                  style={{
+                    background: "rgba(255,255,255,0.05)",
+                    padding: "0.75rem",
+                    borderRadius: "12px",
+                    border: "1px solid var(--border-subtle)",
+                  }}
+                >
+                  {exp.icon}
+                </div>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "flex-start",
+                      flexWrap: "wrap",
+                      gap: "0.25rem 1rem",
+                      marginBottom: "0.5rem",
+                    }}
+                  >
+                    <h4 style={{ fontSize: "1.125rem", fontWeight: 700 }}>
+                      {exp.company}
+                    </h4>
+                    <span
+                      style={{
+                        fontSize: "0.7rem",
+                        color: "var(--text-dim)",
+                        fontWeight: 800,
+                        textTransform: "uppercase",
+                      }}
+                    >
+                      {exp.period}
+                    </span>
+                  </div>
+                  <p
+                    style={{
+                      fontSize: "0.9rem",
+                      color: "var(--text-muted)",
+                      marginBottom: "0.75rem",
+                    }}
+                  >
+                    {exp.role}
+                    {exp.location && (
+                      <span style={{ color: "var(--text-dim)" }}>
+                        {" "}
+                        · {exp.location}
+                      </span>
+                    )}
+                  </p>
+                  <p
+                    style={{
+                      fontSize: "0.8rem",
+                      color: "var(--text-dim)",
+                      lineHeight: 1.6,
+                    }}
+                  >
+                    {exp.desc}
+                  </p>
+                  {exp.details && (
+                    <ul
+                      style={{
+                        marginTop: "0.75rem",
+                        paddingLeft: "1.1rem",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "0.35rem",
+                      }}
+                    >
+                      {exp.details.map((detail, k) => (
+                        <li
+                          key={k}
+                          style={{
+                            fontSize: "0.78rem",
+                            color: "var(--text-dim)",
+                            lineHeight: 1.5,
+                          }}
+                        >
+                          {detail}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </motion.div>
+            ))}
+          </div>
+
+          <div className="flex-col gap-6">
+            <h3
+              style={{
+                fontSize: "1rem",
+                fontWeight: 800,
+                textTransform: "uppercase",
+                letterSpacing: "0.2em",
+                color: "var(--text-dim)",
+                marginBottom: "1rem",
+              }}
+            >
+              Formazione e Certificazioni
+            </h3>
+            {education.map((edu, i) => (
+              <motion.div
+                key={i}
+                initial={{ opacity: 0, x: 20 }}
+                whileInView={{ opacity: 1, x: 0 }}
+                viewport={{ once: true }}
+                transition={{ delay: i * 0.1 }}
+                className="card"
+                style={{ padding: "2rem" }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "flex-start",
+                    flexWrap: "wrap",
+                    gap: "0.25rem 1rem",
+                    marginBottom: "1rem",
+                  }}
+                >
+                  <h4 style={{ fontSize: "1.125rem", fontWeight: 700 }}>
+                    {edu.title}
+                  </h4>
+                  <span
+                    style={{
+                      fontSize: "0.7rem",
+                      color: "var(--text-dim)",
+                      fontWeight: 800,
+                    }}
+                  >
+                    {edu.period}
+                  </span>
+                </div>
+                <p
+                  style={{
+                    fontSize: "0.9rem",
+                    color: "var(--text-muted)",
+                    marginBottom: "1rem",
+                  }}
+                >
+                  {edu.institution}
+                </p>
+                {edu.details && (
+                  <ul
+                    style={{
+                      paddingLeft: "1.1rem",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "0.35rem",
+                    }}
+                  >
+                    {edu.details.map((d, k) => (
+                      <li
+                        key={k}
+                        style={{
+                          fontSize: "0.78rem",
+                          color: "var(--text-dim)",
+                          lineHeight: 1.5,
+                        }}
+                      >
+                        {d}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </motion.div>
+            ))}
+
+            <div className="card" style={{ marginTop: "2rem" }}>
+              <h4
+                style={{
+                  fontSize: "0.7rem",
+                  fontWeight: 800,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.15em",
+                  color: "var(--text-dim)",
+                  marginBottom: "1rem",
+                }}
+              >
+                Attestati e corsi brevi
+              </h4>
+              <div
+                style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}
+              >
+                {certifications.map((cert, k) => (
+                  <span
+                    key={k}
+                    style={{
+                      fontSize: "0.65rem",
+                      background: "rgba(255,255,255,0.03)",
+                      padding: "0.4rem 0.75rem",
+                      borderRadius: "50px",
+                      border: "1px solid var(--border-subtle)",
+                      color: "var(--text-muted)",
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    {cert}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div
+              className="card"
+              style={{
+                marginTop: "2rem",
+                background:
+                  "linear-gradient(135deg, rgba(255,255,255,0.05) 0%, transparent 100%)",
+                borderStyle: "dashed",
+              }}
+            >
+              <div
+                className="flex-center"
+                style={{ padding: "2rem", textAlign: "center", gap: "1rem" }}
+              >
+                <ShieldCheck size={32} style={{ opacity: 0.3 }} />
+                <p style={{ fontSize: "0.8rem", color: "var(--text-dim)" }}>
+                  Sempre in aggiornamento con le ultime tecnologie
+                  industrial-grade.
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 

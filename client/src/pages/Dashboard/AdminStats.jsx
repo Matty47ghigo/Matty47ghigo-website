@@ -83,7 +83,7 @@ const AdminStats = () => {
                 </div>
             </div>
 
-            <div className="grid grid-cols-1 md-grid-cols-2 gap-6" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))' }}>
+            <div className="grid grid-cols-1 md-grid-cols-2 gap-6" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 400px), 1fr))' }}>
                 {/* Ratings Pie Chart */}
                 <div className="card">
                     <h3 className="text-lg font-bold mb-6 flex-center" style={{ justifyContent: 'flex-start', gap: '0.75rem' }}>

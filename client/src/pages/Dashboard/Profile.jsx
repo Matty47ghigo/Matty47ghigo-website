@@ -275,7 +275,9 @@ const Profile = () => {
 
         <div
           className="grid grid-cols-1 md-grid-cols-2 gap-6"
-          style={{ gridTemplateColumns: "minmax(0, 2fr) minmax(0, 1.2fr)" }}
+          style={{
+            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))",
+          }}
         >
           {/* General Info */}
           <div className="card flex-col gap-6">

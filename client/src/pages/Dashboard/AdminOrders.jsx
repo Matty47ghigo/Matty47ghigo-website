@@ -16,8 +16,10 @@ import {
   Eye,
   RefreshCw,
   CreditCard,
+  ExternalLink,
 } from "lucide-react";
 import api from "../../utils/api";
+import { STRIPE_DASHBOARD_URL } from "../../utils/links";
 
 const AdminOrders = () => {
   const [orders, setOrders] = useState([]);
@@ -236,7 +238,28 @@ const AdminOrders = () => {
               {stats.completed || 0}
             </p>
           </div>
-          <div className="card text-center" style={{ padding: "1.25rem" }}>
+          <a
+            href={STRIPE_DASHBOARD_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="card text-center"
+            title="Apri la Dashboard di Stripe"
+            style={{
+              padding: "1.25rem",
+              display: "block",
+              textDecoration: "none",
+              color: "inherit",
+              cursor: "pointer",
+              transition: "border-color 0.2s ease, transform 0.2s ease",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.borderColor = "rgba(0,229,255,0.5)";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.borderColor = "var(--border-subtle)";
+              e.currentTarget.style.transform = "none";
+            }}
+          >
             <p className="text-xs text-dim font-bold uppercase tracking-widest mb-1">
               Fatturato
             </p>
@@ -246,7 +269,22 @@ const AdminOrders = () => {
             >
               {formatPrice(stats.totalRevenue)}
             </p>
-          </div>
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "0.35rem",
+                marginTop: "0.5rem",
+                fontSize: "0.65rem",
+                fontWeight: 800,
+                color: "var(--text-dim)",
+                textTransform: "uppercase",
+                letterSpacing: "0.08em",
+              }}
+            >
+              Apri Stripe <ExternalLink size={12} />
+            </span>
+          </a>
         </div>
 
         {/* Filters & Search */}
@@ -334,7 +372,13 @@ const AdminOrders = () => {
         {/* Orders Table */}
         <div className="card" style={{ overflow: "hidden" }}>
           <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <table
+              style={{
+                width: "100%",
+                minWidth: "720px",
+                borderCollapse: "collapse",
+              }}
+            >
               <thead>
                 <tr style={{ borderBottom: "1px solid var(--border-subtle)" }}>
                   <th

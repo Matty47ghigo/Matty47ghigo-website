@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Routes,
   Route,
@@ -41,7 +41,23 @@ const DashboardLayout = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [isSidebarOpen, setSidebarOpen] = useState(true);
+  const [isMobileNavOpen, setMobileNavOpen] = useState(false);
   const user = JSON.parse(localStorage.getItem("user") || "{}");
+  // On mobile the drawer always shows the full navigation labels
+  const showLabels = isSidebarOpen || isMobileNavOpen;
+
+  // Close the mobile drawer whenever the user lands on a new page
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [location.pathname]);
+
+  // Prevent the page behind the mobile drawer from scrolling
+  useEffect(() => {
+    document.body.style.overflow = isMobileNavOpen ? "hidden" : "";
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [isMobileNavOpen]);
 
   const handleLogout = () => {
     localStorage.removeItem("user");
@@ -99,15 +115,28 @@ const DashboardLayout = () => {
 
   return (
     <div className="dashboard-layout">
+      {/* Mobile drawer backdrop */}
+      <AnimatePresence>
+        {isMobileNavOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="sidebar-overlay"
+            onClick={() => setMobileNavOpen(false)}
+          />
+        )}
+      </AnimatePresence>
+
       {/* Sidebar */}
       <motion.aside
         initial={false}
         animate={{ width: isSidebarOpen ? "260px" : "80px" }}
-        className="sidebar"
+        className={`sidebar ${isMobileNavOpen ? "is-open" : ""}`}
         style={{ transition: "width 0.3s cubic-bezier(0.22, 1, 0.36, 1)" }}
       >
         <div className="sidebar-header">
-          {isSidebarOpen && (
+          {showLabels && (
             <h1
               style={{
                 fontSize: "1.25rem",
@@ -121,6 +150,10 @@ const DashboardLayout = () => {
           )}
           <button
             onClick={() => setSidebarOpen(!isSidebarOpen)}
+            className="sidebar-collapse"
+            aria-label={
+              isSidebarOpen ? "Comprimi menu laterale" : "Espandi menu laterale"
+            }
             style={{
               background: "none",
               border: "none",
@@ -134,6 +167,13 @@ const DashboardLayout = () => {
           >
             {isSidebarOpen ? <X size={20} /> : <Menu size={20} />}
           </button>
+          <button
+            onClick={() => setMobileNavOpen(false)}
+            className="sidebar-mobile-close"
+            aria-label="Chiudi menu"
+          >
+            <X size={22} />
+          </button>
         </div>
 
         <nav className="sidebar-nav">
@@ -144,11 +184,12 @@ const DashboardLayout = () => {
               <Link
                 key={item.path}
                 to={item.path}
+                onClick={() => setMobileNavOpen(false)}
                 className={`sidebar-btn ${isActive ? "sidebar-btn-active" : ""}`}
               >
                 <Icon size={20} />
-                {isSidebarOpen && <span>{item.name}</span>}
-                {isActive && isSidebarOpen && item.adminOnly && (
+                {showLabels && <span>{item.name}</span>}
+                {isActive && showLabels && item.adminOnly && (
                   <span
                     style={{
                       marginLeft: "auto",
@@ -175,7 +216,7 @@ const DashboardLayout = () => {
             style={{ color: "#f87171" }}
           >
             <LogOut size={20} />
-            {isSidebarOpen && <span>Logout</span>}
+            {showLabels && <span>Logout</span>}
           </button>
         </div>
       </motion.aside>
@@ -186,6 +227,13 @@ const DashboardLayout = () => {
           <div
             style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}
           >
+            <button
+              onClick={() => setMobileNavOpen(true)}
+              className="mobile-nav-toggle"
+              aria-label="Apri menu di navigazione"
+            >
+              <Menu size={22} />
+            </button>
             <img
               src={
                 user.picture ||
@@ -203,7 +251,7 @@ const DashboardLayout = () => {
                   "&background=00e5ff&color=000";
               }}
             />
-            <div>
+            <div className="header-user-info">
               <p style={{ fontSize: "0.875rem", fontWeight: 700 }}>
                 {user.name} {user.surname}
               </p>
