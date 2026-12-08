@@ -726,6 +726,21 @@ const Home = () => {
             >
               Visualizza Expertise
             </a>
+            <Link
+              to="/shop"
+              className="btn-primary"
+              style={{
+                padding: "1rem 2.5rem",
+                width: "auto",
+                fontSize: "1rem",
+                display: "inline-flex",
+                alignItems: "center",
+                textDecoration: "none",
+              }}
+            >
+              <ShoppingCart size={18} style={{ marginRight: "0.75rem" }} />
+              Vedi prezzi
+            </Link>
           </motion.div>
         </motion.div>
       </section>
@@ -1436,6 +1451,127 @@ const Home = () => {
             </Link>
           </motion.div>
         </div>
+      </section>
+
+      {/* Progetti - progetti reali da GitHub, descrizioni verificate dai README/descrizioni dei repo */}
+      <section
+        id="projects"
+        className="section container"
+        style={{ padding: "6rem 1.5rem", position: "relative" }}
+      >
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+        >
+          <div
+            style={{
+              fontSize: "0.75rem",
+              fontWeight: 700,
+              color: "#00e5ff",
+              letterSpacing: "0.1em",
+              marginBottom: "1rem",
+              textTransform: "uppercase",
+            }}
+          >
+            Progetti
+          </div>
+          <h2
+            className="title"
+            style={{ fontSize: "2.5rem", marginBottom: "1rem" }}
+          >
+            Lavori <span className="text-gradient">reali</span>
+          </h2>
+          <p
+            style={{
+              fontSize: "1.1rem",
+              color: "var(--text-muted)",
+              marginBottom: "2.5rem",
+              lineHeight: 1.7,
+              maxWidth: "650px",
+            }}
+          >
+            Una selezione dei progetti pubblicati su GitHub: sviluppo web,
+            plugin Minecraft e bot Discord. Ogni progetto è aperto e
+            consultabile nel repository.
+          </p>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+              gap: "1.5rem",
+            }}
+          >
+            <div className="card" style={{ padding: "2rem", borderRadius: "1.5rem" }}>
+              <h3 style={{ fontSize: "1.25rem", marginBottom: "0.75rem" }}>
+                Serra Baden-Powell Savona
+              </h3>
+              <p style={{ color: "var(--text-muted)", lineHeight: 1.7, marginBottom: "1.5rem" }}>
+                Piattaforma di prenotazioni per la Serra dei Giardini Robert
+                Baden-Powell di Savona, con React, Node.js, MongoDB e Google
+                OAuth.
+              </p>
+              <a
+                href="https://github.com/Matty47ghigo/serra-badenpowell-savona"
+                target="_blank"
+                rel="noreferrer"
+                style={{ color: "var(--accent)", fontWeight: 600 }}
+              >
+                Vedi su GitHub →
+              </a>
+            </div>
+            <div className="card" style={{ padding: "2rem", borderRadius: "1.5rem" }}>
+              <h3 style={{ fontSize: "1.25rem", marginBottom: "0.75rem" }}>
+                AdvancedModerationSystem
+              </h3>
+              <p style={{ color: "var(--text-muted)", lineHeight: 1.7, marginBottom: "1.5rem" }}>
+                Plugin di moderazione avanzata per server Minecraft: warn,
+                mute, chat staff privata e rilevamento automatico di CAPS.
+              </p>
+              <a
+                href="https://github.com/Matty47ghigo/AdvancedModerationSystem"
+                target="_blank"
+                rel="noreferrer"
+                style={{ color: "var(--accent)", fontWeight: 600 }}
+              >
+                Vedi su GitHub →
+              </a>
+            </div>
+            <div className="card" style={{ padding: "2rem", borderRadius: "1.5rem" }}>
+              <h3 style={{ fontSize: "1.25rem", marginBottom: "0.75rem" }}>
+                Matty47ghigo Website
+              </h3>
+              <p style={{ color: "var(--text-muted)", lineHeight: 1.7, marginBottom: "1.5rem" }}>
+                Questo sito: portfolio e shop con React, Vite, Node.js e
+                Tailwind, con checkout Stripe.
+              </p>
+              <a
+                href="https://github.com/Matty47ghigo/Matty47ghigo-website"
+                target="_blank"
+                rel="noreferrer"
+                style={{ color: "var(--accent)", fontWeight: 600 }}
+              >
+                Vedi su GitHub →
+              </a>
+            </div>
+            <div className="card" style={{ padding: "2rem", borderRadius: "1.5rem" }}>
+              <h3 style={{ fontSize: "1.25rem", marginBottom: "0.75rem" }}>
+                ArticalMc
+              </h3>
+              <p style={{ color: "var(--text-muted)", lineHeight: 1.7, marginBottom: "1.5rem" }}>
+                Bot Discord per ticket di supporto.
+              </p>
+              <a
+                href="https://github.com/Matty47ghigo/ArticalMc"
+                target="_blank"
+                rel="noreferrer"
+                style={{ color: "var(--accent)", fontWeight: 600 }}
+              >
+                Vedi su GitHub →
+              </a>
+            </div>
+          </div>
+        </motion.div>
       </section>
 
       {/* Footer */}
