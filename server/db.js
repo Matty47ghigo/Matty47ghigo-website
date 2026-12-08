@@ -13,6 +13,21 @@ const UserSchema = new mongoose.Schema({
     picture: String,
     address: String,
     cap: String,
+    // Dati di fatturazione salvati per l'utente loggato (riusati al checkout).
+    // Stessi campi di Order.billingInfo; niente localStorage.
+    billingInfo: {
+        firstName: String,
+        lastName: String,
+        fullName: String,
+        email: String,
+        phone: String,
+        company: String,
+        address: String,
+        city: String,
+        postalCode: String,
+        country: String,
+        vatNumber: String
+    },
     provider: { type: String, default: 'standard' },
     isAdmin: { type: Boolean, default: false },
     isVerified: { type: Boolean, default: false },
