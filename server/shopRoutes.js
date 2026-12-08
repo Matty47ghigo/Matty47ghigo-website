@@ -571,6 +571,14 @@ router.post('/orders', async (req, res) => {
         // Generate order number
         const orderNumber = 'ORD-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substring(2, 6).toUpperCase();
 
+        // Totale ricalcolato lato server: mai fidarsi del totale del client.
+        // Con un coupon 100% (es. BENVENUTO100 su €299 o €199) il totale
+        // salvato deve essere €0, non il prezzo di listino.
+        const computedSubtotal = items.reduce((sum, i) => sum + ((i.price || 0) * (i.quantity || 1)), 0);
+        const effectiveSubtotal = typeof subtotal === 'number' ? subtotal : computedSubtotal;
+        const effectiveDiscount = discount || 0;
+        const effectiveTotal = Math.max(0, effectiveSubtotal - effectiveDiscount);
+
         const order = await Order.create({
             orderNumber,
             userId: userId || null,
@@ -584,9 +592,9 @@ router.post('/orders', async (req, res) => {
             })),
             billingInfo,
             paymentMethod,
-            subtotal,
-            discount: discount || 0,
-            total,
+            subtotal: effectiveSubtotal,
+            discount: effectiveDiscount,
+            total: effectiveTotal,
             couponCode: couponCode || null,
             status: 'pending',
             expiresAt: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000) // 5 days to pay
@@ -613,22 +621,30 @@ router.post('/orders', async (req, res) => {
 // Create order (legacy endpoint)
 router.post('/orders/create', async (req, res) => {
     try {
-        const { userId, items, total, billing, couponCode } = req.body;
+        const { userId, items, total, billing, couponCode, discount } = req.body;
 
         // Generate order number
         const orderNumber = 'ORD-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substring(2, 6).toUpperCase();
+
+        // Prima lo sconto era forzato a 0 e subtotal = total: un ordine con
+        // coupon 100% veniva salvato a prezzo pieno (€299/€199 invece di €0).
+        // Ora il totale e ricalcolato: total = max(0, subtotal - discount).
+        const itemsSubtotal = Array.isArray(items) ? items.reduce((sum, i) => sum + ((i && i.price ? i.price : 0) * (i && i.quantity ? i.quantity : 1)), 0) : 0;
+        const effectiveDiscount = discount || 0;
+        const effectiveSubtotal = itemsSubtotal > 0 ? itemsSubtotal : (typeof total === 'number' ? total + effectiveDiscount : 0);
+        const effectiveTotal = Math.max(0, effectiveSubtotal - effectiveDiscount);
 
         const order = await Order.create({
             orderNumber,
             userId: userId || null,
             items,
-            total,
+            total: effectiveTotal,
             billingInfo: billing,
             paymentMethod: 'pending',
-            subtotal: total,
-            discount: 0,
+            subtotal: effectiveSubtotal,
+            discount: effectiveDiscount,
             status: 'pending',
-            couponCode,
+            couponCode: couponCode || null,
             expiresAt: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000)
         });
 

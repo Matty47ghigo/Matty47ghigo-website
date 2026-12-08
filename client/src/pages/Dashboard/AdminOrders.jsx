@@ -46,11 +46,17 @@ const AdminOrders = () => {
       setOrders(res.data);
 
       // Calculate stats
+      // Fatturato = somma dei totali SOLO degli ordini completati (pagati).
+      // Ordini in attesa / annullati / bozze (total mancante) non contano:
+      // un coupon 100% (es. BENVENUTO100 su €299) lascia total €0, quindi
+      // non gonfia il fatturato con il prezzo di listino.
       const newStats = res.data.reduce(
         (acc, order) => {
           acc.total += 1;
           acc[order.status] = (acc[order.status] || 0) + 1;
-          acc.totalRevenue += order.total || 0;
+          if (order.status === "completed") {
+            acc.totalRevenue += getOrderTotal(order);
+          }
           return acc;
         },
         { total: 0, pending: 0, processing: 0, completed: 0, totalRevenue: 0 },
@@ -83,6 +89,28 @@ const AdminOrders = () => {
       style: "currency",
       currency: "EUR",
     }).format(price);
+  };
+
+  // Totale effettivamente pagato: il campo total salvato dal server,
+  // gia scontato (max(0, subtotal - discount)). Se manca ma c'e un
+  // subtotal salvato, lo ricalcola da subtotal - discount. Se manca
+  // del tutto (bozze da /cart/sync, solo items, nessun totale),
+  // vale 0: una bozza non e un ordine pagato.
+  // Cosi un servizio da €299 o €199 con coupon 100% mostra €0,00.
+  const getOrderTotal = (order) => {
+    if (typeof order?.total === "number" && !Number.isNaN(order.total)) {
+      return Math.max(0, order.total);
+    }
+    if (typeof order?.subtotal !== "number") return 0;
+    return Math.max(0, order.subtotal - (order?.discount || 0));
+  };
+
+  const getOrderSubtotal = (order) => {
+    if (typeof order?.subtotal === "number") return order.subtotal;
+    return (order?.items || []).reduce(
+      (sum, item) => sum + (item?.price || 0) * (item?.quantity || 1),
+      0,
+    );
   };
 
   const formatDate = (dateString) => {
@@ -641,7 +669,23 @@ const AdminOrders = () => {
                             fontSize: "1rem",
                           }}
                         >
-                          {formatPrice(order.total)}
+                          {formatPrice(getOrderTotal(order))}
+                          {(order.discount > 0 || order.couponCode) && (
+                            <div
+                              style={{
+                                fontSize: "0.75rem",
+                                fontWeight: 400,
+                                color: "var(--text-muted)",
+                                marginTop: "0.25rem",
+                              }}
+                            >
+                              {formatPrice(getOrderSubtotal(order))}
+                              {order.discount > 0 && (
+                                <> − {formatPrice(order.discount)}</>
+                              )}
+                              {order.couponCode && <> ({order.couponCode})</>}
+                            </div>
+                          )}
                         </td>
                         <td
                           style={{
@@ -1003,7 +1047,7 @@ const AdminOrders = () => {
                       <span>Subtotale</span>
                       <span>
                         {formatPrice(
-                          selectedOrder.subtotal || selectedOrder.total,
+                          getOrderSubtotal(selectedOrder),
                         )}
                       </span>
                     </div>
@@ -1035,7 +1079,7 @@ const AdminOrders = () => {
                     >
                       <span>Totale</span>
                       <span style={{ color: "var(--accent)" }}>
-                        {formatPrice(selectedOrder.total)}
+                        {formatPrice(getOrderTotal(selectedOrder))}
                       </span>
                     </div>
                   </div>
