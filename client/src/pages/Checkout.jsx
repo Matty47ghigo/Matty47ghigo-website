@@ -20,6 +20,7 @@ import {
 import axios from "axios";
 import { useCart } from "../context/CartContext";
 import { PayPalScriptProvider, PayPalButtons } from "@paypal/react-paypal-js";
+import { GoogleLogin } from "@react-oauth/google";
 
 const Checkout = () => {
   const navigate = useNavigate();
@@ -38,6 +39,8 @@ const Checkout = () => {
   const [registerPassword, setRegisterPassword] = useState("");
   const [registerConfirmPassword, setRegisterConfirmPassword] = useState("");
 
+  // Dati di fatturazione: persistiti in MongoDB sul profilo utente
+  // (GET/PATCH /api/users/me/billing), mai in localStorage.
   const [billingInfo, setBillingInfo] = useState({
     firstName: "",
     lastName: "",
@@ -68,6 +71,17 @@ const Checkout = () => {
         lastName: userData.name?.split(" ").slice(1).join(" ") || "",
         email: userData.email || "",
       }));
+      // Fatturazione salvata in MongoDB sul profilo: la ricarica al reload
+      axios
+        .get("/api/users/me/billing", { withCredentials: true })
+        .then((res) => {
+          if (res.data?.billingInfo) {
+            setBillingInfo((prev) => ({ ...prev, ...res.data.billingInfo }));
+          }
+        })
+        .catch(() => {
+          // Nessun dato salvato o sessione scaduta: si parte dai campi vuoti
+        });
     }
   }, []);
 
@@ -154,6 +168,30 @@ const Checkout = () => {
       "https://discord.com/oauth2/authorize?client_id=1468322361093914882&response_type=code&redirect_uri=https%3A%2F%2Fmatty47ghigo-studios.vercel.app%2Fcallback&scope=identify+email+connections";
   };
 
+  // Login Google: stesso flusso di Login.jsx (/api/auth/google).
+  // GoogleOAuthProvider avvolge gia tutta l'app in main.jsx.
+  const handleGoogleSuccess = async (response) => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await axios.post("/api/auth/google", {
+        token: response.credential,
+      });
+      if (res.data.message === "2FA_REQUIRED") {
+        localStorage.setItem("tempUserId", res.data.userId);
+        localStorage.setItem("tempId", res.data.tempId);
+        navigate("/login");
+        return;
+      }
+      localStorage.setItem("user", JSON.stringify(res.data.user));
+      setStep("billing");
+    } catch (err) {
+      setError("Google authentication failed.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleTelegramLogin = async (user) => {
     localStorage.setItem("auth_provider", "telegram");
     try {
@@ -213,6 +251,17 @@ const Checkout = () => {
         setError("Compila tutti i campi obbligatori");
         setLoading(false);
         return;
+      }
+
+      // Salva la fatturazione in MongoDB sul profilo utente, così
+      // resta disponibile ai prossimi checkout. Se il salvataggio fallisce
+      // il pagamento non si blocca: i dati viaggiano comunque con l'ordine.
+      try {
+        await axios.patch("/api/users/me/billing", billingInfo, {
+          withCredentials: true,
+        });
+      } catch (saveErr) {
+        console.error("Billing save error:", saveErr);
       }
 
       setStep("payment");
@@ -591,6 +640,15 @@ const Checkout = () => {
                           marginBottom: "2rem",
                         }}
                       >
+                        <div style={{ width: "100%", display: "flex", justifyContent: "center" }}>
+                          <GoogleLogin
+                            onSuccess={handleGoogleSuccess}
+                            onError={() => setError("Google LogIn Failed")}
+                            theme="filled_black"
+                            shape="pill"
+                            text="continue_with"
+                          />
+                        </div>
                         <button
                           onClick={handleGitHubLogin}
                           className="btn-social"
@@ -1307,6 +1365,52 @@ const Checkout = () => {
                               required
                             />
                           </div>
+                        </div>
+
+                        <div style={{ marginBottom: "1.5rem" }}>
+                          <label
+                            style={{
+                              display: "block",
+                              marginBottom: "0.5rem",
+                              fontSize: "0.85rem",
+                              fontWeight: 600,
+                            }}
+                          >
+                            Paese *
+                          </label>
+                          <select
+                            value={billingInfo.country || "Italy"}
+                            onChange={(e) =>
+                              setBillingInfo({
+                                ...billingInfo,
+                                country: e.target.value,
+                              })
+                            }
+                            style={{
+                              width: "100%",
+                              padding: "1rem",
+                              borderRadius: "1rem",
+                              border: "1px solid var(--border-subtle)",
+                              background: "rgba(255,255,255,0.02)",
+                              color: "white",
+                              fontSize: "1rem",
+                              outline: "none",
+                              boxSizing: "border-box",
+                            }}
+                            required
+                          >
+                            <option value="Italy">Italia</option>
+                            <option value="France">Francia</option>
+                            <option value="Germany">Germania</option>
+                            <option value="Spain">Spagna</option>
+                            <option value="United Kingdom">Regno Unito</option>
+                            <option value="Switzerland">Svizzera</option>
+                            <option value="Austria">Austria</option>
+                            <option value="Belgium">Belgio</option>
+                            <option value="Netherlands">Paesi Bassi</option>
+                            <option value="Portugal">Portogallo</option>
+                            <option value="Other">Altro</option>
+                          </select>
                         </div>
 
                         <div style={{ marginBottom: "1.5rem" }}>
