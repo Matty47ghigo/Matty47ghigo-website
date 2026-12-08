@@ -120,15 +120,11 @@ router.post('/checkout/create-session', async (req, res) => {
         // Create Stripe checkout session
         const session = await stripe.checkout.sessions.create({
             ...(discountAmount >= subtotal ? {} : {
-                payment_method_types: ['card', 'customer_balance'],
-                payment_method_options: {
-                    customer_balance: {
-                        funding_type: 'bank_transfer',
-                        bank_transfer: {
-                            type: 'eu_bank_transfer', // SEPA
-                        },
-                    },
-                },
+                // Solo carta: customer_balance / bonifico SEPA rimosso.
+                // Stripe richiedeva eu_bank_transfer con country (DE/FR/IE/NL),
+                // quindi la sessione falliva per i clienti italiani con:
+                // "A value is required for payment_method_options[customer_balance]..."
+                payment_method_types: ['card'],
             }),
             line_items: lineItems,
             mode: 'payment',
