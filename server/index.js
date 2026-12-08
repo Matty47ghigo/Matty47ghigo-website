@@ -726,6 +726,41 @@ app.patch('/api/users/:id', verifyToken, async (req, res) => {
     }
 });
 
+// --- Dati di fatturazione salvati in MongoDB (utente loggato) ---
+// L'utente è identificato dal token JWT (req.userId), mai da un id in body:
+// i dati restano sul suo profilo e sopravvivono a reload e cambi di dispositivo.
+const BILLING_FIELDS = ["firstName", "lastName", "fullName", "email", "phone", "company", "address", "city", "postalCode", "country", "vatNumber"];
+
+app.get('/api/users/me/billing', verifyToken, async (req, res) => {
+    try {
+        const user = await User.findById(req.userId).select('billingInfo');
+        if (!user) return res.status(404).json({ message: "Utente non trovato" });
+        res.json({ billingInfo: user.billingInfo || null });
+    } catch (error) {
+        console.error("Billing load error:", error);
+        res.status(500).json({ message: "Errore caricamento fatturazione" });
+    }
+});
+
+app.patch('/api/users/me/billing', verifyToken, async (req, res) => {
+    try {
+        const billingInfo = {};
+        for (const field of BILLING_FIELDS) {
+            if (req.body[field] !== undefined) billingInfo[field] = req.body[field];
+        }
+        const user = await User.findByIdAndUpdate(
+            req.userId,
+            { billingInfo },
+            { new: true },
+        ).select('billingInfo');
+        if (!user) return res.status(404).json({ message: "Utente non trovato" });
+        res.json({ billingInfo: user.billingInfo });
+    } catch (error) {
+        console.error("Billing save error:", error);
+        res.status(500).json({ message: "Errore salvataggio fatturazione" });
+    }
+});
+
 // --- Ticket Messaging & Status ---
 
 app.post('/api/tickets/:id/message', async (req, res) => {
