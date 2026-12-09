@@ -57,7 +57,11 @@ const stripeProductIds = {
     'setup-vps': 'prod_TxYzCoXk6w2cRG',
     'setup-web-server': 'prod_TxZ0ryWZ8wBljO',
     'setup-minecraft-server': 'prod_TxZ3WeqEVB7ckO',
-    'server-discord': 'prod_TxZ7CKfYILe668'
+    'server-discord': 'prod_TxZ7CKfYILe668',
+    // Consulenze a ore (prodotti Stripe creati via MCP, prezzo = tariffa oraria)
+    'consulenza-sviluppo': 'prod_VmTG2WY7SYUDQQ',
+    'consulenza-infra': 'prod_VmTGYD40JtJo4t',
+    'consulenza-gaming': 'prod_VmTGsp4Ty7j3ZQ'
 };
 
 const categories = [
@@ -208,6 +212,9 @@ const products = {
             description: 'Sessione di consulenza per progettazione software, architettura applicativa e best practices di sviluppo.',
             price: 30,
             priceDisplay: '€30/ora',
+            isHourly: true,
+            unitLabel: 'ora',
+            stripeId: stripeProductIds['consulenza-sviluppo'],
             features: ['Analisi requisiti', 'Progettazione architettura', 'Code review', 'Consigli ottimizzazione', 'Documentazione tecnica']
         },
         {
@@ -216,6 +223,9 @@ const products = {
             description: 'Consulenza su infrastrutture IT, server, cloud e sicurezza informatica per aziende e privati.',
             price: 40,
             priceDisplay: '€40/ora',
+            isHourly: true,
+            unitLabel: 'ora',
+            stripeId: stripeProductIds['consulenza-infra'],
             features: ['Analisi infrastruttura', 'Piano migrazione cloud', 'Sicurezza informatica', 'Cost optimization', 'Report dettagliato']
         },
         {
@@ -224,6 +234,9 @@ const products = {
             description: 'Consulenza per community gaming su setup server, moderazione, engagement e monetizzazione.',
             price: 25,
             priceDisplay: '€25/ora',
+            isHourly: true,
+            unitLabel: 'ora',
+            stripeId: stripeProductIds['consulenza-gaming'],
             features: ['Strategia community', 'Setup tecnico', 'Monetizzazione', 'Event planning', 'Growth strategy']
         }
     ]
@@ -239,6 +252,7 @@ const Shop = () => {
     const [showUserMenu, setShowUserMenu] = useState(false);
     const [selectedPlan, setSelectedPlan] = useState({});
     const [selectedPeriod, setSelectedPeriod] = useState('month');
+    const [selectedHours, setSelectedHours] = useState({});
     const [addingToCart, setAddingToCart] = useState(null);
     const [showToast, setShowToast] = useState(false);
     const [toastMessage, setToastMessage] = useState('');
@@ -289,13 +303,30 @@ const Shop = () => {
         setTimeout(() => setShowToast(false), 3000);
     };
 
+    // Ore selezionate per una consulenza (default 1, da 1 a 8 ore)
+    const getSelectedHours = (productId) => selectedHours[productId] || 1;
+    const setHours = (productId, hours) => {
+        const clamped = Math.max(1, Math.min(8, hours));
+        setSelectedHours(prev => ({ ...prev, [productId]: clamped }));
+    };
+
     const handleAddToCart = async (product) => {
         setAddingToCart(product.id);
-        
+
         let finalPrice = product.price;
         let billingPeriod = selectedPeriod;
-        
-        if (product.plans) {
+
+        if (product.isHourly) {
+            // Consulenze a ore: la quantità nel carrello = numero di ore scelte,
+            // il prezzo unitario resta la tariffa oraria, quindi il totale è ore × prezzo.
+            const hours = getSelectedHours(product.id);
+            addToCart(
+                { ...product, price: product.price },
+                hours,
+                { ore: hours, prezzoOrario: `${formatPrice(product.price)}/ora` }
+            );
+            showNotification(`${product.title} (${hours} ${hours === 1 ? 'ora' : 'ore'}) aggiunta al carrello — ${formatPrice(hours * product.price)}`);
+        } else if (product.plans) {
             const plan = selectedPlan[product.id];
             if (!plan) {
                 showNotification('Seleziona un piano!');
@@ -839,6 +870,74 @@ const Shop = () => {
                                                 </div>
                                             </button>
                                         ))}
+                                    </div>
+                                )}
+
+                                {/* Selettore ore (solo consulenze a ore) */}
+                                {product.isHourly && (
+                                    <div style={{ marginBottom: '1.5rem' }}>
+                                        <div style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: '0.75rem',
+                                            background: 'rgba(255,255,255,0.03)',
+                                            border: '1px solid var(--border-subtle)',
+                                            borderRadius: '1rem',
+                                            padding: '0.75rem 1rem'
+                                        }}>
+                                            <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+                                                Quante ore?
+                                            </span>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                                                <button
+                                                    type="button"
+                                                    aria-label="Riduci ore"
+                                                    onClick={() => setHours(product.id, getSelectedHours(product.id) - 1)}
+                                                    disabled={getSelectedHours(product.id) <= 1}
+                                                    style={{
+                                                        width: '32px',
+                                                        height: '32px',
+                                                        borderRadius: '50%',
+                                                        border: '1px solid var(--border-subtle)',
+                                                        background: 'rgba(255,255,255,0.05)',
+                                                        color: 'white',
+                                                        fontSize: '1.1rem',
+                                                        fontWeight: 700,
+                                                        cursor: getSelectedHours(product.id) <= 1 ? 'default' : 'pointer',
+                                                        opacity: getSelectedHours(product.id) <= 1 ? 0.4 : 1
+                                                    }}
+                                                >
+                                                    −
+                                                </button>
+                                                <span style={{ fontSize: '1rem', fontWeight: 700, minWidth: '52px', textAlign: 'center' }}>
+                                                    {getSelectedHours(product.id)} {getSelectedHours(product.id) === 1 ? 'ora' : 'ore'}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    aria-label="Aumenta ore"
+                                                    onClick={() => setHours(product.id, getSelectedHours(product.id) + 1)}
+                                                    disabled={getSelectedHours(product.id) >= 8}
+                                                    style={{
+                                                        width: '32px',
+                                                        height: '32px',
+                                                        borderRadius: '50%',
+                                                        border: '1px solid var(--border-subtle)',
+                                                        background: 'rgba(255,255,255,0.05)',
+                                                        color: 'white',
+                                                        fontSize: '1.1rem',
+                                                        fontWeight: 700,
+                                                        cursor: getSelectedHours(product.id) >= 8 ? 'default' : 'pointer',
+                                                        opacity: getSelectedHours(product.id) >= 8 ? 0.4 : 1
+                                                    }}
+                                                >
+                                                    +
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <p style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--accent)', marginTop: '0.5rem', textAlign: 'center' }}>
+                                            {getSelectedHours(product.id)} {getSelectedHours(product.id) === 1 ? 'ora' : 'ore'} — {formatPrice(getSelectedHours(product.id) * product.price)} totale
+                                        </p>
                                     </div>
                                 )}
 
