@@ -139,9 +139,9 @@ const AdminCoupons = () => {
     };
 
     return (
-        <div style={{ padding: '2rem' }}>
+        <div className="admin-coupons" style={{ padding: '2rem' }}>
             {/* Header */}
-            <div style={{ 
+            <div className="admin-coupons-header" style={{ 
                 display: 'flex', 
                 justifyContent: 'space-between', 
                 alignItems: 'center',
@@ -205,6 +205,7 @@ const AdminCoupons = () => {
                 <motion.div
                     initial={{ opacity: 0, y: -20 }}
                     animate={{ opacity: 1, y: 0 }}
+                    className="coupon-form"
                     style={{
                         background: 'rgba(255,255,255,0.02)',
                         border: '1px solid var(--border-subtle)',
@@ -224,6 +225,8 @@ const AdminCoupons = () => {
                         </h2>
                         <button
                             onClick={() => setShowForm(false)}
+                            aria-label="Chiudi modulo"
+                            className="coupon-icon-btn"
                             style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
                         >
                             <X size={20} />
@@ -597,6 +600,7 @@ const AdminCoupons = () => {
                             initial={{ opacity: 0, y: 20 }}
                             animate={{ opacity: 1, y: 0 }}
                             transition={{ delay: index * 0.05 }}
+                            className="coupon-card"
                             style={{
                                 background: 'rgba(255,255,255,0.02)',
                                 border: '1px solid var(--border-subtle)',
@@ -607,8 +611,8 @@ const AdminCoupons = () => {
                                 alignItems: 'center'
                             }}
                         >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem' }}>
-                                <div style={{
+                            <div className="coupon-card-info" style={{ display: 'flex', alignItems: 'center', gap: '1.5rem', minWidth: 0, flex: 1 }}>
+                                <div className="coupon-card-icon" style={{
                                     width: '60px',
                                     height: '60px',
                                     background: 'linear-gradient(135deg, var(--accent) 0%, rgba(0,229,255,0.7) 100%)',
@@ -621,12 +625,14 @@ const AdminCoupons = () => {
                                 </div>
                                 <div>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.25rem' }}>
-                                        <h3 style={{ fontSize: '1.1rem', fontWeight: 700, fontFamily: 'monospace' }}>
+                                        <h3 className="coupon-card-id" style={{ fontSize: '1.1rem', fontWeight: 700, fontFamily: 'monospace' }}>
                                             {coupon.id}
                                         </h3>
                                         <button
                                             onClick={() => copyToClipboard(coupon.id, coupon.id)}
-                                            style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
+                                            aria-label="Copia codice coupon"
+                                            className="coupon-icon-btn"
+                                            style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', flexShrink: 0 }}
                                         >
                                             {copiedId === coupon.id ? <Check size={16} style={{ color: '#22c55e' }} /> : <Copy size={16} />}
                                         </button>
@@ -655,7 +661,7 @@ const AdminCoupons = () => {
                                             </span>
                                         </div>
                                     )}
-                                    <div style={{ display: 'flex', gap: '1rem', fontSize: '0.75rem', color: 'var(--text-dim)' }}>
+                                    <div className="coupon-card-meta" style={{ display: 'flex', gap: '1rem', fontSize: '0.75rem', color: 'var(--text-dim)' }}>
                                         <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
                                             <Calendar size={12} />
                                             Creato: {new Date(coupon.created * 1000).toLocaleDateString('it')}
@@ -671,8 +677,12 @@ const AdminCoupons = () => {
                             <button
                                 onClick={() => handleDeleteCoupon(coupon.id)}
                                 disabled={deletingId === coupon.id}
+                                aria-label="Elimina coupon"
+                                className="coupon-card-actions"
                                 style={{
                                     padding: '0.75rem',
+                                    minWidth: '44px',
+                                    minHeight: '44px',
                                     background: deletingId === coupon.id ? 'rgba(239, 68, 68, 0.1)' : 'rgba(255,255,255,0.05)',
                                     border: '1px solid var(--border-subtle)',
                                     borderRadius: '0.75rem',

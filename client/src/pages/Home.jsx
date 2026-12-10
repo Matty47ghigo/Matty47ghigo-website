@@ -1778,6 +1778,7 @@ const Home = () => {
       <AnimatePresence>
         {showNewsletterPopup && (
           <div
+            className="newsletter-popup-overlay"
             style={{
               position: "fixed",
               inset: 0,
@@ -1794,7 +1795,7 @@ const Home = () => {
               initial={{ opacity: 0, scale: 0.9, y: 40 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.9, y: 40 }}
-              className="card liquid-glass"
+              className="card liquid-glass newsletter-popup-card"
               style={{
                 width: "100%",
                 maxWidth: "500px",
@@ -1808,10 +1809,17 @@ const Home = () => {
             >
               <button
                 onClick={handleNewsletterDismiss}
+                aria-label="Chiudi"
+                className="newsletter-popup-close"
                 style={{
                   position: "absolute",
                   top: "1.5rem",
                   right: "1.5rem",
+                  width: "44px",
+                  height: "44px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
                   background: "transparent",
                   border: "none",
                   color: "var(--text-dim)",
@@ -1822,6 +1830,7 @@ const Home = () => {
               </button>
 
               <div
+                className="newsletter-popup-icon"
                 style={{
                   width: "64px",
                   height: "64px",
@@ -1838,7 +1847,7 @@ const Home = () => {
               </div>
 
               <h2
-                className="title"
+                className="title newsletter-popup-title"
                 style={{
                   fontSize: "2.2rem",
                   marginBottom: "1rem",
@@ -1873,6 +1882,7 @@ const Home = () => {
               >
                 <button
                   type="button"
+                  className="newsletter-gift-option"
                   onClick={() => handleNewsletterGiftChange("sconto30")}
                   style={{
                     display: "flex",
@@ -1906,6 +1916,7 @@ const Home = () => {
                 </button>
                 <button
                   type="button"
+                  className="newsletter-gift-option"
                   onClick={() => handleNewsletterGiftChange("gratis")}
                   style={{
                     display: "flex",
@@ -1965,10 +1976,12 @@ const Home = () => {
                         <button
                           key={value}
                           type="button"
+                          className="newsletter-gift-product"
                           onClick={() =>
                             handleNewsletterGiftProductChange(value)
                           }
                           style={{
+                            minHeight: "44px",
                             padding: "0.5rem 0.75rem",
                             borderRadius: "50px",
                             cursor: "pointer",
@@ -2010,9 +2023,12 @@ const Home = () => {
                           key={h}
                           type="button"
                           onClick={() => handleNewsletterGiftHoursChange(h)}
+                          className="newsletter-hours-btn"
                           style={{
-                            minWidth: "2rem",
-                            padding: "0.35rem 0.5rem",
+                            minWidth: "44px",
+                            minHeight: "44px",
+                            padding: "0.5rem",
+                            fontSize: "1rem",
                             borderRadius: "50px",
                             cursor: "pointer",
                             color: "white",
@@ -2114,11 +2130,11 @@ const Home = () => {
           riaprirlo e chiudibile definitivamente con la X. */}
       <AnimatePresence>
         {newsletterMinimized && !showNewsletterPopup && (
-          <motion.button
+          <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 20 }}
-            onClick={handleNewsletterReopen}
+            className="newsletter-badge"
             style={{
               position: "fixed",
               right: "1.25rem",
@@ -2133,24 +2149,50 @@ const Home = () => {
               background: "#050505",
               color: "white",
               fontWeight: 800,
-              cursor: "pointer",
               boxShadow: "0 10px 30px rgba(0,0,0,0.5)",
             }}
           >
-            <span>🎁 Sconto 30%</span>
-            <span
-              onClick={handleNewsletterCloseForever}
-              title="Chiudi"
+            <button
+              type="button"
+              onClick={handleNewsletterReopen}
               style={{
                 display: "flex",
                 alignItems: "center",
+                gap: "0.5rem",
+                background: "transparent",
+                border: "none",
+                color: "white",
+                fontWeight: 800,
+                fontSize: "inherit",
+                cursor: "pointer",
+                padding: 0,
+                minHeight: "44px",
+              }}
+            >
+              <span>🎁 Sconto 30%</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleNewsletterCloseForever}
+              title="Chiudi"
+              aria-label="Chiudi definitivamente"
+              className="newsletter-badge-close"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                background: "transparent",
+                border: "none",
                 color: "var(--text-dim)",
                 cursor: "pointer",
+                padding: 0,
+                minWidth: "44px",
+                minHeight: "44px",
               }}
             >
               <X size={16} />
-            </span>
-          </motion.button>
+            </button>
+          </motion.div>
         )}
       </AnimatePresence>
     </div>

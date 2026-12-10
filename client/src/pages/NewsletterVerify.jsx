@@ -69,6 +69,7 @@ const NewsletterVerify = () => {
 
   return (
     <div
+      className="newsletter-verify-page"
       style={{
         minHeight: "100vh",
         display: "flex",
@@ -86,7 +87,7 @@ const NewsletterVerify = () => {
       <motion.div
         initial={{ opacity: 0, scale: 0.9 }}
         animate={{ opacity: 1, scale: 1 }}
-        className="card liquid-glass"
+        className="card liquid-glass newsletter-verify-card"
         style={{
           width: "100%",
           maxWidth: "500px",
@@ -129,7 +130,7 @@ const NewsletterVerify = () => {
               <CheckCircle2 size={40} />
             </div>
             <h2
-              className="title"
+              className="title newsletter-verify-title"
               style={{ fontSize: "2rem", marginBottom: "1rem" }}
             >
               Evviva! 🎁
@@ -182,10 +183,13 @@ const NewsletterVerify = () => {
                 Il tuo regalo
               </p>
               <h3
+                className="newsletter-gift-code"
                 style={{
                   fontSize: gift === "gratis" ? "1.3rem" : "2.5rem",
                   fontWeight: 900,
                   color: "white",
+                  overflowWrap: "anywhere",
+                  wordBreak: "break-word",
                 }}
               >
                 {giftCode}
@@ -209,7 +213,7 @@ const NewsletterVerify = () => {
 
             <Link
               to="/shop"
-              className="btn-primary"
+              className="btn-primary newsletter-verify-cta"
               style={{
                 padding: "1rem 2rem",
                 width: "100%",

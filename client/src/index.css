@@ -1090,3 +1090,201 @@ body {
     padding: 1rem !important;
   }
 }
+
+/* ----------------------------------------------------------------
+   Newsletter (pop-up, badge, pagina di verifica) e sezione Coupon
+   in dashboard — mobile (telefono).
+   Gli stili inline di questi componenti fissano padding e dimensioni
+   per desktop: qui vengono corretti sotto i 640px con !important,
+   perché lo stile inline ha priorità sulle classi.
+   ---------------------------------------------------------------- */
+.newsletter-popup-overlay {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.newsletter-popup-card {
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Il codice regalo (es. CONSULENZA-SVILUPPO-2H) non deve mai uscire
+   dallo schermo: va a capo se serve. */
+.newsletter-gift-code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (max-width: 640px) {
+  /* --- Pop-up newsletter: resta dentro lo schermo e scorre --- */
+  .newsletter-popup-overlay {
+    padding: 0.75rem !important;
+    align-items: flex-start !important;
+  }
+
+  .newsletter-popup-card {
+    padding: 1.5rem 1rem 1.25rem !important;
+    border-radius: 1.5rem !important;
+    max-height: none;
+    margin: auto 0;
+  }
+
+  .newsletter-popup-title {
+    font-size: 1.6rem !important;
+  }
+
+  .newsletter-popup-icon {
+    width: 52px !important;
+    height: 52px !important;
+    margin-bottom: 1.25rem !important;
+  }
+
+  /* X di chiusura: bersaglio tattile 44x44 */
+  .newsletter-popup-close {
+    top: 0.75rem !important;
+    right: 0.75rem !important;
+    width: 44px !important;
+    height: 44px !important;
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Scelta regalo / prodotto: pulsanti alti e leggibili */
+  .newsletter-gift-option {
+    min-height: 48px;
+  }
+
+  .newsletter-gift-product {
+    min-height: 44px;
+  }
+
+  /* Scelta ore 1-2: bersaglio tattile 44x44 */
+  .newsletter-hours-btn {
+    min-width: 44px !important;
+    min-height: 44px !important;
+    font-size: 1rem !important;
+  }
+
+  /* --- Badge "Sconto 30%" in angolo: piccolo, non copre contenuti --- */
+  .newsletter-badge {
+    right: 0.75rem !important;
+    bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px)) !important;
+    padding: 0.25rem 0.25rem 0.25rem 0.75rem !important;
+    font-size: 0.85rem !important;
+    gap: 0.25rem !important;
+    max-width: calc(100vw - 1.5rem);
+  }
+
+  .newsletter-badge-close {
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* --- Pagina di verifica newsletter --- */
+  .newsletter-verify-page {
+    padding: 1rem !important;
+  }
+
+  .newsletter-verify-card {
+    padding: 2rem 1rem !important;
+    border-radius: 1.5rem !important;
+  }
+
+  .newsletter-verify-title {
+    font-size: 1.6rem !important;
+  }
+
+  .newsletter-gift-code {
+    font-size: 1.4rem !important;
+    letter-spacing: 1px !important;
+  }
+
+  .newsletter-verify-cta {
+    min-height: 48px;
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* --- Sezione Coupon in dashboard --- */
+  .admin-coupons {
+    padding: 0 !important;
+  }
+
+  .admin-coupons-header {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 1rem !important;
+  }
+
+  .admin-coupons-header .btn-primary {
+    width: 100%;
+    justify-content: center;
+    min-height: 48px;
+  }
+
+  .coupon-form {
+    padding: 1.25rem 1rem !important;
+  }
+
+  /* Scheda coupon: da riga a colonna, niente overflow orizzontale */
+  .coupon-card {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    padding: 1rem !important;
+    gap: 1rem !important;
+  }
+
+  .coupon-card-info {
+    gap: 0.75rem !important;
+    min-width: 0;
+  }
+
+  .coupon-card-icon {
+    width: 48px !important;
+    height: 48px !important;
+    flex-shrink: 0;
+  }
+
+  .coupon-card-id {
+    font-size: 1rem !important;
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+
+  .coupon-card-meta {
+    flex-wrap: wrap !important;
+    row-gap: 0.25rem;
+  }
+
+  .coupon-card-actions {
+    min-width: 44px;
+    min-height: 44px;
+    align-self: flex-end;
+  }
+
+  /* Pulsanti icona (copia, chiudi): bersaglio tattile 44x44 */
+  .coupon-icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 380px) {
+  /* Schermi molto stretti: codice regalo ancora più compatto */
+  .newsletter-gift-code {
+    font-size: 1.15rem !important;
+  }
+
+  .newsletter-popup-title {
+    font-size: 1.45rem !important;
+  }
+}
