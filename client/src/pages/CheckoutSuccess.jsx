@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import { motion } from "framer-motion";
-import { CheckCircle, ArrowRight, ShoppingCart, Download } from "lucide-react";
+import { CheckCircle, ArrowRight, ShoppingCart, Download, Calendar } from "lucide-react";
 import axios from "axios";
 import { useCart } from "../context/CartContext";
 
@@ -261,6 +261,62 @@ const CheckoutSuccess = () => {
                   </div>
                 </div>
               )}
+
+              {/* Calendly Booking Box */}
+              <div
+                style={{
+                  background:
+                    "linear-gradient(135deg, rgba(0, 210, 255, 0.12) 0%, rgba(58, 123, 213, 0.12) 100%)",
+                  border: "1px solid rgba(0, 210, 255, 0.35)",
+                  borderRadius: "1.5rem",
+                  padding: "1.5rem",
+                  marginBottom: "2rem",
+                  textAlign: "left",
+                }}
+              >
+                <h2
+                  style={{
+                    fontSize: "1.25rem",
+                    fontWeight: 700,
+                    marginBottom: "0.5rem",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "0.5rem",
+                  }}
+                >
+                  <Calendar size={22} />
+                  Prenota il tuo appuntamento
+                </h2>
+                <p
+                  style={{
+                    fontSize: "1rem",
+                    color: "var(--text-muted)",
+                    lineHeight: 1.7,
+                    marginBottom: "1rem",
+                  }}
+                >
+                  Se hai acquistato una consulenza, prenota qui il tuo
+                  appuntamento: scegli data e ora, l&apos;incontro è in videochiamata
+                  su Google Meet (30 minuti).
+                </p>
+                <a
+                  href="https://calendly.com/mattiaghigo60/30min"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-primary"
+                  style={{
+                    padding: "0.9rem 2rem",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "0.75rem",
+                    textDecoration: "none",
+                  }}
+                >
+                  <Calendar size={18} />
+                  Prenota su Calendly
+                  <ArrowRight size={18} />
+                </a>
+              </div>
 
               {/* Actions */}
               <div
