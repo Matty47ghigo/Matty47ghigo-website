@@ -64,6 +64,23 @@ router.post('/checkout/create-session', async (req, res) => {
             return res.status(400).json({ error: 'Il carrello è vuoto' });
         }
 
+        // CONSULENZAGRATIS vale solo per 1 ora di una sola consulenza.
+        // Il checkout Stripe usa line item ad hoc (price_data), quindi la
+        // restrizione per prodotto di Stripe non si applicherebbe: la
+        // applichiamo qui, lato server, prima di creare la sessione.
+        if ((couponCode || '').toUpperCase() === 'CONSULENZAGRATIS') {
+            const isConsultation = (item) => {
+                const id = item.productId || item.id || item._id || '';
+                return item.isHourly || String(id).startsWith('consulenza-');
+            };
+            const consultationItems = items.filter(isConsultation);
+            const otherItems = items.filter((item) => !isConsultation(item));
+            const totalHours = consultationItems.reduce((sum, i) => sum + (i.quantity || 1), 0);
+            if (consultationItems.length === 0 || otherItems.length > 0 || totalHours !== 1) {
+                return res.status(400).json({ error: 'Il codice CONSULENZAGRATIS vale solo per 1 ora di una sola consulenza: metti nel carrello solo 1 ora di consulenza.' });
+            }
+        }
+
         // Build line items for Stripe
         const lineItems = items.map(item => ({
             price_data: {
