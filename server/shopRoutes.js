@@ -841,11 +841,62 @@ router.get('/admin/orders', verifyToken, isAdmin, async (req, res) => {
 
 // ============ COUPON ROUTES ============
 
+// Info di visualizzazione per la dashboard admin (stesse regole applicate
+// in create-session): a cosa si applica il coupon e se vale per le
+// consulenze. I coupon sono letti live da Stripe; qui si interpreta solo
+// id/metadata del coupon e le regole applicate dal server — nessuna lista
+// scritta a mano dei codici.
+const CONSULTATION_PRODUCT_IDS = {
+    'consulenza-sviluppo': 'prod_VmTG2WY7SYUDQQ',
+    'consulenza-infra': 'prod_VmTGYD40JtJo4t',
+    'consulenza-gaming': 'prod_VmTGsp4Ty7j3ZQ',
+};
+function couponDisplayInfo(coupon) {
+    const id = (coupon.id || '').toUpperCase();
+    const parsed = parseConsultationGiftCode(id);
+    if (parsed) {
+        return {
+            appliesTo: `Consulenza gratuita: ${parsed.name}, ${parsed.hours} ${parsed.hours === 1 ? 'ora' : 'ore'} (${parsed.amount}€)`,
+            validForConsultations: true,
+            consultationDetail: `Solo ${parsed.name} per ${parsed.hours} ${parsed.hours === 1 ? 'ora' : 'ore'}`,
+        };
+    }
+    if (id === 'CONSULENZAGRATIS') {
+        return {
+            appliesTo: 'Consulenza gratuita: 1 ora di una consulenza a scelta',
+            validForConsultations: true,
+            consultationDetail: '1 ora di una consulenza a scelta',
+        };
+    }
+    if (id === 'SCONTO30') {
+        return {
+            appliesTo: 'Solo sito e altri prodotti (escluse le consulenze)',
+            validForConsultations: false,
+            consultationDetail: 'Non valido per le consulenze',
+        };
+    }
+    const restricted = coupon.applies_to && Array.isArray(coupon.applies_to.products) && coupon.applies_to.products.length > 0;
+    if (restricted) {
+        const ids = coupon.applies_to.products;
+        const coversConsultations = Object.values(CONSULTATION_PRODUCT_IDS).some((pid) => ids.includes(pid));
+        return {
+            appliesTo: `Solo ${ids.length} ${ids.length === 1 ? 'prodotto' : 'prodotti'} Stripe: ${ids.join(', ')}`,
+            validForConsultations: coversConsultations,
+            consultationDetail: coversConsultations ? 'Vale anche per le consulenze incluse' : 'Non valido per le consulenze',
+        };
+    }
+    return {
+        appliesTo: 'Tutti i prodotti (sito e consulenze)',
+        validForConsultations: true,
+        consultationDetail: 'Vale per tutti i prodotti, consulenze incluse',
+    };
+}
+
 // Get all coupons (admin)
 router.get('/admin/coupons', verifyToken, isAdmin, async (req, res) => {
     try {
         const stripeCoupons = await stripe.coupons.list({ limit: 100 });
-        res.json({ coupons: stripeCoupons.data });
+        res.json({ coupons: stripeCoupons.data.map((c) => ({ ...c, display: couponDisplayInfo(c) })) });
     } catch (error) {
         console.error('Get coupons error:', error);
         // Return empty list if Stripe is not configured
