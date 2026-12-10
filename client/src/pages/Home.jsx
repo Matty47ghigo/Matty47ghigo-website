@@ -43,6 +43,14 @@ const Home = () => {
   const [newsletterGift, setNewsletterGift] = React.useState(
     () => localStorage.getItem("newsletter_gift") || "sconto30"
   );
+  // Consulenza gratuita: quale consulenza e quante ore (1-8) — il codice
+  // Stripe dipende da questa scelta (es. CONSULENZA-SVILUPPO-3H)
+  const [newsletterGiftProduct, setNewsletterGiftProduct] = React.useState(
+    () => localStorage.getItem("newsletter_gift_product") || "consulenza-sviluppo"
+  );
+  const [newsletterGiftHours, setNewsletterGiftHours] = React.useState(
+    () => parseInt(localStorage.getItem("newsletter_gift_hours") || "1", 10) || 1
+  );
   // Pop-up ridotto in angolo ("Sconto 30%"): cliccabile per riaprirlo
   const [newsletterMinimized, setNewsletterMinimized] = React.useState(false);
 
@@ -98,6 +106,16 @@ const Home = () => {
     }
   };
 
+  // Dopo aver messo la mail il pop-up sparisce e non riappare più:
+  // l'iscrizione è salvata in localStorage ("subscribed") e il badge in
+  // angolo resta disponibile solo finché l'iscrizione non è completata.
+  const closePopupAfterSubscribe = () => {
+    setTimeout(() => {
+      setShowNewsletterPopup(false);
+      setNewsletterMinimized(false);
+    }, 2500);
+  };
+
   const handleNewsletterSubscribe = async (e) => {
     e.preventDefault();
     if (!newsletterEmail) return;
@@ -109,11 +127,14 @@ const Home = () => {
       const res = await axios.post("/api/newsletter/subscribe", {
         email: newsletterEmail,
         gift: newsletterGift,
+        giftProduct: newsletterGiftProduct,
+        giftHours: newsletterGiftHours,
       });
       setNewsletterStatus({ type: "success", message: res.data.message });
       setNewsletterEmail("");
       localStorage.setItem("newsletter_status", "subscribed");
       localStorage.removeItem("newsletter_minimized");
+      closePopupAfterSubscribe();
     } catch (err) {
       setNewsletterStatus({
         type: "error",
@@ -124,6 +145,7 @@ const Home = () => {
         err.response?.data?.message.includes("già iscritto")
       ) {
         localStorage.setItem("newsletter_status", "subscribed");
+        closePopupAfterSubscribe();
       }
     } finally {
       setNewsletterLoading(false);
@@ -159,6 +181,16 @@ const Home = () => {
   const handleNewsletterGiftChange = (gift) => {
     setNewsletterGift(gift);
     localStorage.setItem("newsletter_gift", gift);
+  };
+
+  const handleNewsletterGiftProductChange = (product) => {
+    setNewsletterGiftProduct(product);
+    localStorage.setItem("newsletter_gift_product", product);
+  };
+
+  const handleNewsletterGiftHoursChange = (hours) => {
+    setNewsletterGiftHours(hours);
+    localStorage.setItem("newsletter_gift_hours", String(hours));
   };
 
   const containerVariants = {
@@ -1817,7 +1849,7 @@ const Home = () => {
                 Scegli il tuo regalo di benvenuto:{" "}
                 <b style={{ color: "white" }}>€30 di sconto sul sito</b>{" "}
                 oppure{" "}
-                <b style={{ color: "white" }}>1 ora di consulenza gratis</b>
+                <b style={{ color: "white" }}>una consulenza gratis</b>
                 . Iscriviti e ricevi il codice via email!
               </p>
 
@@ -1860,7 +1892,7 @@ const Home = () => {
                     style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}
                   >
                     Codice SCONTO30: €30 di sconto su qualsiasi servizio o
-                    prodotto, consulenze incluse.
+                    prodotto dello store (non valido per le consulenze).
                   </span>
                 </button>
                 <button
@@ -1886,17 +1918,110 @@ const Home = () => {
                   }}
                 >
                   <b>
-                    {newsletterGift === "gratis" ? "✓ " : ""}1 ora di
-                    consulenza gratis
+                    {newsletterGift === "gratis" ? "✓ " : ""}Consulenza gratis
                   </b>
                   <span
                     style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}
                   >
-                    Codice CONSULENZAGRATIS: la prima ora di una consulenza a
-                    scelta è gratis (Sviluppo €30/ora, Infrastruttura €40/ora,
-                    Gaming €25/ora).
+                    Scegli quale consulenza e quante ore: il codice che ricevi
+                    via email copre proprio quella consulenza per quelle ore.
                   </span>
                 </button>
+
+                {newsletterGift === "gratis" && (
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "0.5rem",
+                      padding: "0.75rem 1rem",
+                      borderRadius: "1.25rem",
+                      border: "1px solid rgba(255,255,255,0.1)",
+                      background: "rgba(255,255,255,0.02)",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "0.35rem",
+                      }}
+                    >
+                      {[
+                        ["consulenza-sviluppo", "Sviluppo Software — €30/ora"],
+                        ["consulenza-infra", "Infrastruttura IT — €40/ora"],
+                        ["consulenza-gaming", "Gaming Community — €25/ora"],
+                      ].map(([value, label]) => (
+                        <button
+                          key={value}
+                          type="button"
+                          onClick={() =>
+                            handleNewsletterGiftProductChange(value)
+                          }
+                          style={{
+                            padding: "0.5rem 0.75rem",
+                            borderRadius: "50px",
+                            cursor: "pointer",
+                            textAlign: "left",
+                            color: "white",
+                            background:
+                              newsletterGiftProduct === value
+                                ? "rgba(0,229,255,0.15)"
+                                : "transparent",
+                            border:
+                              newsletterGiftProduct === value
+                                ? "1px solid var(--accent)"
+                                : "1px solid rgba(255,255,255,0.1)",
+                          }}
+                        >
+                          {newsletterGiftProduct === value ? "✓ " : ""}
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <div
+                      style={{
+                        display: "flex",
+                        gap: "0.4rem",
+                        flexWrap: "wrap",
+                        alignItems: "center",
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: "0.85rem",
+                          color: "var(--text-muted)",
+                        }}
+                      >
+                        Ore:
+                      </span>
+                      {[1, 2, 3, 4, 5, 6, 7, 8].map((h) => (
+                        <button
+                          key={h}
+                          type="button"
+                          onClick={() => handleNewsletterGiftHoursChange(h)}
+                          style={{
+                            minWidth: "2rem",
+                            padding: "0.35rem 0.5rem",
+                            borderRadius: "50px",
+                            cursor: "pointer",
+                            color: "white",
+                            background:
+                              newsletterGiftHours === h
+                                ? "rgba(0,229,255,0.15)"
+                                : "transparent",
+                            border:
+                              newsletterGiftHours === h
+                                ? "1px solid var(--accent)"
+                                : "1px solid rgba(255,255,255,0.1)",
+                          }}
+                        >
+                          {h}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <form
@@ -1935,7 +2060,7 @@ const Home = () => {
                   {newsletterLoading ? (
                     <Loader2 size={24} className="animate-spin" />
                   ) : newsletterGift === "gratis"
-                    ? "Ottieni 1 Ora Gratis"
+                    ? "Ottieni la Consulenza Gratis"
                     : "Ottieni lo Sconto 30€"}
                 </button>
               </form>
