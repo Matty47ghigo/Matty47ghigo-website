@@ -106,9 +106,9 @@ router.post('/checkout/create-session', async (req, res) => {
         // Codici consulenza gratuita CONSULENZA-<PRODOTTO>-<ORE>H (es.
         // CONSULENZA-SVILUPPO-2H): validi solo se il carrello contiene
         // esattamente quel prodotto per quelle ore, e nient'altro.
-        // Tetto 2 ore: i codici 3-8H non sono più emettibili (promotion code
-        // disattivati su Stripe) e vengono rifiutati anche qui, così non
-        // possono essere usati nemmeno conoscendo il codice a mano.
+        // Tetto 2 ore: i codici 3-8H sono stati cancellati da Stripe il
+        // 10/12/2026 e vengono rifiutati anche qui, così non possono essere
+        // usati nemmeno conoscendo il codice a mano.
         const parsedGift = parseConsultationGiftCode(upperCode);
         if (parsedGift && !isIssuableGiftCode(upperCode)) {
             return res.status(400).json({ error: `Il codice ${upperCode} non è più valido: la consulenza gratuita copre al massimo ${MAX_FREE_CONSULTATION_HOURS} ore. Iscriviti di nuovo alla newsletter per ricevere un codice da 1 o 2 ore.` });
@@ -123,16 +123,6 @@ router.post('/checkout/create-session', async (req, res) => {
             }
         }
 
-        // Vecchio codice CONSULENZAGRATIS (100%, 1 ora di una consulenza):
-        // resta valido per chi lo ha già ricevuto.
-        if (upperCode === 'CONSULENZAGRATIS') {
-            const consultationItems = items.filter(isConsultationItem);
-            const otherItems = items.filter((item) => !isConsultationItem(item));
-            const totalHours = consultationItems.reduce((sum, i) => sum + (i.quantity || 1), 0);
-            if (consultationItems.length === 0 || otherItems.length > 0 || totalHours !== 1) {
-                return res.status(400).json({ error: 'Il codice CONSULENZAGRATIS vale solo per 1 ora di una sola consulenza: metti nel carrello solo 1 ora di consulenza.' });
-            }
-        }
 
         // Build line items for Stripe
         const lineItems = items.map(item => ({
@@ -891,13 +881,6 @@ function couponDisplayInfo(coupon) {
             consultationDetail: `Solo ${parsed.name} per ${parsed.hours} ${parsed.hours === 1 ? 'ora' : 'ore'}${noLongerIssuable ? ' — non più emettibile (tetto max 2 ore gratuite)' : ''}`,
         };
     }
-    if (id === 'CONSULENZAGRATIS') {
-        return {
-            appliesTo: 'Consulenza gratuita: 1 ora di una consulenza a scelta',
-            validForConsultations: true,
-            consultationDetail: '1 ora di una consulenza a scelta',
-        };
-    }
     if (id === 'SCONTO30') {
         return {
             appliesTo: 'Solo sito e altri prodotti (escluse le consulenze)',
@@ -1042,8 +1025,8 @@ router.post('/coupons/validate', async (req, res) => {
 
         // Tetto 2 ore: i codici consulenza gratuita 3-8H non sono più validi
         // e vanno rifiutati qui, prima ancora della verifica su Stripe (i
-        // loro promotion code risultano ancora attivi su Stripe: la
-        // disattivazione via API non è disponibile, vedi commit precedente).
+        // coupon 3-8H sono stati cancellati da Stripe il 10/12/2026 e i loro
+        // promotion code sono disattivati in automatico).
         const upperValidateCode = code.toUpperCase();
         if (parseConsultationGiftCode(upperValidateCode) && !isIssuableGiftCode(upperValidateCode)) {
             return res.json({ valid: false, message: `Il codice ${upperValidateCode} non è più valido: la consulenza gratuita copre al massimo ${MAX_FREE_CONSULTATION_HOURS} ore.` });

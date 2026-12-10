@@ -4,14 +4,12 @@
 //   CONSULENZA-SVILUPPO-1H..2H  -> Sviluppo Software, 30€/ora (30€..60€)
 //   CONSULENZA-INFRA-1H..2H     -> Infrastruttura IT, 40€/ora (40€..80€)
 //   CONSULENZA-GAMING-1H..2H    -> Gaming Community, 25€/ora (25€..50€)
-// I vecchi codici 3-8H (18 codici) esistono ancora su Stripe e i loro
-// promotion code sono ancora attivi: la MCP di Stripe non espone
-// l'endpoint di update dei promotion code (10/12/2026), quindi non è stato
-// possibile disattivarli via API e i coupon NON sono stati cancellati.
-// NON sono più emettibili né utilizzabili perché il server li rifiuta in
-// create-session e in /coupons/validate (vedi isIssuableGiftCode /
-// MAX_FREE_CONSULTATION_HOURS). Per disattivarli anche su Stripe serve
-// farlo a mano dalla Dashboard Stripe (Promotion Codes -> active=false).
+// I vecchi codici 3-8H (18 codici) sono stati CANCELLATI da Stripe il
+// 10/12/2026 (su richiesta di Mattia): cancellando un coupon, Stripe
+// disattiva in automatico anche il suo promotion code. Non sono più
+// emettibili né utilizzabili: il server li rifiuta in create-session e in
+// /coupons/validate (vedi isIssuableGiftCode / MAX_FREE_CONSULTATION_HOURS)
+// e la verifica su Stripe li segnala come non validi.
 // Ogni codice è un coupon Stripe amount_off (una tantum, max 100 utilizzi)
 // + promotion code con lo stesso testo, creato in LIVE.
 // NOTA: i coupon NON hanno applies_to, perché il checkout del sito usa
