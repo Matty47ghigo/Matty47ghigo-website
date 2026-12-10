@@ -167,6 +167,9 @@ const NewsletterSchema = new mongoose.Schema({
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     isVerified: { type: Boolean, default: false },
     verificationToken: String,
+    // Regalo di benvenuto scelto nel pop-up newsletter:
+    // 'sconto30' = 30€ di sconto (SCONTO30), 'gratis' = 1 ora di consulenza gratis (CONSULENZAGRATIS)
+    gift: { type: String, enum: ['sconto30', 'gratis'], default: 'sconto30' },
     subscribedAt: { type: Date, default: Date.now }
 });
 
