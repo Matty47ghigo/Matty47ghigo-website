@@ -1017,6 +1017,15 @@ router.post('/coupons/validate', async (req, res) => {
             return res.json({ valid: false, message: 'Codice non inserito' });
         }
 
+        // Tetto 2 ore: i codici consulenza gratuita 3-8H non sono più validi
+        // e vanno rifiutati qui, prima ancora della verifica su Stripe (i
+        // loro promotion code risultano ancora attivi su Stripe: la
+        // disattivazione via API non è disponibile, vedi commit precedente).
+        const upperValidateCode = code.toUpperCase();
+        if (parseConsultationGiftCode(upperValidateCode) && !isIssuableGiftCode(upperValidateCode)) {
+            return res.json({ valid: false, message: `Il codice ${upperValidateCode} non è più valido: la consulenza gratuita copre al massimo ${MAX_FREE_CONSULTATION_HOURS} ore.` });
+        }
+
         // First check Stripe for the coupon code
         try {
             // Search for promotion codes
