@@ -13,6 +13,7 @@ import {
   EyeOff,
   Github,
   MessageSquare,
+  Chrome,
   CheckCircle,
   AlertCircle,
   Send,
@@ -20,7 +21,7 @@ import {
 import axios from "axios";
 import { useCart } from "../context/CartContext";
 import { PayPalScriptProvider, PayPalButtons } from "@paypal/react-paypal-js";
-import { GoogleLogin } from "@react-oauth/google";
+import { useGoogleLogin } from "@react-oauth/google";
 
 const Checkout = () => {
   const navigate = useNavigate();
@@ -191,6 +192,14 @@ const Checkout = () => {
       setLoading(false);
     }
   };
+
+  // Un solo pulsante "Continua con Google": il componente GoogleLogin
+  // di Google rendeva il pulsante due volte identico in pagina, quindi
+  // si usa useGoogleLogin con un pulsante nostro (stesso flusso).
+  const googleLogin = useGoogleLogin({
+    onSuccess: handleGoogleSuccess,
+    onError: () => setError("Google LogIn Failed"),
+  });
 
   const handleTelegramLogin = async (user) => {
     localStorage.setItem("auth_provider", "telegram");
@@ -640,15 +649,15 @@ const Checkout = () => {
                           marginBottom: "2rem",
                         }}
                       >
-                        <div style={{ width: "100%", display: "flex", justifyContent: "center" }}>
-                          <GoogleLogin
-                            onSuccess={handleGoogleSuccess}
-                            onError={() => setError("Google LogIn Failed")}
-                            theme="filled_black"
-                            shape="pill"
-                            text="continue_with"
-                          />
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => googleLogin()}
+                          className="btn-social"
+                          style={{ width: "100%", justifyContent: "center" }}
+                        >
+                          <Chrome size={18} />
+                          Continua con Google
+                        </button>
                         <button
                           onClick={handleGitHubLogin}
                           className="btn-social"
