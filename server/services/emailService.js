@@ -73,4 +73,104 @@ const sendOrderConfirmation = async (order) => {
     }
 };
 
-module.exports = { sendOrderConfirmation };
+
+// Indirizzo admin che riceve le notifiche di nuovo ordine.
+// Sovrascrivibile con ADMIN_EMAIL in ambiente; default: mail principale di Mattia.
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'mattiaghigo60@gmail.com';
+
+// Escape minimo per i dati inseriti dal cliente (nome, email, nomi articolo).
+const escapeHtml = (value) => String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+/**
+ * Notifica all'admin (Mattia) di un nuovo ordine pagato.
+ * Si invia solo da finalizeOrder, quindi solo per ordini con status
+ * 'completed' (pagati o gratuiti a 0 euro): mai per carrelli abbandonati
+ * o sessioni di checkout non pagate.
+ * @param {Object} order - The order document from MongoDB.
+ */
+const sendNewOrderAdminNotification = async (order) => {
+    const { items = [], total = 0, subtotal = 0, discount = 0, couponCode, billingInfo = {}, orderNumber, paymentMethod, completedAt, createdAt } = order;
+    const customerName = [billingInfo.firstName, billingInfo.lastName].filter(Boolean).join(' ')
+        || billingInfo.fullName || 'Cliente';
+    const orderDate = new Date(completedAt || createdAt || Date.now());
+    const orderDateLabel = orderDate.toLocaleString('it-IT', { timeZone: 'Europe/Rome', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const appUrl = process.env.APP_URL || 'https://matty47ghigo-studios.vercel.app';
+
+    const itemsHtml = items.map(item => {
+        const options = item.options && Object.keys(item.options).length > 0
+            ? Object.entries(item.options).map(([k, v]) => `${k}: ${v}`).join(', ')
+            : '';
+        // Per le consulenze la quantità = ore acquistate (1-8).
+        const hoursNote = item.options && item.options.ore ? ` (${item.options.ore} ore)` : '';
+        return `
+        <tr>
+            <td style="padding: 10px 8px; border-bottom: 1px solid #eee;">${escapeHtml(item.name)}${escapeHtml(hoursNote)}${options ? `<br><span style="color: #666; font-size: 13px;">${escapeHtml(options)}</span>` : ''}</td>
+            <td style="padding: 10px 8px; border-bottom: 1px solid #eee; text-align: center;">${item.quantity || 1}</td>
+            <td style="padding: 10px 8px; border-bottom: 1px solid #eee; text-align: right;">€ ${(item.price || 0).toFixed(2)}</td>
+            <td style="padding: 10px 8px; border-bottom: 1px solid #eee; text-align: right;">€ ${((item.price || 0) * (item.quantity || 1)).toFixed(2)}</td>
+        </tr>`;
+    }).join('');
+
+    const mailOptions = {
+        from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
+        to: ADMIN_EMAIL,
+        subject: `🛒 NUOVO ORDINE #${orderNumber} - € ${(total || 0).toFixed(2)} - Matty47ghigo Studios`,
+        html: `
+            <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e0e0e0; border-radius: 12px; overflow: hidden; background-color: #ffffff;">
+                <div style="background: #050505; padding: 30px; text-align: center; border-bottom: 4px solid #00e5ff;">
+                    <h1 style="color: #ffffff; margin: 0; font-size: 24px;">🛒 Nuovo ordine ricevuto!</h1>
+                    <p style="margin: 10px 0 0; color: #00e5ff; font-size: 16px;">Ordine #${escapeHtml(orderNumber)} &bull; ${escapeHtml(orderDateLabel)}</p>
+                </div>
+                <div style="padding: 30px;">
+                    <h2 style="font-size: 18px; color: #333; margin-top: 0;">Cliente</h2>
+                    <p style="margin: 4px 0; color: #333;"><strong>${escapeHtml(customerName)}</strong></p>
+                    <p style="margin: 4px 0; color: #555;">Email: ${escapeHtml(billingInfo.email || '')}</p>
+                    ${billingInfo.phone ? `<p style="margin: 4px 0; color: #555;">Telefono: ${escapeHtml(billingInfo.phone)}</p>` : ''}
+                    <p style="margin: 4px 0; color: #555;">Pagamento: ${escapeHtml(paymentMethod || 'non indicato')}</p>
+
+                    <h2 style="font-size: 18px; color: #333; margin-top: 28px;">Articoli</h2>
+                    <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
+                        <thead>
+                            <tr style="text-align: left; color: #666;">
+                                <th style="padding: 8px; border-bottom: 2px solid #eee;">Articolo</th>
+                                <th style="padding: 8px; border-bottom: 2px solid #eee; text-align: center;">Qt&agrave;</th>
+                                <th style="padding: 8px; border-bottom: 2px solid #eee; text-align: right;">Prezzo</th>
+                                <th style="padding: 8px; border-bottom: 2px solid #eee; text-align: right;">Totale</th>
+                            </tr>
+                        </thead>
+                        <tbody>${itemsHtml}</tbody>
+                    </table>
+
+                    <div style="margin-top: 20px; font-size: 15px; color: #333;">
+                        <p style="margin: 4px 0; display: flex; justify-content: space-between;"><span>Subtotale:</span><span>€ ${(subtotal || 0).toFixed(2)}</span></p>
+                        ${(discount || 0) > 0 ? `<p style="margin: 4px 0; display: flex; justify-content: space-between;"><span>Sconto${couponCode ? ` (codice ${escapeHtml(couponCode)})` : ''}:</span><span>- € ${(discount || 0).toFixed(2)}</span></p>` : (couponCode ? `<p style="margin: 4px 0;">Codice sconto usato: <strong>${escapeHtml(couponCode)}</strong></p>` : '')}
+                        <p style="margin: 12px 0 0; display: flex; justify-content: space-between; font-weight: bold; font-size: 18px;"><span>Totale pagato:</span><span>€ ${(total || 0).toFixed(2)}</span></p>
+                    </div>
+
+                    <div style="margin-top: 30px; text-align: center;">
+                        <a href="${appUrl}/dashboard/admin-orders" style="background-color: #050505; color: white; padding: 12px 25px; border-radius: 50px; text-decoration: none; font-weight: bold; display: inline-block;">Vedi l'ordine in dashboard</a>
+                    </div>
+                </div>
+                <div style="padding: 20px; text-align: center; color: #999; font-size: 12px; border-top: 1px solid #eee;">
+                    Notifica automatica nuovo ordine &bull; Matty47ghigo Studios
+                </div>
+            </div>
+        `
+    };
+
+    try {
+        await transporter.sendMail(mailOptions);
+        console.log(`New-order admin notification sent for order ${orderNumber} to ${ADMIN_EMAIL}`);
+        return { success: true };
+    } catch (error) {
+        console.error('Admin notification email sending failed:', error);
+        return { success: false, error: error.message };
+    }
+};
+
+module.exports = { sendOrderConfirmation,
+    sendNewOrderAdminNotification };

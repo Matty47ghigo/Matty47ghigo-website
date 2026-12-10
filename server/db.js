@@ -127,6 +127,10 @@ const OrderSchema = new mongoose.Schema({
     expiresAt: Date,
     completedAt: Date,
     emailSent: { type: Boolean, default: false },
+    // Notifica mail di nuovo ordine gia inviata all'admin (mattiaghigo60@gmail.com).
+    // Flag separato da emailSent: se l'invio fallisce, finalizeOrder riprova
+    // alla prossima finalizzazione senza rimandare la conferma al cliente.
+    adminEmailSent: { type: Boolean, default: false },
     createdAt: { type: Date, default: Date.now },
     updatedAt: { type: Date, default: Date.now }
 });

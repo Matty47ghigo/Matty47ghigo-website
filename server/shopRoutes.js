@@ -8,20 +8,43 @@ const { verifyToken, isAdmin } = require('./authMiddleware');
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || 'sk_live_placeholder');
 
 // ============ STRIPE CHECKOUT ROUTES ============
-const { sendOrderConfirmation } = require('./services/emailService');
+const { sendOrderConfirmation, sendNewOrderAdminNotification } = require('./services/emailService');
 const payPalService = require('./services/payPalService');
 const { parseConsultationGiftCode, isIssuableGiftCode, MAX_FREE_CONSULTATION_HOURS, isConsultationItem } = require('./utils/consultationGifts');
 
 // Helper to get or create Stripe customer
+// Finalizza un ordine pagato: conferma al cliente + notifica all'admin.
+// Punto unico di finalizzazione (webhook Stripe, verify-session, capture
+// PayPal, ordini gratuiti a 0 euro): si attiva solo con status 'completed',
+// mai per carrelli abbandonati o sessioni non pagate. I due invii hanno
+// flag separati (emailSent / adminEmailSent): se uno fallisce, l'altro non
+// viene rimandato e il fallito viene riprovato alla prossima finalizzazione.
 const finalizeOrder = async (order) => {
-    if (order.status === 'completed' && !order.emailSent) {
+    if (order.status !== 'completed') return;
+    let changed = false;
+    if (!order.emailSent) {
         console.log(`Sending confirmation email for order ${order.orderNumber}`);
         const result = await sendOrderConfirmation(order);
         if (result.success) {
             order.emailSent = true;
-            await order.save();
+            changed = true;
         }
     }
+    if (!order.adminEmailSent) {
+        console.log(`Sending new-order admin notification for order ${order.orderNumber}`);
+        try {
+            const result = await sendNewOrderAdminNotification(order);
+            if (result.success) {
+                order.adminEmailSent = true;
+                changed = true;
+            }
+        } catch (error) {
+            // La notifica admin non deve mai bloccare la finalizzazione
+            // dell'ordine o la conferma gia inviata al cliente.
+            console.error(`Admin notification failed for order ${order.orderNumber}:`, error);
+        }
+    }
+    if (changed) await order.save();
 };
 
 const getOrCreateStripeCustomer = async (userId, billingInfo) => {
