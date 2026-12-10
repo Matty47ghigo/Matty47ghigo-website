@@ -38,11 +38,25 @@ const Home = () => {
     message: "",
   });
   const [showNewsletterPopup, setShowNewsletterPopup] = React.useState(false);
+  // Regalo scelto nel pop-up: 'sconto30' = 30€ di sconto sul sito,
+  // 'gratis' = 1 ora di consulenza gratis (codice CONSULENZAGRATIS)
+  const [newsletterGift, setNewsletterGift] = React.useState(
+    () => localStorage.getItem("newsletter_gift") || "sconto30"
+  );
+  // Pop-up ridotto in angolo ("Sconto 30%"): cliccabile per riaprirlo
+  const [newsletterMinimized, setNewsletterMinimized] = React.useState(false);
 
   React.useEffect(() => {
     // Check if user has already subscribed or dismissed
     const status = localStorage.getItem("newsletter_status");
-    if (!status) {
+    if (
+      status === "dismissed" &&
+      localStorage.getItem("newsletter_minimized") === "1" &&
+      localStorage.getItem("newsletter_closed") !== "1"
+    ) {
+      // Pop-up chiuso in precedenza: resta il badge "Sconto 30%" in angolo
+      setNewsletterMinimized(true);
+    } else if (!status) {
       const timer = setTimeout(() => setShowNewsletterPopup(true), 5000);
       return () => clearTimeout(timer);
     }
@@ -94,30 +108,57 @@ const Home = () => {
     try {
       const res = await axios.post("/api/newsletter/subscribe", {
         email: newsletterEmail,
+        gift: newsletterGift,
       });
       setNewsletterStatus({ type: "success", message: res.data.message });
       setNewsletterEmail("");
+      localStorage.setItem("newsletter_status", "subscribed");
+      localStorage.removeItem("newsletter_minimized");
     } catch (err) {
       setNewsletterStatus({
         type: "error",
         message: err.response?.data?.message || "Errore durante l'iscrizione",
       });
-    } finally {
-      setNewsletterLoading(false);
       if (
         err.response?.status === 400 &&
         err.response?.data?.message.includes("già iscritto")
       ) {
         localStorage.setItem("newsletter_status", "subscribed");
       }
+    } finally {
+      setNewsletterLoading(false);
       // Reset status after 5 seconds
       setTimeout(() => setNewsletterStatus({ type: "", message: "" }), 5000);
     }
   };
 
+  // Chiudere il pop-up non lo fa sparire del tutto: si riduce nel badge
+  // "Sconto 30%" in basso a destra, cliccabile per riaprirlo.
   const handleNewsletterDismiss = () => {
     setShowNewsletterPopup(false);
+    setNewsletterMinimized(true);
     localStorage.setItem("newsletter_status", "dismissed");
+    localStorage.setItem("newsletter_minimized", "1");
+    localStorage.removeItem("newsletter_closed");
+  };
+
+  const handleNewsletterReopen = () => {
+    setNewsletterMinimized(false);
+    localStorage.removeItem("newsletter_minimized");
+    setShowNewsletterPopup(true);
+  };
+
+  // Chiusura definitiva dal badge: il pop-up non ricompare più.
+  const handleNewsletterCloseForever = (e) => {
+    e.stopPropagation();
+    setNewsletterMinimized(false);
+    localStorage.setItem("newsletter_closed", "1");
+    localStorage.removeItem("newsletter_minimized");
+  };
+
+  const handleNewsletterGiftChange = (gift) => {
+    setNewsletterGift(gift);
+    localStorage.setItem("newsletter_gift", gift);
   };
 
   const containerVariants = {
@@ -1773,10 +1814,90 @@ const Home = () => {
                   lineHeight: 1.6,
                 }}
               >
-                Iscriviti alla newsletter e ricevi immediatamente un{" "}
-                <b style={{ color: "white" }}>codice sconto da 30€</b> da
-                utilizzare sul nostro store!
+                Scegli il tuo regalo di benvenuto:{" "}
+                <b style={{ color: "white" }}>€30 di sconto sul sito</b>{" "}
+                oppure{" "}
+                <b style={{ color: "white" }}>1 ora di consulenza gratis</b>
+                . Iscriviti e ricevi il codice via email!
               </p>
+
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0.75rem",
+                  marginBottom: "1.5rem",
+                  textAlign: "left",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleNewsletterGiftChange("sconto30")}
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "0.25rem",
+                    padding: "1rem 1.25rem",
+                    borderRadius: "1.25rem",
+                    cursor: "pointer",
+                    textAlign: "left",
+                    background:
+                      newsletterGift === "sconto30"
+                        ? "rgba(0,229,255,0.08)"
+                        : "rgba(255,255,255,0.02)",
+                    border:
+                      newsletterGift === "sconto30"
+                        ? "2px solid var(--accent)"
+                        : "1px solid rgba(255,255,255,0.1)",
+                    color: "white",
+                  }}
+                >
+                  <b>
+                    {newsletterGift === "sconto30" ? "✓ " : ""}€30 di sconto
+                    sul sito
+                  </b>
+                  <span
+                    style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}
+                  >
+                    Codice SCONTO30: €30 di sconto su qualsiasi servizio o
+                    prodotto, consulenze incluse.
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleNewsletterGiftChange("gratis")}
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "0.25rem",
+                    padding: "1rem 1.25rem",
+                    borderRadius: "1.25rem",
+                    cursor: "pointer",
+                    textAlign: "left",
+                    background:
+                      newsletterGift === "gratis"
+                        ? "rgba(0,229,255,0.08)"
+                        : "rgba(255,255,255,0.02)",
+                    border:
+                      newsletterGift === "gratis"
+                        ? "2px solid var(--accent)"
+                        : "1px solid rgba(255,255,255,0.1)",
+                    color: "white",
+                  }}
+                >
+                  <b>
+                    {newsletterGift === "gratis" ? "✓ " : ""}1 ora di
+                    consulenza gratis
+                  </b>
+                  <span
+                    style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}
+                  >
+                    Codice CONSULENZAGRATIS: la prima ora di una consulenza a
+                    scelta è gratis (Sviluppo €30/ora, Infrastruttura €40/ora,
+                    Gaming €25/ora).
+                  </span>
+                </button>
+              </div>
 
               <form
                 onSubmit={handleNewsletterSubscribe}
@@ -1813,9 +1934,9 @@ const Home = () => {
                 >
                   {newsletterLoading ? (
                     <Loader2 size={24} className="animate-spin" />
-                  ) : (
-                    "Ottieni lo Sconto 30€"
-                  )}
+                  ) : newsletterGift === "gratis"
+                    ? "Ottieni 1 Ora Gratis"
+                    : "Ottieni lo Sconto 30€"}
                 </button>
               </form>
 
@@ -1851,6 +1972,50 @@ const Home = () => {
               </p>
             </motion.div>
           </div>
+        )}
+      </AnimatePresence>
+
+      {/* Badge "Sconto 30%" in angolo: il pop-up ridotto, cliccabile per
+          riaprirlo e chiudibile definitivamente con la X. */}
+      <AnimatePresence>
+        {newsletterMinimized && !showNewsletterPopup && (
+          <motion.button
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 20 }}
+            onClick={handleNewsletterReopen}
+            style={{
+              position: "fixed",
+              right: "1.25rem",
+              bottom: "1.25rem",
+              zIndex: 1999,
+              display: "flex",
+              alignItems: "center",
+              gap: "0.5rem",
+              padding: "0.75rem 1rem",
+              borderRadius: "50px",
+              border: "1px solid var(--accent)",
+              background: "#050505",
+              color: "white",
+              fontWeight: 800,
+              cursor: "pointer",
+              boxShadow: "0 10px 30px rgba(0,0,0,0.5)",
+            }}
+          >
+            <span>🎁 Sconto 30%</span>
+            <span
+              onClick={handleNewsletterCloseForever}
+              title="Chiudi"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                color: "var(--text-dim)",
+                cursor: "pointer",
+              }}
+            >
+              <X size={16} />
+            </span>
+          </motion.button>
         )}
       </AnimatePresence>
     </div>
