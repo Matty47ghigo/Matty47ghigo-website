@@ -25,6 +25,8 @@ const AdminOrders = () => {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedOrder, setSelectedOrder] = useState(null);
+  const [bookingForm, setBookingForm] = useState(null);
+  const [savingBooking, setSavingBooking] = useState(false);
   const [filter, setFilter] = useState("all");
   const [searchTerm, setSearchTerm] = useState("");
   const [stats, setStats] = useState({
@@ -38,6 +40,33 @@ const AdminOrders = () => {
   useEffect(() => {
     fetchOrders();
   }, []);
+
+  // Precompila il modulo prenotazione quando si apre il dettaglio ordine.
+  useEffect(() => {
+    if (!selectedOrder) {
+      setBookingForm(null);
+      return;
+    }
+    const b = selectedOrder.booking || {};
+    const toLocal = (v) => {
+      if (!v) return "";
+      const d = new Date(v);
+      if (Number.isNaN(d.getTime())) return "";
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+    setBookingForm({
+      calendlyUrl: b.calendlyUrl || "https://calendly.com/mattiaghigo60/30min",
+      calendlyEventUri: b.calendlyEventUri || "",
+      meetUrl: b.meetUrl || "",
+      inviteeName: b.inviteeName || "",
+      inviteeEmail: b.inviteeEmail || "",
+      startTime: toLocal(b.startTime),
+      endTime: toLocal(b.endTime),
+      status: b.status || "booked",
+      slotsBooked: b.slotsBooked || "",
+    });
+  }, [selectedOrder]);
 
   const fetchOrders = async () => {
     try {
@@ -81,6 +110,46 @@ const AdminOrders = () => {
     } catch (error) {
       console.error("Error updating order:", error);
       alert("Errore durante l'aggiornamento dell'ordine");
+    }
+  };
+
+  // Consulenze: le ore acquistate sono in items[].options.ore (la quantità
+  // nel carrello è uguale alle ore, 1-8). Calendly ha un solo tipo di evento
+  // da 30 minuti e le API non permettono di crearne uno da 60 minuti:
+  // la consulenza si copre con slot consecutivi da 30 minuti (2 slot = 1 ora).
+  const getConsultationHours = (order) =>
+    (order?.items || [])
+      .filter(
+        (item) =>
+          item?.options?.ore || /consulenza/i.test(item?.name || ""),
+      )
+      .reduce(
+        (sum, item) =>
+          sum + (Number(item?.options?.ore) || Number(item?.quantity) || 0),
+        0,
+      );
+  const isConsultationOrder = (order) => getConsultationHours(order) > 0;
+
+  // Registra/aggiorna la prenotazione Calendly dell'ordine. I dati vanno
+  // verificati in Calendly: il link Google Meet è nel campo
+  // location.join_url dell'evento (GET /scheduled_events/{uuid}) e
+  // nome/email dell'invitato da GET /scheduled_events/{uuid}/invitees.
+  // Il server non ha un token Calendly, quindi non può leggerli da solo.
+  const saveBooking = async () => {
+    if (!selectedOrder || !bookingForm) return;
+    try {
+      setSavingBooking(true);
+      const res = await api.patch(
+        `/api/shop/orders/${selectedOrder._id}/booking`,
+        bookingForm,
+      );
+      if (res?.data) setSelectedOrder(res.data);
+      fetchOrders();
+    } catch (error) {
+      console.error("Error saving booking:", error);
+      alert("Errore durante il salvataggio della prenotazione");
+    } finally {
+      setSavingBooking(false);
     }
   };
 
@@ -1027,6 +1096,331 @@ const AdminOrders = () => {
                     ))}
                   </div>
                 </div>
+
+                {/* Prenotazione Calendly (solo consulenze) */}
+                {isConsultationOrder(selectedOrder) && (
+                  <div style={{ marginBottom: "1.5rem" }}>
+                    <h4
+                      style={{
+                        fontSize: "0.85rem",
+                        fontWeight: 700,
+                        color: "var(--text-dim)",
+                        marginBottom: "0.75rem",
+                        textTransform: "uppercase",
+                        letterSpacing: "0.05em",
+                      }}
+                    >
+                      Prenotazione Calendly
+                    </h4>
+                    <div className="card" style={{ padding: "1rem" }}>
+                      <p
+                        style={{
+                          fontSize: "0.9rem",
+                          color: "var(--text-muted)",
+                          marginBottom: "0.75rem",
+                          lineHeight: 1.6,
+                        }}
+                      >
+                        Consulenza da {getConsultationHours(selectedOrder)}{" "}
+                        {getConsultationHours(selectedOrder) === 1
+                          ? "ora"
+                          : "ore"}
+                        : servono{" "}
+                        {getConsultationHours(selectedOrder) * 2} slot
+                        consecutivi da 30 minuti (2 slot = 1 ora). Calendly
+                        ha solo l&apos;evento da 30 minuti: non si può creare
+                        un evento da 60 minuti via API, va creato a mano su
+                        Calendly se lo vuoi.
+                      </p>
+                      <div
+                        style={{
+                          display: "flex",
+                          gap: "0.5rem",
+                          flexWrap: "wrap",
+                          marginBottom: "0.75rem",
+                        }}
+                      >
+                        <a
+                          href="https://calendly.com/mattiaghigo60/30min"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{
+                            color: "var(--accent)",
+                            fontWeight: 600,
+                            fontSize: "0.9rem",
+                            textDecoration: "none",
+                          }}
+                        >
+                          Link prenotazione Calendly ↗
+                        </a>
+                        <a
+                          href="https://calendly.com/app/scheduled_events"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{
+                            color: "var(--accent)",
+                            fontWeight: 600,
+                            fontSize: "0.9rem",
+                            textDecoration: "none",
+                          }}
+                        >
+                          Vedi le prenotazioni su Calendly ↗
+                        </a>
+                      </div>
+                      {selectedOrder.booking?.meetUrl ||
+                      selectedOrder.booking?.startTime ? (
+                        <div
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns:
+                              "repeat(auto-fit, minmax(150px, 1fr))",
+                            gap: "1rem",
+                            marginBottom: "0.75rem",
+                          }}
+                        >
+                          <div>
+                            <p
+                              style={{
+                                fontSize: "0.75rem",
+                                color: "var(--text-muted)",
+                                marginBottom: "0.25rem",
+                              }}
+                            >
+                              Invitato
+                            </p>
+                            <p style={{ fontWeight: 600 }}>
+                              {selectedOrder.booking?.inviteeName || "-"}
+                            </p>
+                            <p
+                              style={{
+                                fontSize: "0.85rem",
+                                color: "var(--text-muted)",
+                              }}
+                            >
+                              {selectedOrder.booking?.inviteeEmail || ""}
+                            </p>
+                          </div>
+                          <div>
+                            <p
+                              style={{
+                                fontSize: "0.75rem",
+                                color: "var(--text-muted)",
+                                marginBottom: "0.25rem",
+                              }}
+                            >
+                              Data e ora
+                            </p>
+                            <p style={{ fontWeight: 600 }}>
+                              {selectedOrder.booking?.startTime
+                                ? formatDate(selectedOrder.booking.startTime)
+                                : "-"}
+                            </p>
+                            {selectedOrder.booking?.slotsBooked && (
+                              <p
+                                style={{
+                                  fontSize: "0.85rem",
+                                  color: "var(--text-muted)",
+                                }}
+                              >
+                                {selectedOrder.booking.slotsBooked} slot
+                                prenotati
+                              </p>
+                            )}
+                          </div>
+                          <div>
+                            <p
+                              style={{
+                                fontSize: "0.75rem",
+                                color: "var(--text-muted)",
+                                marginBottom: "0.25rem",
+                              }}
+                            >
+                              Google Meet
+                            </p>
+                            {selectedOrder.booking?.meetUrl ? (
+                              <a
+                                href={selectedOrder.booking.meetUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{
+                                  color: "var(--accent)",
+                                  fontWeight: 600,
+                                  textDecoration: "none",
+                                }}
+                              >
+                                Apri il Meet ↗
+                              </a>
+                            ) : (
+                              <p style={{ fontWeight: 600 }}>-</p>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <p
+                          style={{
+                            fontSize: "0.9rem",
+                            color: "var(--text-muted)",
+                            marginBottom: "0.75rem",
+                          }}
+                        >
+                          Nessuna prenotazione registrata per questo ordine.
+                          Verificala su Calendly e registrala qui sotto.
+                        </p>
+                      )}
+                      {bookingForm && (
+                        <div
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns:
+                              "repeat(auto-fit, minmax(200px, 1fr))",
+                            gap: "0.75rem",
+                          }}
+                        >
+                          <input
+                            placeholder="Link Calendly prenotazione"
+                            value={bookingForm.calendlyUrl}
+                            onChange={(e) =>
+                              setBookingForm({
+                                ...bookingForm,
+                                calendlyUrl: e.target.value,
+                              })
+                            }
+                            style={{
+                              padding: "0.6rem",
+                              borderRadius: "0.5rem",
+                              border: "1px solid var(--border-subtle)",
+                              background: "rgba(255,255,255,0.05)",
+                              color: "white",
+                            }}
+                          />
+                          <input
+                            placeholder="Link Google Meet"
+                            value={bookingForm.meetUrl}
+                            onChange={(e) =>
+                              setBookingForm({
+                                ...bookingForm,
+                                meetUrl: e.target.value,
+                              })
+                            }
+                            style={{
+                              padding: "0.6rem",
+                              borderRadius: "0.5rem",
+                              border: "1px solid var(--border-subtle)",
+                              background: "rgba(255,255,255,0.05)",
+                              color: "white",
+                            }}
+                          />
+                          <input
+                            placeholder="Nome invitato"
+                            value={bookingForm.inviteeName}
+                            onChange={(e) =>
+                              setBookingForm({
+                                ...bookingForm,
+                                inviteeName: e.target.value,
+                              })
+                            }
+                            style={{
+                              padding: "0.6rem",
+                              borderRadius: "0.5rem",
+                              border: "1px solid var(--border-subtle)",
+                              background: "rgba(255,255,255,0.05)",
+                              color: "white",
+                            }}
+                          />
+                          <input
+                            placeholder="Email invitato"
+                            value={bookingForm.inviteeEmail}
+                            onChange={(e) =>
+                              setBookingForm({
+                                ...bookingForm,
+                                inviteeEmail: e.target.value,
+                              })
+                            }
+                            style={{
+                              padding: "0.6rem",
+                              borderRadius: "0.5rem",
+                              border: "1px solid var(--border-subtle)",
+                              background: "rgba(255,255,255,0.05)",
+                              color: "white",
+                            }}
+                          />
+                          <input
+                            type="datetime-local"
+                            value={bookingForm.startTime}
+                            onChange={(e) =>
+                              setBookingForm({
+                                ...bookingForm,
+                                startTime: e.target.value,
+                              })
+                            }
+                            style={{
+                              padding: "0.6rem",
+                              borderRadius: "0.5rem",
+                              border: "1px solid var(--border-subtle)",
+                              background: "rgba(255,255,255,0.05)",
+                              color: "white",
+                            }}
+                          />
+                          <input
+                            type="datetime-local"
+                            value={bookingForm.endTime}
+                            onChange={(e) =>
+                              setBookingForm({
+                                ...bookingForm,
+                                endTime: e.target.value,
+                              })
+                            }
+                            style={{
+                              padding: "0.6rem",
+                              borderRadius: "0.5rem",
+                              border: "1px solid var(--border-subtle)",
+                              background: "rgba(255,255,255,0.05)",
+                              color: "white",
+                            }}
+                          />
+                          <input
+                            type="number"
+                            min="1"
+                            placeholder="Slot prenotati"
+                            value={bookingForm.slotsBooked}
+                            onChange={(e) =>
+                              setBookingForm({
+                                ...bookingForm,
+                                slotsBooked: e.target.value,
+                              })
+                            }
+                            style={{
+                              padding: "0.6rem",
+                              borderRadius: "0.5rem",
+                              border: "1px solid var(--border-subtle)",
+                              background: "rgba(255,255,255,0.05)",
+                              color: "white",
+                            }}
+                          />
+                        </div>
+                      )}
+                      <button
+                        onClick={saveBooking}
+                        disabled={savingBooking}
+                        style={{
+                          marginTop: "0.75rem",
+                          padding: "0.6rem 1.25rem",
+                          borderRadius: "50px",
+                          border: "none",
+                          background: "var(--accent)",
+                          color: "white",
+                          fontWeight: 600,
+                          cursor: savingBooking ? "default" : "pointer",
+                          opacity: savingBooking ? 0.6 : 1,
+                        }}
+                      >
+                        {savingBooking
+                          ? "Salvataggio..."
+                          : "Salva prenotazione"}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Totals */}
                 <div className="card" style={{ padding: "1rem" }}>

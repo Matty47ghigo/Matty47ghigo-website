@@ -103,6 +103,25 @@ const OrderSchema = new mongoose.Schema({
     total: Number,
     status: { type: String, enum: ['pending', 'processing', 'completed', 'cancelled'], default: 'pending' },
     paymentId: String,
+    // Prenotazione Calendly dell'ordine (solo consulenze). Compilata
+    // dall'admin in dashboard dopo aver verificato la prenotazione in
+    // Calendly: il link Meet è nel campo location.join_url dell'evento
+    // Calendly (GET /scheduled_events/{uuid}) e i dati invitato da
+    // GET /scheduled_events/{uuid}/invitees. Calendly non permette di
+    // creare tipi di evento via API, quindi non esiste un evento da
+    // 60 minuti: la consulenza si copre con slot consecutivi da 30 minuti
+    // (2 slot = 1 ora).
+    booking: {
+        calendlyUrl: String,
+        calendlyEventUri: String,
+        meetUrl: String,
+        inviteeName: String,
+        inviteeEmail: String,
+        startTime: Date,
+        endTime: Date,
+        status: { type: String, default: 'booked' },
+        slotsBooked: Number
+    },
     invoiceUrl: String,
     notes: String,
     expiresAt: Date,

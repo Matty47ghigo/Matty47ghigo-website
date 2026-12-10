@@ -40,6 +40,21 @@ const CheckoutSuccess = () => {
     }).format(price / 100);
   };
 
+  // Consulenze: le ore acquistate sono in items[].options.ore (la quantità
+  // nel carrello è uguale alle ore, 1-8). Calendly ha un solo tipo di evento
+  // da 30 minuti e le API non permettono di crearne uno da 60 minuti:
+  // la consulenza si copre con slot consecutivi da 30 minuti (2 slot = 1 ora).
+  const consultationItems = (order?.items || []).filter(
+    (item) =>
+      item?.options?.ore || /consulenza/i.test(item?.name || ""),
+  );
+  const consultationHours = consultationItems.reduce(
+    (sum, item) =>
+      sum + (Number(item?.options?.ore) || Number(item?.quantity) || 0),
+    0,
+  );
+  const consultationSlots = consultationHours * 2;
+
   return (
     <div
       style={{
@@ -295,9 +310,22 @@ const CheckoutSuccess = () => {
                     marginBottom: "1rem",
                   }}
                 >
-                  Se hai acquistato una consulenza, prenota qui il tuo
-                  appuntamento: scegli data e ora, l&apos;incontro è in videochiamata
-                  su Google Meet (30 minuti).
+                  {consultationHours > 0 ? (
+                    <>
+                      Hai acquistato {consultationHours}{" "}
+                      {consultationHours === 1 ? "ora" : "ore"} di consulenza:
+                      prenota {consultationSlots} slot consecutivi da 30 minuti
+                      su Calendly (2 slot = 1 ora), scegliendo data e ora.
+                      L&apos;incontro è in videochiamata su Google Meet.
+                    </>
+                  ) : (
+                    <>
+                      Se hai acquistato una consulenza, prenota qui il tuo
+                      appuntamento: scegli data e ora e prenota slot consecutivi
+                      da 30 minuti fino a coprire le ore acquistate (2 slot = 1
+                      ora). L&apos;incontro è in videochiamata su Google Meet.
+                    </>
+                  )}
                 </p>
                 <a
                   href="https://calendly.com/mattiaghigo60/30min"

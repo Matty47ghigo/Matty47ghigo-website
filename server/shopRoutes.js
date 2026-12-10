@@ -411,14 +411,19 @@ router.get('/checkout/verify-session/:sessionId', async (req, res) => {
             }
         }
 
+        // Articoli dell'ordine: servono alla pagina di conferma per calcolare
+        // le ore di consulenza acquistate (options.ore / quantity) e quindi
+        // quanti slot Calendly da 30 minuti prenotare (2 slot = 1 ora).
         res.json({
             status: session.payment_status,
             customerEmail: session.customer_details?.email,
             amountTotal: session.amount_total,
             orderId: orderId,
+            orderNumber: order?.orderNumber || null,
             subscriptionId: session.subscription?.id,
             subscriptionStatus: session.subscription?.status,
-            orderStatus: order?.status || 'pending'
+            orderStatus: order?.status || 'pending',
+            items: order?.items || []
         });
     } catch (error) {
         console.error('Verify session error:', error);
@@ -734,6 +739,48 @@ router.patch('/orders/:id/status', async (req, res) => {
     } catch (error) {
         console.error('Update order status error:', error);
         res.status(500).json({ message: 'Errore aggiornamento ordine' });
+    }
+});
+
+// Salva la prenotazione Calendly di un ordine (admin).
+// Calendly non espone via API la creazione di tipi di evento e il server
+// non ha un token Calendly: la prenotazione va verificata in Calendly
+// (evento + invitato + link Google Meet) e registrata qui dall'admin.
+// Il link Meet si trova nell'evento Calendly (location.join_url) e
+// nell'email di conferma Calendly; nome/email invitato da /invitees.
+router.patch('/orders/:id/booking', async (req, res) => {
+    try {
+        const { calendlyUrl, calendlyEventUri, meetUrl, inviteeName, inviteeEmail, startTime, endTime, status, slotsBooked } = req.body || {};
+        const userId = req.headers['x-user-id'];
+
+        const user = await User.findById(userId);
+        if (!user || !user.isAdmin) {
+            return res.status(403).json({ message: 'Solo admin può modificare gli ordini' });
+        }
+
+        const booking = {
+            calendlyUrl: calendlyUrl || 'https://calendly.com/mattiaghigo60/30min',
+            calendlyEventUri: calendlyEventUri || null,
+            meetUrl: meetUrl || null,
+            inviteeName: inviteeName || null,
+            inviteeEmail: inviteeEmail || null,
+            startTime: startTime ? new Date(startTime) : null,
+            endTime: endTime ? new Date(endTime) : null,
+            status: status || 'booked',
+            slotsBooked: slotsBooked ? Number(slotsBooked) : null
+        };
+
+        const order = await Order.findByIdAndUpdate(
+            req.params.id,
+            { booking },
+            { new: true }
+        );
+        if (!order) return res.status(404).json({ message: 'Ordine non trovato' });
+
+        res.json(order);
+    } catch (error) {
+        console.error('Update order booking error:', error);
+        res.status(500).json({ message: 'Errore salvataggio prenotazione' });
     }
 });
 
