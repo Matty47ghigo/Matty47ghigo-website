@@ -15,6 +15,8 @@ const NewsletterVerify = () => {
   const token = searchParams.get("token");
   const [status, setStatus] = useState("loading"); // loading, success, error
   const [message, setMessage] = useState("");
+  // Regalo scelto nel pop-up newsletter: 'sconto30' (SCONTO30) o 'gratis' (CONSULENZAGRATIS)
+  const [gift, setGift] = useState("sconto30");
 
   useEffect(() => {
     const verify = async () => {
@@ -31,6 +33,7 @@ const NewsletterVerify = () => {
         if (status !== "success") {
           setStatus("success");
           setMessage(res.data.message);
+          setGift(res.data.gift === "gratis" ? "gratis" : "sconto30");
         }
       } catch (err) {
         if (status !== "error") {
@@ -122,8 +125,18 @@ const NewsletterVerify = () => {
                 lineHeight: 1.6,
               }}
             >
-              La tua iscrizione è stata confermata! Abbiamo inviato il tuo{" "}
-              <b>codice sconto da 30€</b> al tuo indirizzo email.
+              La tua iscrizione è stata confermata!{" "}
+              {gift === "gratis" ? (
+                <>
+                  Abbiamo inviato la conferma della tua{" "}
+                  <b>consulenza gratuita (1 ora)</b> al tuo indirizzo email.
+                </>
+              ) : (
+                <>
+                  Abbiamo inviato il tuo <b>codice sconto da 30€</b> al tuo
+                  indirizzo email.
+                </>
+              )}
             </p>
 
             <div
@@ -148,11 +161,28 @@ const NewsletterVerify = () => {
                 Il tuo regalo
               </p>
               <h3
-                style={{ fontSize: "2.5rem", fontWeight: 900, color: "white" }}
+                style={{
+                  fontSize: gift === "gratis" ? "1.6rem" : "2.5rem",
+                  fontWeight: 900,
+                  color: "white",
+                }}
               >
-                SCONTO30
+                {gift === "gratis" ? "CONSULENZAGRATIS" : "SCONTO30"}
               </h3>
             </div>
+
+            <p
+              style={{
+                color: "var(--text-muted)",
+                marginBottom: "2rem",
+                lineHeight: 1.6,
+                fontSize: "0.9rem",
+              }}
+            >
+              {gift === "gratis"
+                ? "Aggiungi 1 ora di una consulenza a scelta al carrello e usa il codice: il totale diventa €0. Poi prenota l'appuntamento su Calendly."
+                : "Usa il codice al checkout per €30 di sconto su qualsiasi servizio o prodotto, consulenze incluse."}
+            </p>
 
             <Link
               to="/shop"
