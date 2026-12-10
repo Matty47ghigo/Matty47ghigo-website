@@ -169,7 +169,11 @@ const sendPasswordResetEmail = async (email, name, token) => {
     });
 };
 
-const sendNewsletterVerificationEmail = async (email, token) => {
+const sendNewsletterVerificationEmail = async (email, token, gift = 'sconto30') => {
+    const isFreeGift = gift === 'gratis';
+    const giftLine = isFreeGift
+        ? 'Conferma la tua iscrizione alla newsletter di Matty47ghigo Studios per ricevere la tua <b>consulenza gratuita (1 ora)</b>!'
+        : 'Conferma la tua iscrizione alla newsletter di Matty47ghigo Studios per ricevere immediatamente un <b>codice sconto da 30€</b> da utilizzare sul nostro store!';
     const html = `
     <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden; background-color: #ffffff;">
         <div style="background: #050505; padding: 32px 20px; text-align: center;">
@@ -177,9 +181,9 @@ const sendNewsletterVerificationEmail = async (email, token) => {
         </div>
         <div style="padding: 40px; text-align: center;">
             <h2 style="color: #050505; margin-bottom: 20px;">Un regalo ti aspetta! 🎁</h2>
-            <p style="color: #475569; font-size: 16px; line-height: 1.6;">Conferma la tua iscrizione alla newsletter di Matty47ghigo Studios per ricevere immediatamente un <b>codice sconto da 30€</b> da utilizzare sul nostro store!</p>
+            <p style="color: #475569; font-size: 16px; line-height: 1.6;">${giftLine}</p>
             <div style="margin: 35px 0;">
-                <a href="${APP_URL}/newsletter-verify?token=${token}" style="display: inline-block; padding: 16px 36px; background-color: #00e5ff; color: #050505; text-decoration: none; border-radius: 50px; font-weight: 800; font-size: 16px; box-shadow: 0 10px 15px -3px rgba(0, 229, 255, 0.3);">Conferma e Ricevi lo Sconto</a>
+                <a href="${APP_URL}/newsletter-verify?token=${token}" style="display: inline-block; padding: 16px 36px; background-color: #00e5ff; color: #050505; text-decoration: none; border-radius: 50px; font-weight: 800; font-size: 16px; box-shadow: 0 10px 15px -3px rgba(0, 229, 255, 0.3);">${isFreeGift ? 'Conferma e Ricevi la Consulenza Gratis' : 'Conferma e Ricevi lo Sconto'}</a>
             </div>
             <p style="font-size: 12px; color: #94a3b8;">Se non hai richiesto tu l'iscrizione, puoi ignorare questa email.</p>
         </div>
@@ -189,12 +193,20 @@ const sendNewsletterVerificationEmail = async (email, token) => {
     await transporter.sendMail({
         from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
         to: email,
-        subject: 'Conferma la tua iscrizione (Sconto 30€ Inside! 🎁)',
+        subject: isFreeGift ? 'Conferma la tua iscrizione (Consulenza gratuita Inside! 🎁)' : 'Conferma la tua iscrizione (Sconto 30€ Inside! 🎁)',
         html
     });
 };
 
-const sendNewsletterWelcomeEmail = async (email) => {
+const sendNewsletterWelcomeEmail = async (email, gift = 'sconto30') => {
+    // Regalo scelto nel pop-up newsletter: 'sconto30' = 30€ di sconto (SCONTO30),
+    // 'gratis' = 1 ora di consulenza gratuita (CONSULENZAGRATIS, 100% di sconto).
+    const isFreeGift = gift === 'gratis';
+    const giftCode = isFreeGift ? 'CONSULENZAGRATIS' : 'SCONTO30';
+    const giftTitle = isFreeGift ? 'La tua consulenza gratuita (1 ora)' : 'Il tuo codice sconto';
+    const giftText = isFreeGift
+        ? "Usa questo codice al checkout per ottenere <b>1 ora di consulenza gratuita</b> (a scelta tra Sviluppo Software 30€/ora, Infrastruttura IT 40€/ora e Gaming Community 25€/ora). Aggiungi 1 ora di consulenza al carrello e applica il codice: il totale diventa 0€. Dopo l'ordine potrai prenotare l'appuntamento su Calendly."
+        : 'Utilizza questo codice al checkout per ottenere <b>30€ di sconto</b> su qualsiasi servizio o prodotto dello store, consulenze incluse.';
     const html = `
     <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden; background-color: #ffffff;">
         <div style="background: #050505; padding: 32px 20px; text-align: center;">
@@ -205,11 +217,11 @@ const sendNewsletterWelcomeEmail = async (email) => {
             <p style="color: #475569; margin-bottom: 30px;">Grazie per esserti unito alla nostra community. Ecco il tuo regalo di benvenuto:</p>
             
             <div style="background: #f8fafc; padding: 30px; border-radius: 12px; border: 2px dashed #00e5ff; margin-bottom: 30px;">
-                <p style="margin: 0 0 10px 0; font-size: 14px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px;">Il tuo codice sconto</p>
-                <h3 style="margin: 0; font-size: 42px; font-weight: 900; color: #050505; letter-spacing: 2px;">SCONTO30</h3>
+                <p style="margin: 0 0 10px 0; font-size: 14px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px;">${giftTitle}</p>
+                <h3 style="margin: 0; font-size: 42px; font-weight: 900; color: #050505; letter-spacing: 2px;">${giftCode}</h3>
             </div>
             
-            <p style="color: #475569; margin-bottom: 30px;">Utilizza questo codice al checkout per ottenere <b>30€ di sconto</b> su qualsiasi servizio o prodotto dello store.</p>
+            <p style="color: #475569; margin-bottom: 30px;">${giftText}</p>
             
             <a href="${APP_URL}/shop" style="display: inline-block; padding: 14px 32px; background-color: #050505; color: #ffffff; text-decoration: none; border-radius: 12px; font-weight: 700;">Vai allo Shop</a>
         </div>
@@ -222,7 +234,7 @@ const sendNewsletterWelcomeEmail = async (email) => {
     await transporter.sendMail({
         from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
         to: email,
-        subject: 'Benvenuto! Ecco il tuo sconto di 30€ 🎁',
+        subject: isFreeGift ? 'Benvenuto! La tua consulenza gratuita ti aspetta 🎁' : 'Benvenuto! Ecco il tuo sconto di 30€ 🎁',
         html
     });
 };
