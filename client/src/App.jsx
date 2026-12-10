@@ -2,6 +2,7 @@ import React from "react";
 import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
 import { CartProvider } from "./context/CartContext";
 import { Analytics } from "@vercel/analytics/react";
+import { hasAnalyticsConsent } from "./utils/cookieConsent";
 import Home from "./pages/Home";
 import Shop from "./pages/Shop";
 import Cart from "./pages/Cart";
@@ -43,6 +44,20 @@ import Terms from "./pages/Terms";
 import NewsletterVerify from "./pages/NewsletterVerify";
 
 function App() {
+  // Analytics (Vercel Analytics) solo se l'utente ha accettato i cookie
+  // di statistica: senza consenso il componente non viene montato e
+  // nessuno script di tracciamento parte. La scelta si aggiorna live
+  // quando cambia dal banner cookie (evento cookie-consent-changed).
+  const [analyticsEnabled, setAnalyticsEnabled] = React.useState(() =>
+    hasAnalyticsConsent(),
+  );
+  React.useEffect(() => {
+    const onChange = (e) =>
+      setAnalyticsEnabled(e?.detail?.analytics === true);
+    window.addEventListener("cookie-consent-changed", onChange);
+    return () =>
+      window.removeEventListener("cookie-consent-changed", onChange);
+  }, []);
   return (
     <CartProvider>
       <Router>
@@ -83,7 +98,7 @@ function App() {
             }
           />
         </Routes>
-        <Analytics />
+        {analyticsEnabled && <Analytics />}
       </Router>
     </CartProvider>
   );
