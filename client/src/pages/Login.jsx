@@ -12,7 +12,7 @@ import {
 import axios from "axios";
 import api from "../utils/api";
 import { useNavigate, Link } from "react-router-dom";
-import { GoogleLogin } from "@react-oauth/google";
+import { useGoogleLogin } from "@react-oauth/google";
 
 const Login = () => {
   const navigate = useNavigate();
@@ -123,6 +123,15 @@ const Login = () => {
       setError("Google authentication failed.");
     }
   };
+
+  // Un solo pulsante "Accedi con Google": il componente GoogleLogin di
+  // Google rendeva il pulsante due volte identico in pagina, quindi si
+  // usa useGoogleLogin con un pulsante nostro (stesso flusso). Va dopo
+  // handleGoogleSuccess perché lo usa come callback.
+  const googleLogin = useGoogleLogin({
+    onSuccess: handleGoogleSuccess,
+    onError: () => setError("Google LogIn Failed"),
+  });
 
   const handleGitHubLogin = () => {
     localStorage.setItem("auth_provider", "github");
@@ -527,15 +536,19 @@ const Login = () => {
           </div>
 
           <div style={{ display: "flex", justifyContent: "center" }}>
-            <div style={{ opacity: 0.6 }}>
-              <GoogleLogin
-                onSuccess={handleGoogleSuccess}
-                onError={() => setError("Google LogIn Failed")}
-                theme="outline"
-                shape="pill"
-                size="medium"
-              />
-            </div>
+            <button
+              type="button"
+              onClick={() => googleLogin()}
+              className="btn-social"
+              style={{
+                width: "100%",
+                maxWidth: "320px",
+                padding: "0.75rem 1rem",
+                fontSize: "0.875rem",
+              }}
+            >
+              <Chrome size={16} /> Accedi con Google
+            </button>
           </div>
         </div>
 
