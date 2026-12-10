@@ -1,12 +1,13 @@
 import React from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useGoogleLogin, GoogleLogin } from "@react-oauth/google";
+import { useGoogleLogin } from "@react-oauth/google";
 import {
   Briefcase,
   Coffee,
   Code,
   Terminal,
   MessageSquare,
+  Chrome,
   ArrowRight,
   Zap,
   Layout,
@@ -134,6 +135,15 @@ const Home = () => {
       console.error("Server verify failed", err);
     }
   };
+
+  // Un solo pulsante Google per menu: il componente GoogleLogin di
+  // Google rendeva il pulsante due volte identico in pagina, quindi
+  // si usa useGoogleLogin con pulsanti nostri (stesso flusso).
+  const googleLogin = useGoogleLogin({
+    onSuccess: handleGoogleSuccess,
+    onError: () => console.error("Google LogIn Failed"),
+  });
+
 
   // Dopo aver messo la mail il pop-up sparisce e non riappare più:
   // l'iscrizione è salvata in localStorage ("subscribed") e il badge in
@@ -526,11 +536,14 @@ const Home = () => {
                     gap: "1rem",
                   }}
                 >
-                  <GoogleLogin
-                    onSuccess={handleGoogleSuccess}
-                    theme="filled_black"
-                    shape="pill"
-                  />
+                  <button
+                    type="button"
+                    onClick={() => googleLogin()}
+                    className="btn-social"
+                    style={{ width: "100%", justifyContent: "center" }}
+                  >
+                    <Chrome size={16} /> Continua con Google
+                  </button>
 
                   <button onClick={handleGitHubLogin} className="btn-social">
                     <Github size={16} /> Authenticate with GitHub
@@ -692,11 +705,14 @@ const Home = () => {
                 Accesso Platform
               </button>
 
-              <GoogleLogin
-                onSuccess={handleGoogleSuccess}
-                theme="filled_black"
-                shape="pill"
-              />
+              <button
+                    type="button"
+                    onClick={() => googleLogin()}
+                    className="btn-social"
+                    style={{ width: "100%", justifyContent: "center" }}
+                  >
+                    <Chrome size={16} /> Continua con Google
+                  </button>
 
               <button
                 onClick={handleGitHubLogin}
