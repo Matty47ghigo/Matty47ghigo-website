@@ -8,6 +8,13 @@
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-focus: rgba(255, 255, 255, 0.2);
   --accent: #00e5ff;
+  /* Colore dei titoli: un ciano-blu medio (#0090b3) leggibile SIA su
+     sfondo nero (contrasto ~5.6:1) SIA su sfondo chiaro (~3.9:1, ok per
+     i titoli grandi e in grassetto). I titoli NON devono mai essere
+     bianchi puri: in alcuni render mobile lo sfondo delle sezioni in
+     alto risultava chiaro e il bianco spariva ("Crafting the", "of Web",
+     "Lo Scopo di", "Service" invisibili). */
+  --title: #0090b3;
   --primary-glow: rgba(255, 255, 255, 0.03);
   
   --font-main: "Inter", system-ui, -apple-system, sans-serif;
@@ -28,10 +35,18 @@ html {
 
 body {
   font-family: var(--font-main);
-  background-color: var(--bg-black);
+  background-color: #000000;
   color: var(--text-main);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
+}
+
+/* Il contenitore React deve avere lo stesso sfondo nero esplicito:
+   se il browser non applicasse il background del body, dietro ai
+   titoli non resterebbe mai una superficie chiara. */
+#root {
+  background-color: #000000;
   min-height: 100vh;
 }
 
@@ -297,6 +312,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+  background-color: #000000;
 }
 
 .auth-card {
@@ -361,7 +377,9 @@ body {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.1em;
-  color: var(--text-dim);
+  /* Etichette dei campi (es. EMAIL / PASSWORD in /login): prima
+     --text-dim (#71717a), troppo scuro e quasi illeggibile. */
+  color: var(--text-muted);
   margin-bottom: 0.5rem;
   display: block;
   padding-left: 0.25rem;
@@ -480,7 +498,7 @@ body {
 .section {
   position: relative;
   width: 100%;
-  background-color: var(--bg-black);
+  background-color: #000000;
 }
 
 .container {
@@ -506,20 +524,46 @@ body {
   border: 1px solid var(--border-subtle);
 }
 
-/* La testata (nav) è fissa in alto: deve essere opaca, altrimenti
-   scorrendo i titoli passano sotto di essa e si vedono attraverso,
-   sovrapponendosi al logo. Vale per Home e Shop. */
+/* La testata (nav) è fissa in alto: deve essere COMPLETAMENTE opaca,
+   altrimenti scorrendo i titoli passano sotto di essa e si vedono
+   attraverso, sovrapponendosi al logo. Lo 0.96 di prima non bastava
+   nel render mobile: ora sfondo pieno #050505, senza trasparenza,
+   con ombra netta sotto. Vale per Home e Shop. */
 nav.liquid-glass {
-  background: rgba(5, 5, 5, 0.96);
-  -webkit-backdrop-filter: blur(20px);
-  backdrop-filter: blur(20px);
+  background: #050505;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.9);
 }
 
 .title {
   font-weight: 800;
   letter-spacing: -0.05em;
   line-height: 1.1;
-  color: #fff;
+  /* Mai bianco puro: vedi --title sopra. Vale per H1 home ("Crafting
+     the ... of Web"), "Lo Scopo di ...", H1 /shop ("Service Shop") e
+     tutti gli altri titoli con questa classe. */
+  color: var(--title);
+}
+
+/* Sottotitoli delle card nelle sezioni (es. "Gestione Ordini",
+   "Supporto Tecnico", "Area Download", "Account Sicuro"): stesso
+   colore dei titoli, mai bianchi su sfondo chiaro. */
+.section h4 {
+  color: var(--title);
+}
+
+/* Pulsante "Cookie" in basso a sinistra: mentre si scorre sparisce
+   (così non copre mai il testo delle card), e ricompare ~1 secondo
+   dopo che lo scorrimento si ferma. La classe --hidden viene
+   messa/tolta da CookieConsent.jsx. */
+.cookie-reopen-btn {
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+.cookie-reopen-btn--hidden {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: translateY(8px);
 }
 
 /* Dashboard Styles */

@@ -27,6 +27,35 @@ const CookieConsent = () => {
   const [analytics, setAnalytics] = useState(false);
   const [hasChoice, setHasChoice] = useState(false);
   const [newsletterOpen, setNewsletterOpen] = useState(false);
+  // Mentre l'utente scorre, il pulsante "Cookie" in basso a sinistra
+  // sparisce (classe cookie-reopen-btn--hidden in index.css) così non
+  // copre mai il testo delle card; ricompare ~1 secondo dopo che lo
+  // scorrimento si ferma.
+  const [isScrolling, setIsScrolling] = useState(false);
+
+  useEffect(() => {
+    let timer = null;
+    const onScroll = () => {
+      setIsScrolling(true);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setIsScrolling(false), 900);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
+
+  // Esc chiude il pannello "Personalizza" e torna al banner cookie.
+  useEffect(() => {
+    if (!showPrefs) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") setShowPrefs(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showPrefs]);
 
   useEffect(() => {
     const consent = readConsent();
@@ -143,6 +172,33 @@ const CookieConsent = () => {
                     </h3>
                     <Shield size={14} color="#667eea" />
                   </div>
+                  {/* X di chiusura del pannello "Personalizza": torna al
+                      banner cookie senza scegliere (Esc fa lo stesso). */}
+                  {showPrefs && (
+                    <button
+                      type="button"
+                      onClick={() => setShowPrefs(false)}
+                      aria-label="Chiudi preferenze cookie"
+                      title="Chiudi preferenze"
+                      style={{
+                        marginLeft: "auto",
+                        width: "44px",
+                        height: "44px",
+                        minWidth: "44px",
+                        borderRadius: "50%",
+                        border: "1px solid rgba(255, 255, 255, 0.15)",
+                        background: "transparent",
+                        color: "white",
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <X size={18} />
+                    </button>
+                  )}
                 </div>
 
                 <p
@@ -342,7 +398,7 @@ const CookieConsent = () => {
           onClick={openPrefs}
           aria-label="Gestisci i cookie"
           title="Gestisci i cookie"
-          className="cookie-reopen-btn"
+          className={`cookie-reopen-btn${isScrolling ? " cookie-reopen-btn--hidden" : ""}`}
           style={{
             position: "fixed",
             left: "0.75rem",
