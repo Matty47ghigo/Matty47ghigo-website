@@ -60,6 +60,28 @@ const Home = () => {
   );
   // Pop-up ridotto in angolo ("Sconto 30%"): cliccabile per riaprirlo
   const [newsletterMinimized, setNewsletterMinimized] = React.useState(false);
+  // Il banner cookie ha la precedenza sul badge: finché è visibile il
+  // badge in angolo resta nascosto, così non si sovrappongono.
+  const [cookieBannerVisible, setCookieBannerVisible] = React.useState(false);
+
+  // Avvisa il banner cookie quando il pop-up newsletter è aperto, così
+  // il banner resta nascosto e i due non si coprono mai a vicenda.
+  React.useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("newsletter-popup", {
+        detail: { open: showNewsletterPopup },
+      }),
+    );
+  }, [showNewsletterPopup]);
+
+  // Nasconde il badge "Sconto 30%" mentre il banner cookie è visibile.
+  React.useEffect(() => {
+    const onCookieBanner = (e) =>
+      setCookieBannerVisible(e?.detail?.visible === true);
+    window.addEventListener("cookie-consent-banner", onCookieBanner);
+    return () =>
+      window.removeEventListener("cookie-consent-banner", onCookieBanner);
+  }, []);
 
   React.useEffect(() => {
     // Check if user has already subscribed or dismissed
@@ -359,8 +381,12 @@ const Home = () => {
           border: "1px solid rgba(255,255,255,0.1)",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+        <div
+          className="site-nav-brand"
+          style={{ display: "flex", alignItems: "center", gap: "14px" }}
+        >
           <div
+            className="site-nav-brand-icon"
             style={{
               width: "40px",
               height: "40px",
@@ -376,15 +402,20 @@ const Home = () => {
             <Terminal size={22} />
           </div>
           <div
+            className="site-nav-brand-text"
             style={{
               fontWeight: 900,
               fontSize: "1.4rem",
               letterSpacing: "-1.5px",
               textTransform: "lowercase",
+              whiteSpace: "nowrap",
             }}
           >
             matty47ghigo
-            <span style={{ color: "var(--text-dim)", fontWeight: 500 }}>
+            <span
+              className="site-nav-brand-suffix"
+              style={{ color: "var(--text-dim)", fontWeight: 500 }}
+            >
               .studios
             </span>
           </div>
@@ -1785,7 +1816,7 @@ const Home = () => {
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              zIndex: 2000,
+              zIndex: 10001,
               padding: "1.5rem",
               background: "rgba(0,0,0,0.85)",
               backdropFilter: "blur(12px)",
