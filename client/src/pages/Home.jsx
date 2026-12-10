@@ -757,6 +757,9 @@ const Home = () => {
           justifyContent: "center",
           position: "relative",
           overflow: "hidden",
+          // Sfondo nero esplicito anche qui: il titolo non deve mai
+          // trovarsi su una superficie chiara.
+          backgroundColor: "#000000",
         }}
       >
         <motion.div
@@ -982,7 +985,11 @@ const Home = () => {
                       fontSize: "0.9rem",
                       fontWeight: 800,
                       marginBottom: "0.5rem",
-                      color: "white",
+                      // Titoli delle 4 card (Gestione Ordini, Supporto
+                      // Tecnico, Area Download, Account Sicuro): mai
+                      // bianchi, altrimenti spariscono se lo sfondo
+                      // risulta chiaro (vedi --title in index.css).
+                      color: "#0090b3",
                     }}
                   >
                     {item.title}
