@@ -39,17 +39,24 @@ const Home = () => {
   });
   const [showNewsletterPopup, setShowNewsletterPopup] = React.useState(false);
   // Regalo scelto nel pop-up: 'sconto30' = 30€ di sconto sul sito,
-  // 'gratis' = 1 ora di consulenza gratis (codice CONSULENZAGRATIS)
+  // 'gratis' = consulenza gratuita (codice CONSULENZA-<PRODOTTO>-<ORE>H)
   const [newsletterGift, setNewsletterGift] = React.useState(
     () => localStorage.getItem("newsletter_gift") || "sconto30"
   );
-  // Consulenza gratuita: quale consulenza e quante ore (1-8) — il codice
-  // Stripe dipende da questa scelta (es. CONSULENZA-SVILUPPO-3H)
+  // Consulenza gratuita: quale consulenza e quante ore (max 2 ore gratis) —
+  // il codice Stripe dipende da questa scelta (es. CONSULENZA-SVILUPPO-2H).
+  // Ore salvate in precedenza oltre il tetto (3-8) vengono riportate a 2.
   const [newsletterGiftProduct, setNewsletterGiftProduct] = React.useState(
     () => localStorage.getItem("newsletter_gift_product") || "consulenza-sviluppo"
   );
-  const [newsletterGiftHours, setNewsletterGiftHours] = React.useState(
-    () => parseInt(localStorage.getItem("newsletter_gift_hours") || "1", 10) || 1
+  const [newsletterGiftHours, setNewsletterGiftHours] = React.useState(() =>
+    Math.min(
+      2,
+      Math.max(
+        1,
+        parseInt(localStorage.getItem("newsletter_gift_hours") || "1", 10) || 1
+      )
+    )
   );
   // Pop-up ridotto in angolo ("Sconto 30%"): cliccabile per riaprirlo
   const [newsletterMinimized, setNewsletterMinimized] = React.useState(false);
@@ -189,8 +196,10 @@ const Home = () => {
   };
 
   const handleNewsletterGiftHoursChange = (hours) => {
-    setNewsletterGiftHours(hours);
-    localStorage.setItem("newsletter_gift_hours", String(hours));
+    // Tetto consulenza gratuita: al massimo 2 ore
+    const h = Math.min(2, Math.max(1, parseInt(hours, 10) || 1));
+    setNewsletterGiftHours(h);
+    localStorage.setItem("newsletter_gift_hours", String(h));
   };
 
   const containerVariants = {
@@ -1923,8 +1932,9 @@ const Home = () => {
                   <span
                     style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}
                   >
-                    Scegli quale consulenza e quante ore: il codice che ricevi
-                    via email copre proprio quella consulenza per quelle ore.
+                    Scegli quale consulenza e quante ore (max 2 ore gratis):
+                    il codice che ricevi via email copre proprio quella
+                    consulenza per quelle ore.
                   </span>
                 </button>
 
@@ -1995,7 +2005,7 @@ const Home = () => {
                       >
                         Ore:
                       </span>
-                      {[1, 2, 3, 4, 5, 6, 7, 8].map((h) => (
+                      {[1, 2].map((h) => (
                         <button
                           key={h}
                           type="button"

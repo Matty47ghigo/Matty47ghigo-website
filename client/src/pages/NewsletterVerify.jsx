@@ -22,7 +22,8 @@ const NewsletterVerify = () => {
   const [status, setStatus] = useState("loading"); // loading, success, error
   const [message, setMessage] = useState("");
   // Regalo scelto nel pop-up newsletter: 'sconto30' (SCONTO30) o 'gratis'
-  // (codice CONSULENZA-<PRODOTTO>-<ORE>H, es. CONSULENZA-SVILUPPO-3H)
+  // (codice CONSULENZA-<PRODOTTO>-<ORE>H, es. CONSULENZA-SVILUPPO-2H;
+  // tetto consulenza gratuita: max 2 ore)
   const [gift, setGift] = useState("sconto30");
   const [giftCode, setGiftCode] = useState("SCONTO30");
   const [giftProduct, setGiftProduct] = useState("consulenza-sviluppo");
@@ -46,7 +47,9 @@ const NewsletterVerify = () => {
           setGift(res.data.gift === "gratis" ? "gratis" : "sconto30");
           setGiftCode(res.data.giftCode || "SCONTO30");
           setGiftProduct(res.data.giftProduct || "consulenza-sviluppo");
-          setGiftHours(res.data.giftHours || 1);
+          // Tetto consulenza gratuita: al massimo 2 ore (difesa in più
+          // lato client; il server normalizza già a max 2 ore).
+          setGiftHours(Math.min(2, Math.max(1, res.data.giftHours || 1)));
         }
       } catch (err) {
         if (status !== "error") {

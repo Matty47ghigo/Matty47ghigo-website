@@ -10,7 +10,7 @@ const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || 'sk_live_placeholder'
 // ============ STRIPE CHECKOUT ROUTES ============
 const { sendOrderConfirmation } = require('./services/emailService');
 const payPalService = require('./services/payPalService');
-const { parseConsultationGiftCode, isConsultationItem } = require('./utils/consultationGifts');
+const { parseConsultationGiftCode, isIssuableGiftCode, MAX_FREE_CONSULTATION_HOURS, isConsultationItem } = require('./utils/consultationGifts');
 
 // Helper to get or create Stripe customer
 const finalizeOrder = async (order) => {
@@ -81,9 +81,15 @@ router.post('/checkout/create-session', async (req, res) => {
         }
 
         // Codici consulenza gratuita CONSULENZA-<PRODOTTO>-<ORE>H (es.
-        // CONSULENZA-SVILUPPO-3H): validi solo se il carrello contiene
+        // CONSULENZA-SVILUPPO-2H): validi solo se il carrello contiene
         // esattamente quel prodotto per quelle ore, e nient'altro.
+        // Tetto 2 ore: i codici 3-8H non sono più emettibili (promotion code
+        // disattivati su Stripe) e vengono rifiutati anche qui, così non
+        // possono essere usati nemmeno conoscendo il codice a mano.
         const parsedGift = parseConsultationGiftCode(upperCode);
+        if (parsedGift && !isIssuableGiftCode(upperCode)) {
+            return res.status(400).json({ error: `Il codice ${upperCode} non è più valido: la consulenza gratuita copre al massimo ${MAX_FREE_CONSULTATION_HOURS} ore. Iscriviti di nuovo alla newsletter per ricevere un codice da 1 o 2 ore.` });
+        }
         if (parsedGift) {
             const consultationItems = items.filter(isConsultationItem);
             const otherItems = items.filter((item) => !isConsultationItem(item));
@@ -855,10 +861,11 @@ function couponDisplayInfo(coupon) {
     const id = (coupon.id || '').toUpperCase();
     const parsed = parseConsultationGiftCode(id);
     if (parsed) {
+        const noLongerIssuable = parsed.hours > MAX_FREE_CONSULTATION_HOURS;
         return {
-            appliesTo: `Consulenza gratuita: ${parsed.name}, ${parsed.hours} ${parsed.hours === 1 ? 'ora' : 'ore'} (${parsed.amount}€)`,
-            validForConsultations: true,
-            consultationDetail: `Solo ${parsed.name} per ${parsed.hours} ${parsed.hours === 1 ? 'ora' : 'ore'}`,
+            appliesTo: `Consulenza gratuita: ${parsed.name}, ${parsed.hours} ${parsed.hours === 1 ? 'ora' : 'ore'} (${parsed.amount}€)${noLongerIssuable ? ' — non più emettibile (tetto max 2 ore gratuite)' : ''}`,
+            validForConsultations: !noLongerIssuable,
+            consultationDetail: `Solo ${parsed.name} per ${parsed.hours} ${parsed.hours === 1 ? 'ora' : 'ore'}${noLongerIssuable ? ' — non più emettibile (tetto max 2 ore gratuite)' : ''}`,
         };
     }
     if (id === 'CONSULENZAGRATIS') {

@@ -7,7 +7,7 @@ const {
     sendNewsletterWelcomeEmail,
     sendNewsletterPostEmail
 } = require('./email');
-const { giftCodeFor, giftLabelFor, CONSULTATION_GIFTS } = require('./utils/consultationGifts');
+const { giftCodeFor, giftLabelFor, clampGiftHours, CONSULTATION_GIFTS } = require('./utils/consultationGifts');
 
 // @route   POST api/newsletter/subscribe
 // @desc    Subscribe an email and send verification link
@@ -19,7 +19,8 @@ router.post('/subscribe', async (req, res) => {
         // oppure 'gratis' (consulenza gratuita: prodotto + ore scelti, codice dedicato)
         const chosenGift = gift === 'gratis' ? 'gratis' : 'sconto30';
         const chosenProduct = Object.prototype.hasOwnProperty.call(CONSULTATION_GIFTS, giftProduct) ? giftProduct : 'consulenza-sviluppo';
-        const chosenHours = Math.min(8, Math.max(1, parseInt(giftHours, 10) || 1));
+        // Tetto consulenza gratuita: al massimo 2 ore (richieste superiori vengono riportate a 2).
+        const chosenHours = clampGiftHours(giftHours);
         const chosenGiftCode = chosenGift === 'gratis' ? giftCodeFor(chosenProduct, chosenHours) : 'SCONTO30';
         const chosenGiftLabel = chosenGift === 'gratis' ? giftLabelFor(chosenProduct, chosenHours) : '';
 
@@ -61,6 +62,13 @@ router.get('/verify', async (req, res) => {
 
         subscriber.isVerified = true;
         subscriber.verificationToken = undefined;
+        // Tetto consulenza gratuita: chi si era iscritto quando il tetto era
+        // di 8 ore e non ha ancora verificato riceve comunque al massimo
+        // 2 ore gratis (codice 1-2H, mai 3-8H).
+        if (subscriber.gift === 'gratis') {
+            subscriber.giftHours = clampGiftHours(subscriber.giftHours);
+            subscriber.giftCode = giftCodeFor(subscriber.giftProduct, subscriber.giftHours);
+        }
         await subscriber.save();
 
         const giftCode = subscriber.giftCode || (subscriber.gift === 'gratis' ? giftCodeFor(subscriber.giftProduct, subscriber.giftHours) : 'SCONTO30');
