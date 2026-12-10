@@ -152,7 +152,7 @@ const AdminCoupons = () => {
                         Gestione Coupon Stripe
                     </h1>
                     <p style={{ color: 'var(--text-muted)' }}>
-                        Crea e gestisci i coupon per gli sconti sullo shop
+                        Crea e gestisci i coupon per gli sconti sullo shop. Per ogni codice vedi a cosa si applica e se vale per le consulenze.
                     </p>
                 </div>
                 <button
@@ -634,7 +634,27 @@ const AdminCoupons = () => {
                                     <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
                                         {coupon.percent_off ? `${coupon.percent_off}%` : `${coupon.amount_off / 100} ${coupon.currency.toUpperCase()}`} di sconto
                                         {coupon.max_redemptions && ` • Max ${coupon.max_redemptions} utilizzi`}
+                                        {coupon.name && ` • ${coupon.name}`}
                                     </p>
+                                    {/* A cosa si applica e se vale per le consulenze (dati live da Stripe, arricchiti dal server) */}
+                                    {coupon.display && (
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', marginBottom: '0.5rem' }}>
+                                            <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                                                Si applica a: {coupon.display.appliesTo}
+                                            </span>
+                                            <span style={{
+                                                fontSize: '0.75rem',
+                                                fontWeight: 700,
+                                                padding: '0.25rem 0.6rem',
+                                                borderRadius: '50px',
+                                                background: coupon.display.validForConsultations ? 'rgba(34, 197, 94, 0.15)' : 'rgba(239, 68, 68, 0.15)',
+                                                color: coupon.display.validForConsultations ? '#22c55e' : '#ef4444',
+                                                border: `1px solid ${coupon.display.validForConsultations ? '#22c55e' : '#ef4444'}`
+                                            }}>
+                                                {coupon.display.validForConsultations ? '✓ Vale per le consulenze' : '✗ Non valido per le consulenze'}
+                                            </span>
+                                        </div>
+                                    )}
                                     <div style={{ display: 'flex', gap: '1rem', fontSize: '0.75rem', color: 'var(--text-dim)' }}>
                                         <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
                                             <Calendar size={12} />
