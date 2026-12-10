@@ -12,8 +12,10 @@ const {
 // @desc    Subscribe an email and send verification link
 router.post('/subscribe', async (req, res) => {
     try {
-        const { email } = req.body;
+        const { email, gift } = req.body;
         if (!email) return res.status(400).json({ message: 'Email richiesta' });
+        // Regalo scelto nel pop-up: 'sconto30' (30€ di sconto) oppure 'gratis' (1 ora di consulenza gratis)
+        const chosenGift = gift === 'gratis' ? 'gratis' : 'sconto30';
 
         const existing = await Newsletter.findOne({ email });
         if (existing) {
@@ -23,14 +25,15 @@ router.post('/subscribe', async (req, res) => {
             // Re-send verification if not verified
             const token = crypto.randomBytes(32).toString('hex');
             existing.verificationToken = token;
+            existing.gift = chosenGift;
             await existing.save();
-            await sendNewsletterVerificationEmail(email, token);
+            await sendNewsletterVerificationEmail(email, token, chosenGift);
             return res.json({ message: 'Email di verifica inviata di nuovo. Controlla la tua posta!' });
         }
 
         const token = crypto.randomBytes(32).toString('hex');
-        await Newsletter.create({ email, verificationToken: token });
-        await sendNewsletterVerificationEmail(email, token);
+        await Newsletter.create({ email, verificationToken: token, gift: chosenGift });
+        await sendNewsletterVerificationEmail(email, token, chosenGift);
 
         res.status(201).json({ message: 'Ti abbiamo inviato un\'email di verifica. Conferma per ricevere il tuo sconto!' });
     } catch (error) {
@@ -51,9 +54,9 @@ router.get('/verify', async (req, res) => {
         subscriber.verificationToken = undefined;
         await subscriber.save();
 
-        await sendNewsletterWelcomeEmail(subscriber.email);
+        await sendNewsletterWelcomeEmail(subscriber.email, subscriber.gift || 'sconto30');
 
-        res.json({ message: 'Iscrizione confermata! Controlla la tua email per il codice sconto.' });
+        res.json({ message: 'Iscrizione confermata! Controlla la tua email per il codice sconto.', gift: subscriber.gift || 'sconto30' });
     } catch (error) {
         console.error('Newsletter verify error:', error);
         res.status(500).json({ message: 'Errore durante la verifica' });
