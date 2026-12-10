@@ -10,6 +10,7 @@ const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || 'sk_live_placeholder'
 // ============ STRIPE CHECKOUT ROUTES ============
 const { sendOrderConfirmation } = require('./services/emailService');
 const payPalService = require('./services/payPalService');
+const { parseConsultationGiftCode, isConsultationItem } = require('./utils/consultationGifts');
 
 // Helper to get or create Stripe customer
 const finalizeOrder = async (order) => {
@@ -64,17 +65,40 @@ router.post('/checkout/create-session', async (req, res) => {
             return res.status(400).json({ error: 'Il carrello è vuoto' });
         }
 
-        // CONSULENZAGRATIS vale solo per 1 ora di una sola consulenza.
-        // Il checkout Stripe usa line item ad hoc (price_data), quindi la
-        // restrizione per prodotto di Stripe non si applicherebbe: la
-        // applichiamo qui, lato server, prima di creare la sessione.
-        if ((couponCode || '').toUpperCase() === 'CONSULENZAGRATIS') {
-            const isConsultation = (item) => {
-                const id = item.productId || item.id || item._id || '';
-                return item.isHourly || String(id).startsWith('consulenza-');
-            };
-            const consultationItems = items.filter(isConsultation);
-            const otherItems = items.filter((item) => !isConsultation(item));
+        // Il checkout Stripe usa line item ad hoc (price_data), quindi una
+        // restrizione per prodotto di Stripe (applies_to) non troverebbe mai
+        // corrispondenza: le regole sui codici si applicano qui, lato server,
+        // prima di creare la sessione.
+        const upperCode = (couponCode || '').toUpperCase();
+
+        // SCONTO30 (30€, codice creato da Mattia per il sito) NON vale per le
+        // consulenze: resta valido solo per il sito / gli altri prodotti.
+        // Il coupon Stripe non si può restringere a posteriori (l'update
+        // permette solo nome/metadata) e applies_to non funzionerebbe con i
+        // line item ad hoc, quindi l'esclusione è applicata qui.
+        if (upperCode === 'SCONTO30' && items.some(isConsultationItem)) {
+            return res.status(400).json({ error: 'Il codice SCONTO30 vale solo per il sito e non per le consulenze. Per la consulenza gratuita usa il codice che hai ricevuto via email.' });
+        }
+
+        // Codici consulenza gratuita CONSULENZA-<PRODOTTO>-<ORE>H (es.
+        // CONSULENZA-SVILUPPO-3H): validi solo se il carrello contiene
+        // esattamente quel prodotto per quelle ore, e nient'altro.
+        const parsedGift = parseConsultationGiftCode(upperCode);
+        if (parsedGift) {
+            const consultationItems = items.filter(isConsultationItem);
+            const otherItems = items.filter((item) => !isConsultationItem(item));
+            const totalHours = consultationItems.reduce((sum, i) => sum + (i.quantity || 1), 0);
+            const sameProduct = consultationItems.length > 0 && consultationItems.every((i) => (i.productId || i.id || i._id || '') === parsedGift.product);
+            if (!sameProduct || otherItems.length > 0 || totalHours !== parsedGift.hours) {
+                return res.status(400).json({ error: `Il codice ${upperCode} vale solo per ${parsedGift.hours} ${parsedGift.hours === 1 ? 'ora' : 'ore'} di ${parsedGift.name}: metti nel carrello solo quella consulenza per quelle ore.` });
+            }
+        }
+
+        // Vecchio codice CONSULENZAGRATIS (100%, 1 ora di una consulenza):
+        // resta valido per chi lo ha già ricevuto.
+        if (upperCode === 'CONSULENZAGRATIS') {
+            const consultationItems = items.filter(isConsultationItem);
+            const otherItems = items.filter((item) => !isConsultationItem(item));
             const totalHours = consultationItems.reduce((sum, i) => sum + (i.quantity || 1), 0);
             if (consultationItems.length === 0 || otherItems.length > 0 || totalHours !== 1) {
                 return res.status(400).json({ error: 'Il codice CONSULENZAGRATIS vale solo per 1 ora di una sola consulenza: metti nel carrello solo 1 ora di consulenza.' });
