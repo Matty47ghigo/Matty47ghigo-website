@@ -378,7 +378,7 @@ const Shop = () => {
     const categoryColor = categoryColors[activeCategory] || categoryColors['web-editing'];
 
     return (
-        <div style={{ backgroundColor: 'var(--bg-black)', minHeight: '100vh', color: 'white', position: 'relative' }}>
+        <div style={{ backgroundColor: '#000000', minHeight: '100vh', color: 'white', position: 'relative' }}>
             {/* Background Effects */}
             <div className="bg-noise" />
             <div className="top-glow" />
