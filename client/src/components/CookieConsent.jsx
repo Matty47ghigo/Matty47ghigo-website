@@ -210,25 +210,46 @@ const CookieConsent = () => {
                   }}
                 >
                   {showPrefs ? (
-                    <button
-                      onClick={handleSavePrefs}
-                      className="btn-primary"
-                      style={{
-                        padding: "0.6rem 1rem",
-                        borderRadius: "50px",
-                        fontSize: "0.8rem",
-                        fontWeight: 600,
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "0.4rem",
-                        flex: 1,
-                        justifyContent: "center",
-                        minWidth: "120px",
-                      }}
-                    >
-                      <Check size={14} />
-                      Salva le preferenze
-                    </button>
+                    <>
+                      <button
+                        onClick={handleAcceptAll}
+                        className="btn-primary"
+                        style={{
+                          padding: "0.6rem 1rem",
+                          borderRadius: "50px",
+                          fontSize: "0.8rem",
+                          fontWeight: 600,
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "0.4rem",
+                          flex: 1,
+                          justifyContent: "center",
+                          minWidth: "120px",
+                        }}
+                      >
+                        <Check size={14} />
+                        Accetta tutti
+                      </button>
+                      <button
+                        onClick={handleSavePrefs}
+                        className="btn-primary"
+                        style={{
+                          padding: "0.6rem 1rem",
+                          borderRadius: "50px",
+                          fontSize: "0.8rem",
+                          fontWeight: 600,
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "0.4rem",
+                          flex: 1,
+                          justifyContent: "center",
+                          minWidth: "120px",
+                        }}
+                      >
+                        <Check size={14} />
+                        Salva le preferenze
+                      </button>
+                    </>
                   ) : (
                     <button
                       onClick={handleAcceptAll}
@@ -321,6 +342,7 @@ const CookieConsent = () => {
           onClick={openPrefs}
           aria-label="Gestisci i cookie"
           title="Gestisci i cookie"
+          className="cookie-reopen-btn"
           style={{
             position: "fixed",
             left: "0.75rem",
@@ -340,7 +362,8 @@ const CookieConsent = () => {
             backdropFilter: "blur(10px)",
           }}
         >
-          <Cookie size={14} /> Cookie
+          <Cookie size={14} />{" "}
+          <span className="cookie-reopen-btn-label">Cookie</span>
         </button>
       )}
     </>

@@ -7,6 +7,7 @@
   --text-dim: #71717a;
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-focus: rgba(255, 255, 255, 0.2);
+  --accent: #00e5ff;
   --primary-glow: rgba(255, 255, 255, 0.03);
   
   --font-main: "Inter", system-ui, -apple-system, sans-serif;
@@ -17,6 +18,12 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+}
+
+html {
+  background-color: #000000;
+  color-scheme: dark;
+  scroll-padding-top: 120px;
 }
 
 body {
@@ -313,13 +320,16 @@ body {
 }
 
 /* Typography */
-/* I titoli erano invisibili in alcuni screenshot (testo chiaro su
-   sfondo chiaro): ora il colore di base è bianco pieno e il gradiente
-   è ciano->bianco, ben visibile sullo sfondo nero. Se il browser non
-   supporta background-clip: text, resta il bianco pieno. */
+/* I titoli con gradiente sparivano in alcuni screenshot: il gradiente
+   finiva in bianco puro, quindi su uno sfondo chiaro la parte bianca
+   diventava invisibile (es. "Next Ce" visibile e il resto no).
+   Ora il gradiente va da ciano a blu scuro: leggibile sia su sfondo
+   nero sia su sfondo chiaro. Il colore di riserva, se il browser non
+   supporta background-clip: text, è un ciano-blu medio (#0090b3),
+   leggibile su entrambi gli sfondi. */
 .text-gradient {
-  color: #fff;
-  background: linear-gradient(135deg, #00e5ff 0%, #ffffff 60%);
+  color: #0090b3;
+  background: linear-gradient(135deg, #00b4d8 0%, #006494 100%);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -327,9 +337,9 @@ body {
 }
 @supports not ((background-clip: text) or (-webkit-background-clip: text)) {
   .text-gradient {
-    color: #fff;
+    color: #0090b3;
     background: none;
-    -webkit-text-fill-color: #fff;
+    -webkit-text-fill-color: #0090b3;
   }
 }
 
@@ -470,6 +480,7 @@ body {
 .section {
   position: relative;
   width: 100%;
+  background-color: var(--bg-black);
 }
 
 .container {
@@ -493,6 +504,15 @@ body {
   background: rgba(13, 14, 27, 0.4);
   backdrop-filter: blur(20px);
   border: 1px solid var(--border-subtle);
+}
+
+/* La testata (nav) è fissa in alto: deve essere opaca, altrimenti
+   scorrendo i titoli passano sotto di essa e si vedono attraverso,
+   sovrapponendosi al logo. Vale per Home e Shop. */
+nav.liquid-glass {
+  background: rgba(5, 5, 5, 0.96);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
 }
 
 .title {
@@ -1155,6 +1175,19 @@ body {
 }
 
 @media (max-width: 640px) {
+  /* Pulsante "Cookie" in basso a sinistra: su mobile solo icona
+     (44x44), così non copre il testo delle card sottostanti. */
+  .cookie-reopen-btn {
+    padding: 0 !important;
+    width: 44px !important;
+    height: 44px !important;
+    border-radius: 50% !important;
+    justify-content: center !important;
+  }
+  .cookie-reopen-btn-label {
+    display: none !important;
+  }
+
   /* --- Pop-up newsletter: resta dentro lo schermo e scorre --- */
   .newsletter-popup-overlay {
     padding: 0.75rem !important;

@@ -85,19 +85,25 @@ const Home = () => {
   }, []);
 
   React.useEffect(() => {
-    // Check if user has already subscribed or dismissed
+    // Pop-up newsletter: appare dopo 5 secondi solo se l'utente non è
+    // iscritto e non l'ha chiuso definitivamente. Se l'ha solo ridotto
+    // in angolo, resta il badge "Sconto 30%".
+    // Prima c'era uno stato morto: con status "dismissed" ma senza
+    // "newsletter_minimized" non appariva né il pop-up né il badge,
+    // così il pop-up non si mostrava più in quella sessione.
     const status = localStorage.getItem("newsletter_status");
-    if (
-      status === "dismissed" &&
-      localStorage.getItem("newsletter_minimized") === "1" &&
-      localStorage.getItem("newsletter_closed") !== "1"
-    ) {
+    const closedForever = localStorage.getItem("newsletter_closed") === "1";
+    const minimized = localStorage.getItem("newsletter_minimized") === "1";
+    if (status === "subscribed" || closedForever) {
+      return;
+    }
+    if (minimized) {
       // Pop-up chiuso in precedenza: resta il badge "Sconto 30%" in angolo
       setNewsletterMinimized(true);
-    } else if (!status) {
-      const timer = setTimeout(() => setShowNewsletterPopup(true), 5000);
-      return () => clearTimeout(timer);
+      return;
     }
+    const timer = setTimeout(() => setShowNewsletterPopup(true), 5000);
+    return () => clearTimeout(timer);
   }, []);
 
   const handleGitHubLogin = () => {
