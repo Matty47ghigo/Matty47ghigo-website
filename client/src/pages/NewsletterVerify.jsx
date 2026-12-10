@@ -10,13 +10,23 @@ import {
   ArrowRight,
 } from "lucide-react";
 
+const GIFT_PRODUCT_LABELS = {
+  "consulenza-sviluppo": "Sviluppo Software",
+  "consulenza-infra": "Infrastruttura IT",
+  "consulenza-gaming": "Gaming Community",
+};
+
 const NewsletterVerify = () => {
   const [searchParams] = useSearchParams();
   const token = searchParams.get("token");
   const [status, setStatus] = useState("loading"); // loading, success, error
   const [message, setMessage] = useState("");
-  // Regalo scelto nel pop-up newsletter: 'sconto30' (SCONTO30) o 'gratis' (CONSULENZAGRATIS)
+  // Regalo scelto nel pop-up newsletter: 'sconto30' (SCONTO30) o 'gratis'
+  // (codice CONSULENZA-<PRODOTTO>-<ORE>H, es. CONSULENZA-SVILUPPO-3H)
   const [gift, setGift] = useState("sconto30");
+  const [giftCode, setGiftCode] = useState("SCONTO30");
+  const [giftProduct, setGiftProduct] = useState("consulenza-sviluppo");
+  const [giftHours, setGiftHours] = useState(1);
 
   useEffect(() => {
     const verify = async () => {
@@ -34,6 +44,9 @@ const NewsletterVerify = () => {
           setStatus("success");
           setMessage(res.data.message);
           setGift(res.data.gift === "gratis" ? "gratis" : "sconto30");
+          setGiftCode(res.data.giftCode || "SCONTO30");
+          setGiftProduct(res.data.giftProduct || "consulenza-sviluppo");
+          setGiftHours(res.data.giftHours || 1);
         }
       } catch (err) {
         if (status !== "error") {
@@ -129,7 +142,12 @@ const NewsletterVerify = () => {
               {gift === "gratis" ? (
                 <>
                   Abbiamo inviato la conferma della tua{" "}
-                  <b>consulenza gratuita (1 ora)</b> al tuo indirizzo email.
+                  <b>
+                    consulenza gratuita (
+                    {GIFT_PRODUCT_LABELS[giftProduct] || "consulenza"}
+                    , {giftHours} {giftHours === 1 ? "ora" : "ore"})
+                  </b>{" "}
+                  al tuo indirizzo email.
                 </>
               ) : (
                 <>
@@ -162,12 +180,12 @@ const NewsletterVerify = () => {
               </p>
               <h3
                 style={{
-                  fontSize: gift === "gratis" ? "1.6rem" : "2.5rem",
+                  fontSize: gift === "gratis" ? "1.3rem" : "2.5rem",
                   fontWeight: 900,
                   color: "white",
                 }}
               >
-                {gift === "gratis" ? "CONSULENZAGRATIS" : "SCONTO30"}
+                {giftCode}
               </h3>
             </div>
 
@@ -180,8 +198,10 @@ const NewsletterVerify = () => {
               }}
             >
               {gift === "gratis"
-                ? "Aggiungi 1 ora di una consulenza a scelta al carrello e usa il codice: il totale diventa €0. Poi prenota l'appuntamento su Calendly."
-                : "Usa il codice al checkout per €30 di sconto su qualsiasi servizio o prodotto, consulenze incluse."}
+                ? `Aggiungi ${giftHours} ${giftHours === 1 ? "ora" : "ore"} di ${
+                    GIFT_PRODUCT_LABELS[giftProduct] || "consulenza"
+                  } al carrello e usa il codice: il totale diventa €0. Il codice vale solo per quella consulenza e quelle ore. Poi prenota l'appuntamento su Calendly.`
+                : "Usa il codice al checkout per €30 di sconto su qualsiasi servizio o prodotto dello store. Attenzione: lo sconto di 30€ vale solo per il sito e non per le consulenze."}
             </p>
 
             <Link
