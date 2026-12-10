@@ -108,6 +108,30 @@ body {
   }
 }
 
+/* Header su mobile: logo ridotto con spazio per il menu hamburger */
+@media (max-width: 640px) {
+  nav.liquid-glass .site-nav-brand {
+    gap: 8px !important;
+    min-width: 0;
+  }
+  nav.liquid-glass .site-nav-brand-icon {
+    width: 32px !important;
+    height: 32px !important;
+    border-radius: 10px !important;
+    flex-shrink: 0;
+  }
+  nav.liquid-glass .site-nav-brand-text {
+    font-size: 1.05rem !important;
+    letter-spacing: -1px !important;
+  }
+}
+@media (max-width: 380px) {
+  /* Schermi strettissimi: nasconde ".studios", resta "matty47ghigo" */
+  nav.liquid-glass .site-nav-brand-suffix {
+    display: none !important;
+  }
+}
+
 @media (max-width: 480px) {
   /* Extra small screens */
   nav.liquid-glass {
@@ -289,11 +313,24 @@ body {
 }
 
 /* Typography */
+/* I titoli erano invisibili in alcuni screenshot (testo chiaro su
+   sfondo chiaro): ora il colore di base è bianco pieno e il gradiente
+   è ciano->bianco, ben visibile sullo sfondo nero. Se il browser non
+   supporta background-clip: text, resta il bianco pieno. */
 .text-gradient {
-  background: linear-gradient(to bottom right, #fff 30%, rgba(255, 255, 255, 0.5));
+  color: #fff;
+  background: linear-gradient(135deg, #00e5ff 0%, #ffffff 60%);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
+  color: transparent;
+}
+@supports not ((background-clip: text) or (-webkit-background-clip: text)) {
+  .text-gradient {
+    color: #fff;
+    background: none;
+    -webkit-text-fill-color: #fff;
+  }
 }
 
 .text-sm { font-size: 0.875rem; }
@@ -462,6 +499,7 @@ body {
   font-weight: 800;
   letter-spacing: -0.05em;
   line-height: 1.1;
+  color: #fff;
 }
 
 /* Dashboard Styles */
@@ -1126,7 +1164,9 @@ body {
   .newsletter-popup-card {
     padding: 1.5rem 1rem 1.25rem !important;
     border-radius: 1.5rem !important;
-    max-height: none;
+    max-height: calc(100dvh - 2rem) !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
     margin: auto 0;
   }
 
