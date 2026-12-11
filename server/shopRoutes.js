@@ -12,6 +12,20 @@ const { sendOrderConfirmation, sendNewOrderAdminNotification } = require('./serv
 const payPalService = require('./services/payPalService');
 const { parseConsultationGiftCode, isIssuableGiftCode, MAX_FREE_CONSULTATION_HOURS, isConsultationItem, validateConsultationHours } = require('./utils/consultationGifts');
 
+// Calendly: un tipo di evento per durata acquistata al checkout.
+// 1 ora -> evento da 60 min, 2 ore -> evento da 120 min.
+const CALENDLY_LINKS = {
+    1: 'https://calendly.com/mattiaghigo60/consulenza-1-ora',
+    2: 'https://calendly.com/mattiaghigo60/consulenza-2-ore'
+};
+const defaultCalendlyUrlForOrder = (order) => {
+    const item = (order?.items || []).find(
+        (entry) => (entry.options && entry.options.ore) || /consulenza/i.test(entry.name || '')
+    );
+    const hours = Number(item?.options?.ore) || Number(item?.quantity) || 1;
+    return CALENDLY_LINKS[Math.min(2, Math.max(1, hours))];
+};
+
 // Helper to get or create Stripe customer
 // Finalizza un ordine pagato: conferma al cliente + notifica all'admin.
 // Punto unico di finalizzazione (webhook Stripe, verify-session, capture
@@ -485,7 +499,8 @@ router.get('/checkout/verify-session/:sessionId', async (req, res) => {
 
         // Articoli dell'ordine: servono alla pagina di conferma per calcolare
         // le ore di consulenza acquistate (options.ore / quantity) e quindi
-        // quanti slot Calendly da 30 minuti prenotare (2 slot = 1 ora).
+        // quale link Calendly mostrare: 1 ora -> evento da 60 min,
+        // 2 ore -> evento da 120 min.
         res.json({
             status: session.payment_status,
             customerEmail: session.customer_details?.email,
@@ -827,8 +842,7 @@ router.patch('/orders/:id/status', async (req, res) => {
 });
 
 // Salva la prenotazione Calendly di un ordine (admin).
-// Calendly non espone via API la creazione di tipi di evento e il server
-// non ha un token Calendly: la prenotazione va verificata in Calendly
+// Il server non ha un token Calendly: la prenotazione va verificata in Calendly
 // (evento + invitato + link Google Meet) e registrata qui dall'admin.
 // Il link Meet si trova nell'evento Calendly (location.join_url) e
 // nell'email di conferma Calendly; nome/email invitato da /invitees.
@@ -842,8 +856,13 @@ router.patch('/orders/:id/booking', async (req, res) => {
             return res.status(403).json({ message: 'Solo admin può modificare gli ordini' });
         }
 
+        const existingOrder = await Order.findById(req.params.id);
+        if (!existingOrder) return res.status(404).json({ message: 'Ordine non trovato' });
+
         const booking = {
-            calendlyUrl: calendlyUrl || 'https://calendly.com/mattiaghigo60/30min',
+            calendlyUrl: calendlyUrl && !calendlyUrl.includes('/30min')
+                ? calendlyUrl
+                : defaultCalendlyUrlForOrder(existingOrder),
             calendlyEventUri: calendlyEventUri || null,
             meetUrl: meetUrl || null,
             inviteeName: inviteeName || null,

@@ -2,6 +2,26 @@ const nodemailer = require('nodemailer');
 
 const emailPass = (process.env.EMAIL_PASSWORD || process.env.EMAIL_PASS || '').replace(/\s+/g, '');
 
+// Calendly: un tipo di evento per durata acquistata al checkout.
+// 1 ora -> evento da 60 min, 2 ore -> evento da 120 min.
+const CALENDLY_LINKS = {
+    1: 'https://calendly.com/mattiaghigo60/consulenza-1-ora',
+    2: 'https://calendly.com/mattiaghigo60/consulenza-2-ore'
+};
+// Un link per ciascuna consulenza acquistata, in base alle sue ore (1-2).
+const getConsultationBookings = (items = []) => items
+    .filter(item => (item.options && item.options.ore) || /consulenza/i.test(item.name || ''))
+    .flatMap(item => {
+        let remaining = Number(item.options && item.options.ore) || Number(item.quantity) || 0;
+        const bookings = [];
+        while (remaining > 0) {
+            const hours = Math.min(2, remaining);
+            bookings.push({ name: item.name || 'Consulenza', hours, url: CALENDLY_LINKS[hours] });
+            remaining -= hours;
+        }
+        return bookings;
+    });
+
 const transporter = nodemailer.createTransport({
     service: 'gmail',
     auth: {
@@ -24,6 +44,14 @@ const sendOrderConfirmation = async (order) => {
         </div>
     `).join('');
 
+    const consultationBookings = getConsultationBookings(items);
+    const calendlyHtml = consultationBookings.length > 0 ? `
+                    <div style="margin-top: 30px; padding: 20px; background-color: #eef7ff; border-radius: 8px; border-left: 4px solid #3a7bd5;">
+                        <h3 style="margin: 0 0 10px; font-size: 16px; color: #333;">Prenota la tua consulenza</h3>
+                        <p style="margin: 0 0 12px; font-size: 14px; color: #555; line-height: 1.6;">Prenota su Calendly l'appuntamento della durata acquistata al checkout. L'incontro è in videochiamata su Google Meet.</p>
+                        ${consultationBookings.map(booking => `<p style="margin: 8px 0;"><a href="${booking.url}" style="color: #3a7bd5; font-weight: bold; text-decoration: none;">Prenota ${booking.hours} ${booking.hours === 1 ? 'ora' : 'ore'}${consultationBookings.length > 1 ? ` — ${booking.name}` : ''} su Calendly</a></p>`).join('')}
+                    </div>` : '';
+
     const mailOptions = {
         from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
         to: billingInfo.email,
@@ -43,6 +71,8 @@ const sendOrderConfirmation = async (order) => {
                         <span>Totale:</span>
                         <span>€ ${total.toFixed(2)}</span>
                     </div>
+
+                    ${calendlyHtml}
 
                     <div style="margin-top: 30px; padding: 20px; background-color: #f8f9fa; border-radius: 8px; border-left: 4px solid #00d2ff;">
                         <h3 style="margin: 0 0 10px; font-size: 16px; color: #333;">Prossimi Passaggi:</h3>
@@ -115,6 +145,11 @@ const sendNewOrderAdminNotification = async (order) => {
         </tr>`;
     }).join('');
 
+    const consultationBookings = getConsultationBookings(items);
+    const calendlyHtml = consultationBookings.length > 0 ? `
+                    <p style="margin: 16px 0 4px; color: #333;"><strong>Calendly atteso (in base alle ore acquistate):</strong></p>
+                    ${consultationBookings.map(booking => `<p style="margin: 4px 0;"><a href="${booking.url}" style="color: #3a7bd5;">${booking.name} — ${booking.hours} ${booking.hours === 1 ? 'ora' : 'ore'}</a></p>`).join('')}` : '';
+
     const mailOptions = {
         from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
         to: ADMIN_EMAIL,
@@ -150,6 +185,8 @@ const sendNewOrderAdminNotification = async (order) => {
                         ${(discount || 0) > 0 ? `<p style="margin: 4px 0; display: flex; justify-content: space-between;"><span>Sconto${couponCode ? ` (codice ${escapeHtml(couponCode)})` : ''}:</span><span>- € ${(discount || 0).toFixed(2)}</span></p>` : (couponCode ? `<p style="margin: 4px 0;">Codice sconto usato: <strong>${escapeHtml(couponCode)}</strong></p>` : '')}
                         <p style="margin: 12px 0 0; display: flex; justify-content: space-between; font-weight: bold; font-size: 18px;"><span>Totale pagato:</span><span>€ ${(total || 0).toFixed(2)}</span></p>
                     </div>
+
+                    ${calendlyHtml}
 
                     <div style="margin-top: 30px; text-align: center;">
                         <a href="${appUrl}/dashboard/admin-orders" style="background-color: #050505; color: white; padding: 12px 25px; border-radius: 50px; text-decoration: none; font-weight: bold; display: inline-block;">Vedi l'ordine in dashboard</a>

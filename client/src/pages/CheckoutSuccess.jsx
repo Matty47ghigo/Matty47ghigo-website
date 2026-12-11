@@ -41,19 +41,38 @@ const CheckoutSuccess = () => {
   };
 
   // Consulenze: le ore acquistate sono in items[].options.ore (la quantità
-  // nel carrello è uguale alle ore, 1-2 per consulenza). Calendly ha un solo tipo di evento
-  // da 30 minuti e le API non permettono di crearne uno da 60 minuti:
-  // la consulenza si copre con slot consecutivi da 30 minuti (2 slot = 1 ora).
+  // nel carrello è uguale alle ore, 1-2 per consulenza). Su Calendly ci sono
+  // due tipi di evento: Consulenza 1 ora (60 min) e Consulenza 2 ore
+  // (120 min). Il link mostrato dipende dalle ore acquistate al checkout
+  // per ciascuna consulenza: 1 ora -> evento da 60 min, 2 ore -> 120 min.
+  // Con più consulenze diverse si mostra un link per ciascuna.
+  const CALENDLY_LINKS = {
+    1: "https://calendly.com/mattiaghigo60/consulenza-1-ora",
+    2: "https://calendly.com/mattiaghigo60/consulenza-2-ore",
+  };
   const consultationItems = (order?.items || []).filter(
     (item) =>
       item?.options?.ore || /consulenza/i.test(item?.name || ""),
   );
-  const consultationHours = consultationItems.reduce(
-    (sum, item) =>
-      sum + (Number(item?.options?.ore) || Number(item?.quantity) || 0),
+  const consultationBookings = consultationItems.flatMap((item) => {
+    let remaining =
+      Number(item?.options?.ore) || Number(item?.quantity) || 0;
+    const bookings = [];
+    while (remaining > 0) {
+      const hours = Math.min(2, remaining);
+      bookings.push({
+        name: item?.name || "Consulenza",
+        hours,
+        url: CALENDLY_LINKS[hours],
+      });
+      remaining -= hours;
+    }
+    return bookings;
+  });
+  const consultationHours = consultationBookings.reduce(
+    (sum, booking) => sum + booking.hours,
     0,
   );
-  const consultationSlots = consultationHours * 2;
 
   return (
     <div
@@ -314,36 +333,69 @@ const CheckoutSuccess = () => {
                     <>
                       Hai acquistato {consultationHours}{" "}
                       {consultationHours === 1 ? "ora" : "ore"} di consulenza:
-                      prenota {consultationSlots} slot consecutivi da 30 minuti
-                      su Calendly (2 slot = 1 ora), scegliendo data e ora.
-                      L&apos;incontro è in videochiamata su Google Meet.
+                      prenota su Calendly l&apos;appuntamento della durata
+                      acquistata al checkout
+                      {consultationBookings.length > 1
+                        ? " (un appuntamento per ciascuna consulenza)"
+                        : ""}
+                      , scegliendo data e ora. L&apos;incontro è in
+                      videochiamata su Google Meet.
                     </>
                   ) : (
                     <>
                       Se hai acquistato una consulenza, prenota qui il tuo
-                      appuntamento: scegli data e ora e prenota slot consecutivi
-                      da 30 minuti fino a coprire le ore acquistate (2 slot = 1
-                      ora). L&apos;incontro è in videochiamata su Google Meet.
+                      appuntamento: scegli il link in base alle ore acquistate
+                      al checkout, 1 ora oppure 2 ore. L&apos;incontro è in
+                      videochiamata su Google Meet.
                     </>
                   )}
                 </p>
-                <a
-                  href="https://calendly.com/mattiaghigo60/30min"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn-primary"
+                <div
                   style={{
-                    padding: "0.9rem 2rem",
-                    display: "inline-flex",
-                    alignItems: "center",
+                    display: "flex",
+                    flexWrap: "wrap",
                     gap: "0.75rem",
-                    textDecoration: "none",
                   }}
                 >
-                  <Calendar size={18} />
-                  Prenota su Calendly
-                  <ArrowRight size={18} />
-                </a>
+                  {(consultationBookings.length > 0
+                    ? consultationBookings
+                    : [
+                        {
+                          name: "Consulenza",
+                          hours: 1,
+                          url: CALENDLY_LINKS[1],
+                        },
+                        {
+                          name: "Consulenza",
+                          hours: 2,
+                          url: CALENDLY_LINKS[2],
+                        },
+                      ]
+                  ).map((booking, index) => (
+                    <a
+                      key={`${booking.name}-${booking.hours}-${index}`}
+                      href={booking.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-primary"
+                      style={{
+                        padding: "0.9rem 2rem",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "0.75rem",
+                        textDecoration: "none",
+                      }}
+                    >
+                      <Calendar size={18} />
+                      Prenota {booking.hours}{" "}
+                      {booking.hours === 1 ? "ora" : "ore"}
+                      {consultationBookings.length > 1
+                        ? ` — ${booking.name}`
+                        : " su Calendly"}
+                      <ArrowRight size={18} />
+                    </a>
+                  ))}
+                </div>
               </div>
 
               {/* Actions */}

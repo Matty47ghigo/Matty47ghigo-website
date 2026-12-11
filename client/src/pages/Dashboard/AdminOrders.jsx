@@ -21,6 +21,33 @@ import {
 import api from "../../utils/api";
 import { STRIPE_DASHBOARD_URL } from "../../utils/links";
 
+// Calendly: un tipo di evento per durata acquistata al checkout.
+// 1 ora -> evento da 60 min, 2 ore -> evento da 120 min.
+const CALENDLY_LINKS = {
+  1: "https://calendly.com/mattiaghigo60/consulenza-1-ora",
+  2: "https://calendly.com/mattiaghigo60/consulenza-2-ore",
+};
+const getConsultationBookings = (order) =>
+  (order?.items || [])
+    .filter(
+      (item) => item?.options?.ore || /consulenza/i.test(item?.name || ""),
+    )
+    .flatMap((item) => {
+      let remaining =
+        Number(item?.options?.ore) || Number(item?.quantity) || 0;
+      const bookings = [];
+      while (remaining > 0) {
+        const hours = Math.min(2, remaining);
+        bookings.push({
+          name: item?.name || "Consulenza",
+          hours,
+          url: CALENDLY_LINKS[hours],
+        });
+        remaining -= hours;
+      }
+      return bookings;
+    });
+
 const AdminOrders = () => {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -56,7 +83,11 @@ const AdminOrders = () => {
       return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
     };
     setBookingForm({
-      calendlyUrl: b.calendlyUrl || "https://calendly.com/mattiaghigo60/30min",
+      calendlyUrl:
+        b.calendlyUrl && !b.calendlyUrl.includes("/30min")
+          ? b.calendlyUrl
+          : getConsultationBookings(selectedOrder)[0]?.url ||
+            CALENDLY_LINKS[1],
       calendlyEventUri: b.calendlyEventUri || "",
       meetUrl: b.meetUrl || "",
       inviteeName: b.inviteeName || "",
@@ -114,9 +145,9 @@ const AdminOrders = () => {
   };
 
   // Consulenze: le ore acquistate sono in items[].options.ore (la quantità
-  // nel carrello è uguale alle ore, 1-2 per consulenza). Calendly ha un solo tipo di evento
-  // da 30 minuti e le API non permettono di crearne uno da 60 minuti:
-  // la consulenza si copre con slot consecutivi da 30 minuti (2 slot = 1 ora).
+  // nel carrello è uguale alle ore, 1-2 per consulenza). Su Calendly il link
+  // dipende dalle ore acquistate: 1 ora -> evento da 60 min
+  // (consulenza-1-ora), 2 ore -> evento da 120 min (consulenza-2-ore).
   const getConsultationHours = (order) =>
     (order?.items || [])
       .filter(
@@ -1125,12 +1156,14 @@ const AdminOrders = () => {
                         {getConsultationHours(selectedOrder) === 1
                           ? "ora"
                           : "ore"}
-                        : servono{" "}
-                        {getConsultationHours(selectedOrder) * 2} slot
-                        consecutivi da 30 minuti (2 slot = 1 ora). Calendly
-                        ha solo l&apos;evento da 30 minuti: non si può creare
-                        un evento da 60 minuti via API, va creato a mano su
-                        Calendly se lo vuoi.
+                        : il cliente deve prenotare su Calendly
+                        l&apos;appuntamento della durata acquistata al
+                        checkout (1 ora = evento da 60 min, 2 ore = evento da
+                        120 min)
+                        {getConsultationBookings(selectedOrder).length > 1
+                          ? ", un appuntamento per ciascuna consulenza"
+                          : ""}
+                        .
                       </p>
                       <div
                         style={{
@@ -1140,19 +1173,30 @@ const AdminOrders = () => {
                           marginBottom: "0.75rem",
                         }}
                       >
-                        <a
-                          href="https://calendly.com/mattiaghigo60/30min"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{
-                            color: "var(--accent)",
-                            fontWeight: 600,
-                            fontSize: "0.9rem",
-                            textDecoration: "none",
-                          }}
-                        >
-                          Link prenotazione Calendly ↗
-                        </a>
+                        {getConsultationBookings(selectedOrder).map(
+                          (booking, index) => (
+                            <a
+                              key={`${booking.name}-${booking.hours}-${index}`}
+                              href={booking.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                color: "var(--accent)",
+                                fontWeight: 600,
+                                fontSize: "0.9rem",
+                                textDecoration: "none",
+                              }}
+                            >
+                              Link Calendly {booking.hours}{" "}
+                              {booking.hours === 1 ? "ora" : "ore"}
+                              {getConsultationBookings(selectedOrder).length >
+                              1
+                                ? ` — ${booking.name}`
+                                : ""}{" "}
+                              ↗
+                            </a>
+                          ),
+                        )}
                         <a
                           href="https://calendly.com/app/scheduled_events"
                           target="_blank"
@@ -1222,7 +1266,7 @@ const AdminOrders = () => {
                                   color: "var(--text-muted)",
                                 }}
                               >
-                                {selectedOrder.booking.slotsBooked} slot
+                                {selectedOrder.booking.slotsBooked} appuntamenti
                                 prenotati
                               </p>
                             )}
@@ -1381,7 +1425,7 @@ const AdminOrders = () => {
                           <input
                             type="number"
                             min="1"
-                            placeholder="Slot prenotati"
+                            placeholder="Appuntamenti prenotati"
                             value={bookingForm.slotsBooked}
                             onChange={(e) =>
                               setBookingForm({
