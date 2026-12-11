@@ -173,9 +173,9 @@ const NewsletterSchema = new mongoose.Schema({
     verificationToken: String,
     // Regalo di benvenuto scelto nel pop-up newsletter:
     // 'sconto30' = 30€ di sconto (SCONTO30),
-    // 'gratis' = consulenza gratuita (codice CONSULENZA-<PRODOTTO>-<ORE>H, es. CONSULENZA-SVILUPPO-3H)
+    // 'gratis' = consulenza gratuita (codice CONSULENZA-<PRODOTTO>-<ORE>H, es. CONSULENZA-SVILUPPO-2H)
     gift: { type: String, enum: ['sconto30', 'gratis'], default: 'sconto30' },
-    // Scelta "consulenza gratuita": quale consulenza e quante ore (1-8)
+    // Scelta "consulenza gratuita": quale consulenza e quante ore (1-2)
     giftProduct: { type: String, enum: ['consulenza-sviluppo', 'consulenza-infra', 'consulenza-gaming'], default: 'consulenza-sviluppo' },
     giftHours: { type: Number, min: 1, max: 8, default: 1 },
     // Codice Stripe corrispondente alla scelta (SCONTO30 oppure CONSULENZA-...-NH)

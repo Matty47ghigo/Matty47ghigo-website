@@ -303,10 +303,10 @@ const Shop = () => {
         setTimeout(() => setShowToast(false), 3000);
     };
 
-    // Ore selezionate per una consulenza (default 1, da 1 a 8 ore)
+    // Ore selezionate per una consulenza (default 1, da 1 a 2 ore massimo)
     const getSelectedHours = (productId) => selectedHours[productId] || 1;
     const setHours = (productId, hours) => {
-        const clamped = Math.max(1, Math.min(8, hours));
+        const clamped = Math.max(1, Math.min(2, hours));
         setSelectedHours(prev => ({ ...prev, [productId]: clamped }));
     };
 
@@ -887,7 +887,7 @@ const Shop = () => {
                                             padding: '0.75rem 1rem'
                                         }}>
                                             <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)' }}>
-                                                Quante ore?
+                                                Quante ore? (1-2)
                                             </span>
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                                                 <button
@@ -917,7 +917,7 @@ const Shop = () => {
                                                     type="button"
                                                     aria-label="Aumenta ore"
                                                     onClick={() => setHours(product.id, getSelectedHours(product.id) + 1)}
-                                                    disabled={getSelectedHours(product.id) >= 8}
+                                                    disabled={getSelectedHours(product.id) >= 2}
                                                     style={{
                                                         width: '32px',
                                                         height: '32px',
@@ -927,8 +927,8 @@ const Shop = () => {
                                                         color: 'white',
                                                         fontSize: '1.1rem',
                                                         fontWeight: 700,
-                                                        cursor: getSelectedHours(product.id) >= 8 ? 'default' : 'pointer',
-                                                        opacity: getSelectedHours(product.id) >= 8 ? 0.4 : 1
+                                                        cursor: getSelectedHours(product.id) >= 2 ? 'default' : 'pointer',
+                                                        opacity: getSelectedHours(product.id) >= 2 ? 0.4 : 1
                                                     }}
                                                 >
                                                     +

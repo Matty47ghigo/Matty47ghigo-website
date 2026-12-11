@@ -2,6 +2,16 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 
 const CartContext = createContext();
 
+// Consulenze a ore: da 1 a 2 ore massimo per ciascuna consulenza.
+const CONSULTATION_IDS = ['consulenza-sviluppo', 'consulenza-infra', 'consulenza-gaming'];
+const MAX_CONSULTATION_HOURS = 2;
+const isConsultation = (item) =>
+    Boolean(item?.isHourly) ||
+    CONSULTATION_IDS.includes(item?.id || item?._id || item?.productId) ||
+    Boolean(item?.options?.ore);
+const clampConsultationHours = (quantity) =>
+    Math.max(1, Math.min(MAX_CONSULTATION_HOURS, parseInt(quantity, 10) || 1));
+
 export const useCart = () => {
     const context = useContext(CartContext);
     if (!context) {
@@ -124,6 +134,21 @@ export const CartProvider = ({ children }) => {
     const addToCart = (product, quantity = 1, options = {}) => {
         setCart(prevCart => {
             const productId = product.id || product._id;
+            // Consulenze: una sola riga per prodotto, quantità = ore (1-2).
+            // Riaggiungerla sostituisce le ore invece di sommarle oltre il tetto.
+            if (isConsultation({ ...product, options })) {
+                const hours = clampConsultationHours(quantity);
+                const rest = prevCart.filter(item => !((item.id || item._id) === productId && isConsultation(item)));
+                const productImage = getProductImage(product.title || product.name);
+                return [...rest, {
+                    ...product,
+                    id: productId,
+                    name: product.title || product.name,
+                    quantity: hours,
+                    options: { ...options, ore: hours },
+                    image: productImage || product.image
+                }];
+            }
             const existingItemIndex = prevCart.findIndex(
                 item => (item.id || item._id) === productId && JSON.stringify(item.options) === JSON.stringify(options)
             );
@@ -163,6 +188,12 @@ export const CartProvider = ({ children }) => {
         setCart(prevCart => {
             return prevCart.map(item => {
                 if ((item.id || item._id) === productId && JSON.stringify(item.options) === JSON.stringify(options)) {
+                    // Consulenze: tetto 2 ore e options.ore sempre allineata
+                    // alla quantità (la usano checkout, email e Calendly).
+                    if (isConsultation(item)) {
+                        const hours = clampConsultationHours(quantity);
+                        return { ...item, quantity: hours, options: { ...item.options, ore: hours } };
+                    }
                     return { ...item, quantity };
                 }
                 return item;

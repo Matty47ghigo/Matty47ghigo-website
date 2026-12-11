@@ -10,7 +10,7 @@ const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || 'sk_live_placeholder'
 // ============ STRIPE CHECKOUT ROUTES ============
 const { sendOrderConfirmation, sendNewOrderAdminNotification } = require('./services/emailService');
 const payPalService = require('./services/payPalService');
-const { parseConsultationGiftCode, isIssuableGiftCode, MAX_FREE_CONSULTATION_HOURS, isConsultationItem } = require('./utils/consultationGifts');
+const { parseConsultationGiftCode, isIssuableGiftCode, MAX_FREE_CONSULTATION_HOURS, isConsultationItem, validateConsultationHours } = require('./utils/consultationGifts');
 
 // Helper to get or create Stripe customer
 // Finalizza un ordine pagato: conferma al cliente + notifica all'admin.
@@ -86,6 +86,12 @@ router.post('/checkout/create-session', async (req, res) => {
 
         if (!items || items.length === 0) {
             return res.status(400).json({ error: 'Il carrello è vuoto' });
+        }
+
+        // Consulenze a ore: solo da 1 a 2 ore per ciascuna consulenza.
+        const consultationHoursError = validateConsultationHours(items);
+        if (consultationHoursError) {
+            return res.status(400).json({ error: consultationHoursError });
         }
 
         // Il checkout Stripe usa line item ad hoc (price_data), quindi una
@@ -337,6 +343,12 @@ router.post('/paypal/create-order', async (req, res) => {
 
         if (!items || items.length === 0) {
             return res.status(400).json({ error: 'Il carrello è vuoto' });
+        }
+
+        // Consulenze a ore: solo da 1 a 2 ore per ciascuna consulenza.
+        const consultationHoursError = validateConsultationHours(items);
+        if (consultationHoursError) {
+            return res.status(400).json({ error: consultationHoursError });
         }
 
         const subtotal = items.reduce((sum, i) => sum + (i.price * (i.quantity || 1)), 0);
@@ -633,6 +645,12 @@ router.post('/orders', async (req, res) => {
             return res.status(400).json({ message: 'Il carrello è vuoto' });
         }
 
+        // Consulenze a ore: solo da 1 a 2 ore per ciascuna consulenza.
+        const consultationHoursError = validateConsultationHours(items);
+        if (consultationHoursError) {
+            return res.status(400).json({ message: consultationHoursError });
+        }
+
         // Generate order number
         const orderNumber = 'ORD-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substring(2, 6).toUpperCase();
 
@@ -687,6 +705,12 @@ router.post('/orders', async (req, res) => {
 router.post('/orders/create', async (req, res) => {
     try {
         const { userId, items, total, billing, couponCode, discount } = req.body;
+
+        // Consulenze a ore: solo da 1 a 2 ore per ciascuna consulenza.
+        const consultationHoursError = validateConsultationHours(items);
+        if (consultationHoursError) {
+            return res.status(400).json({ message: consultationHoursError });
+        }
 
         // Generate order number
         const orderNumber = 'ORD-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substring(2, 6).toUpperCase();

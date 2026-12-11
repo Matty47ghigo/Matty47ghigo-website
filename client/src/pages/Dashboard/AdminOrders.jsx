@@ -114,7 +114,7 @@ const AdminOrders = () => {
   };
 
   // Consulenze: le ore acquistate sono in items[].options.ore (la quantità
-  // nel carrello è uguale alle ore, 1-8). Calendly ha un solo tipo di evento
+  // nel carrello è uguale alle ore, 1-2 per consulenza). Calendly ha un solo tipo di evento
   // da 30 minuti e le API non permettono di crearne uno da 60 minuti:
   // la consulenza si copre con slot consecutivi da 30 minuti (2 slot = 1 ora).
   const getConsultationHours = (order) =>

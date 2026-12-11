@@ -505,6 +505,11 @@ const Cart = () => {
                                 item.options,
                               )
                             }
+                            disabled={
+                              // Consulenze: massimo 2 ore
+                              Boolean(item.options?.ore || item.isHourly) &&
+                              item.quantity >= 2
+                            }
                             style={{
                               width: "36px",
                               height: "36px",

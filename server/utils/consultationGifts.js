@@ -20,6 +20,10 @@
 // Ore massime di consulenza gratuita ottenibili dal pop-up newsletter.
 const MAX_FREE_CONSULTATION_HOURS = 2;
 
+// Ore acquistabili per ciascuna consulenza a pagamento: da 1 a 2 massimo
+// (dal 11/12/2026, su richiesta di Mattia; prima il selettore arrivava a 8).
+const MAX_CONSULTATION_HOURS = 2;
+
 // Riporta le ore richieste entro il tetto della consulenza gratuita (1-2).
 function clampGiftHours(hours) {
     return Math.min(MAX_FREE_CONSULTATION_HOURS, Math.max(1, parseInt(hours, 10) || 1));
@@ -77,4 +81,28 @@ function isConsultationItem(item) {
     return Boolean(item.isHourly) || Object.prototype.hasOwnProperty.call(CONSULTATION_GIFTS, String(id));
 }
 
-module.exports = { CONSULTATION_GIFTS, MAX_FREE_CONSULTATION_HOURS, clampGiftHours, giftCodeFor, giftLabelFor, parseConsultationGiftCode, isIssuableGiftCode, isConsultationItem };
+// Valida le ore delle consulenze nel carrello: per ciascuna consulenza
+// la quantità (= ore) deve essere un intero da 1 a 2, options.ore se
+// presente deve coincidere con la quantità, e la somma delle righe dello
+// stesso prodotto non deve superare le 2 ore. Restituisce un messaggio
+// di errore, oppure null se il carrello è valido.
+function validateConsultationHours(items) {
+    const hoursByProduct = {};
+    for (const item of Array.isArray(items) ? items : []) {
+        if (!isConsultationItem(item)) continue;
+        const quantity = item.quantity === undefined ? 1 : item.quantity;
+        const ore = item.options && item.options.ore;
+        if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_CONSULTATION_HOURS ||
+            (ore !== undefined && (!Number.isInteger(ore) || ore !== quantity))) {
+            return 'Le consulenze si possono acquistare solo da 1 a 2 ore: correggi le ore nel carrello.';
+        }
+        const id = String(item.productId || item.id || item._id || '');
+        hoursByProduct[id] = (hoursByProduct[id] || 0) + quantity;
+        if (hoursByProduct[id] > MAX_CONSULTATION_HOURS) {
+            return 'Le consulenze si possono acquistare solo da 1 a 2 ore: correggi le ore nel carrello.';
+        }
+    }
+    return null;
+}
+
+module.exports = { CONSULTATION_GIFTS, MAX_FREE_CONSULTATION_HOURS, MAX_CONSULTATION_HOURS, clampGiftHours, giftCodeFor, giftLabelFor, parseConsultationGiftCode, isIssuableGiftCode, isConsultationItem, validateConsultationHours };

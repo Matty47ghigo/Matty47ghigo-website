@@ -104,7 +104,7 @@ const sendNewOrderAdminNotification = async (order) => {
         const options = item.options && Object.keys(item.options).length > 0
             ? Object.entries(item.options).map(([k, v]) => `${k}: ${v}`).join(', ')
             : '';
-        // Per le consulenze la quantità = ore acquistate (1-8).
+        // Per le consulenze la quantità = ore acquistate (1-2 per consulenza).
         const hoursNote = item.options && item.options.ore ? ` (${item.options.ore} ore)` : '';
         return `
         <tr>
