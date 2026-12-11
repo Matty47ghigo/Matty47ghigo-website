@@ -12,11 +12,12 @@ const { sendOrderConfirmation, sendNewOrderAdminNotification } = require('./serv
 const payPalService = require('./services/payPalService');
 const { parseConsultationGiftCode, isIssuableGiftCode, MAX_FREE_CONSULTATION_HOURS, isConsultationItem, validateConsultationHours } = require('./utils/consultationGifts');
 
-// Calendly: un tipo di evento per durata acquistata al checkout.
-// 1 ora -> evento da 60 min, 2 ore -> evento da 120 min.
+// Calendly: un tipo di evento "Consulenza 1 o 2 ore" con
+// duration_options [60, 120] (il piano permette un solo tipo attivo).
+// La durata va selezionata su Calendly in base alle ore del checkout.
 const CALENDLY_LINKS = {
-    1: 'https://calendly.com/mattiaghigo60/consulenza-1-ora',
-    2: 'https://calendly.com/mattiaghigo60/consulenza-2-ore'
+    1: 'https://calendly.com/mattiaghigo60/consulenza-1-o-2-ore',
+    2: 'https://calendly.com/mattiaghigo60/consulenza-1-o-2-ore'
 };
 const defaultCalendlyUrlForOrder = (order) => {
     const item = (order?.items || []).find(
@@ -499,8 +500,8 @@ router.get('/checkout/verify-session/:sessionId', async (req, res) => {
 
         // Articoli dell'ordine: servono alla pagina di conferma per calcolare
         // le ore di consulenza acquistate (options.ore / quantity) e quindi
-        // quale link Calendly mostrare: 1 ora -> evento da 60 min,
-        // 2 ore -> evento da 120 min.
+        // quale pulsante Calendly mostrare (1 ora o 2 ore; l'evento
+        // Calendly unico ha duration_options 60/120).
         res.json({
             status: session.payment_status,
             customerEmail: session.customer_details?.email,
@@ -861,6 +862,8 @@ router.patch('/orders/:id/booking', async (req, res) => {
 
         const booking = {
             calendlyUrl: calendlyUrl && !calendlyUrl.includes('/30min')
+                && !calendlyUrl.includes('/consulenza-1-ora')
+                && !calendlyUrl.includes('/consulenza-2-ore')
                 ? calendlyUrl
                 : defaultCalendlyUrlForOrder(existingOrder),
             calendlyEventUri: calendlyEventUri || null,

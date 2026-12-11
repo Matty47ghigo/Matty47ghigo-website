@@ -107,10 +107,11 @@ const OrderSchema = new mongoose.Schema({
     // dall'admin in dashboard dopo aver verificato la prenotazione in
     // Calendly: il link Meet è nel campo location.join_url dell'evento
     // Calendly (GET /scheduled_events/{uuid}) e i dati invitato da
-    // GET /scheduled_events/{uuid}/invitees. Su Calendly ci sono due tipi
-    // di evento in base alle ore acquistate al checkout: Consulenza 1 ora
-    // (60 min, consulenza-1-ora) e Consulenza 2 ore (120 min,
-    // consulenza-2-ore). slotsBooked = numero di appuntamenti prenotati.
+    // GET /scheduled_events/{uuid}/invitees. Su Calendly c'è l'evento
+    // "Consulenza 1 o 2 ore" (consulenza-1-o-2-ore, duration_options
+    // 60/120; il piano permette un solo tipo attivo): la durata va
+    // selezionata in base alle ore acquistate al checkout.
+    // slotsBooked = numero di appuntamenti prenotati.
     booking: {
         calendlyUrl: String,
         calendlyEventUri: String,

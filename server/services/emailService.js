@@ -2,11 +2,13 @@ const nodemailer = require('nodemailer');
 
 const emailPass = (process.env.EMAIL_PASSWORD || process.env.EMAIL_PASS || '').replace(/\s+/g, '');
 
-// Calendly: un tipo di evento per durata acquistata al checkout.
-// 1 ora -> evento da 60 min, 2 ore -> evento da 120 min.
+// Calendly: un tipo di evento "Consulenza 1 o 2 ore" con
+// duration_options [60, 120] (il piano permette un solo tipo attivo).
+// Il pulsante dipende dalle ore acquistate; su Calendly va selezionata
+// la durata corrispondente al checkout: 1 ora o 2 ore.
 const CALENDLY_LINKS = {
-    1: 'https://calendly.com/mattiaghigo60/consulenza-1-ora',
-    2: 'https://calendly.com/mattiaghigo60/consulenza-2-ore'
+    1: 'https://calendly.com/mattiaghigo60/consulenza-1-o-2-ore',
+    2: 'https://calendly.com/mattiaghigo60/consulenza-1-o-2-ore'
 };
 // Un link per ciascuna consulenza acquistata, in base alle sue ore (1-2).
 const getConsultationBookings = (items = []) => items
@@ -48,7 +50,7 @@ const sendOrderConfirmation = async (order) => {
     const calendlyHtml = consultationBookings.length > 0 ? `
                     <div style="margin-top: 30px; padding: 20px; background-color: #eef7ff; border-radius: 8px; border-left: 4px solid #3a7bd5;">
                         <h3 style="margin: 0 0 10px; font-size: 16px; color: #333;">Prenota la tua consulenza</h3>
-                        <p style="margin: 0 0 12px; font-size: 14px; color: #555; line-height: 1.6;">Prenota su Calendly l'appuntamento della durata acquistata al checkout. L'incontro è in videochiamata su Google Meet.</p>
+                        <p style="margin: 0 0 12px; font-size: 14px; color: #555; line-height: 1.6;">Prenota su Calendly selezionando la durata acquistata al checkout (1 ora o 2 ore). L'incontro è in videochiamata su Google Meet.</p>
                         ${consultationBookings.map(booking => `<p style="margin: 8px 0;"><a href="${booking.url}" style="color: #3a7bd5; font-weight: bold; text-decoration: none;">Prenota ${booking.hours} ${booking.hours === 1 ? 'ora' : 'ore'}${consultationBookings.length > 1 ? ` — ${booking.name}` : ''} su Calendly</a></p>`).join('')}
                     </div>` : '';
 

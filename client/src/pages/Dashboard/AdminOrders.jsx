@@ -21,11 +21,13 @@ import {
 import api from "../../utils/api";
 import { STRIPE_DASHBOARD_URL } from "../../utils/links";
 
-// Calendly: un tipo di evento per durata acquistata al checkout.
-// 1 ora -> evento da 60 min, 2 ore -> evento da 120 min.
+// Calendly: un tipo di evento "Consulenza 1 o 2 ore" con
+// duration_options [60, 120] (il piano permette un solo tipo attivo).
+// Il pulsante dipende dalle ore acquistate; su Calendly va selezionata
+// la durata corrispondente al checkout: 1 ora o 2 ore.
 const CALENDLY_LINKS = {
-  1: "https://calendly.com/mattiaghigo60/consulenza-1-ora",
-  2: "https://calendly.com/mattiaghigo60/consulenza-2-ore",
+  1: "https://calendly.com/mattiaghigo60/consulenza-1-o-2-ore",
+  2: "https://calendly.com/mattiaghigo60/consulenza-1-o-2-ore",
 };
 const getConsultationBookings = (order) =>
   (order?.items || [])
@@ -84,7 +86,10 @@ const AdminOrders = () => {
     };
     setBookingForm({
       calendlyUrl:
-        b.calendlyUrl && !b.calendlyUrl.includes("/30min")
+        b.calendlyUrl &&
+        !b.calendlyUrl.includes("/30min") &&
+        !b.calendlyUrl.includes("/consulenza-1-ora") &&
+        !b.calendlyUrl.includes("/consulenza-2-ore")
           ? b.calendlyUrl
           : getConsultationBookings(selectedOrder)[0]?.url ||
             CALENDLY_LINKS[1],
@@ -145,9 +150,9 @@ const AdminOrders = () => {
   };
 
   // Consulenze: le ore acquistate sono in items[].options.ore (la quantità
-  // nel carrello è uguale alle ore, 1-2 per consulenza). Su Calendly il link
-  // dipende dalle ore acquistate: 1 ora -> evento da 60 min
-  // (consulenza-1-ora), 2 ore -> evento da 120 min (consulenza-2-ore).
+  // nel carrello è uguale alle ore, 1-2 per consulenza). Su Calendly c'è
+  // l'evento "Consulenza 1 o 2 ore" (duration_options 60/120): il
+  // pulsante dipende dalle ore acquistate e la durata va selezionata lì.
   const getConsultationHours = (order) =>
     (order?.items || [])
       .filter(
@@ -1156,10 +1161,8 @@ const AdminOrders = () => {
                         {getConsultationHours(selectedOrder) === 1
                           ? "ora"
                           : "ore"}
-                        : il cliente deve prenotare su Calendly
-                        l&apos;appuntamento della durata acquistata al
-                        checkout (1 ora = evento da 60 min, 2 ore = evento da
-                        120 min)
+                        : il cliente deve prenotare su Calendly selezionando
+                        la durata acquistata al checkout (1 ora o 2 ore)
                         {getConsultationBookings(selectedOrder).length > 1
                           ? ", un appuntamento per ciascuna consulenza"
                           : ""}

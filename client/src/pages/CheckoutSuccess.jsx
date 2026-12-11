@@ -42,13 +42,15 @@ const CheckoutSuccess = () => {
 
   // Consulenze: le ore acquistate sono in items[].options.ore (la quantità
   // nel carrello è uguale alle ore, 1-2 per consulenza). Su Calendly ci sono
-  // due tipi di evento: Consulenza 1 ora (60 min) e Consulenza 2 ore
-  // (120 min). Il link mostrato dipende dalle ore acquistate al checkout
-  // per ciascuna consulenza: 1 ora -> evento da 60 min, 2 ore -> 120 min.
+  // un tipo di evento "Consulenza 1 o 2 ore" con duration_options
+  // [60, 120] (il piano Calendly permette un solo tipo di evento attivo,
+  // quindi non due eventi separati attivi). Il pulsante mostrato dipende
+  // dalle ore acquistate al checkout per ciascuna consulenza e su
+  // Calendly va selezionata la durata corrispondente: 1 ora o 2 ore.
   // Con più consulenze diverse si mostra un link per ciascuna.
   const CALENDLY_LINKS = {
-    1: "https://calendly.com/mattiaghigo60/consulenza-1-ora",
-    2: "https://calendly.com/mattiaghigo60/consulenza-2-ore",
+    1: "https://calendly.com/mattiaghigo60/consulenza-1-o-2-ore",
+    2: "https://calendly.com/mattiaghigo60/consulenza-1-o-2-ore",
   };
   const consultationItems = (order?.items || []).filter(
     (item) =>
@@ -333,8 +335,8 @@ const CheckoutSuccess = () => {
                     <>
                       Hai acquistato {consultationHours}{" "}
                       {consultationHours === 1 ? "ora" : "ore"} di consulenza:
-                      prenota su Calendly l&apos;appuntamento della durata
-                      acquistata al checkout
+                      prenota su Calendly selezionando la durata acquistata
+                      al checkout
                       {consultationBookings.length > 1
                         ? " (un appuntamento per ciascuna consulenza)"
                         : ""}
