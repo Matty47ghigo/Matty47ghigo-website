@@ -1,5 +1,5 @@
 import React from "react";
-import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { CartProvider } from "./context/CartContext";
 import { Analytics } from "@vercel/analytics/react";
 import { hasAnalyticsConsent } from "./utils/cookieConsent";
@@ -43,6 +43,12 @@ import Refund from "./pages/Refund";
 import Terms from "./pages/Terms";
 import NewsletterVerify from "./pages/NewsletterVerify";
 
+function AdminAliasRedirect() {
+  const { pathname, search } = useLocation();
+  const rest = pathname.replace(/^\/admin\/?/, "");
+  return <Navigate to={`/dashboard/${rest}${search}`} replace />;
+}
+
 function App() {
   // Analytics (Vercel Analytics) solo se l'utente ha accettato i cookie
   // di statistica: senza consenso il componente non viene montato e
@@ -79,7 +85,7 @@ function App() {
           <Route path="/newsletter-verify" element={<NewsletterVerify />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
-          <Route path="/admin" element={<Login />} />
+          <Route path="/admin/*" element={<ProtectedRoute><AdminAliasRedirect /></ProtectedRoute>} />
           <Route path="/callback" element={<Callback />} />
           <Route
             path="/user-dashboard"
@@ -97,6 +103,7 @@ function App() {
               </ProtectedRoute>
             }
           />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         {analyticsEnabled && <Analytics />}
       </Router>

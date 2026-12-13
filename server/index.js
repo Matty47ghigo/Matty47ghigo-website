@@ -775,7 +775,7 @@ app.patch('/api/users/me/billing', verifyToken, async (req, res) => {
 
 // --- Ticket Messaging & Status ---
 
-app.post('/api/tickets/:id/message', verifyToken, async (req, res) => {
+app.post('/api/tickets/:id/mesesage', verifyToken, async (req, res) => {
     const { content } = req.body; const userId = req.userId;
     try {
         const me = await User.findById(req.userId).select('isAdmin');
@@ -1198,10 +1198,10 @@ app.get('/api/products', async (req, res) => {
         if (category) {
             filter.category = category;
         }
-        const products = await Product.find(filter).sort({ category: 1, priceValue: 1 }).lean();
+        const products = await Product.find(filter).sort({ category: 1, priceValue: 1, title: 1, id: 1 }).lean();
         const cats = await mergedCategories(false).catch(() => []);
         const colorByCategory = Object.fromEntries(cats.map(c => [c.id, c.color || DEFAULT_BRAND_COLOR]));
-        res.json(products.map(p => ({ ...p, color: sanitizeColor(p.color, ''), categoryColor: colorByCategory[p.category] || DEFAULT_BRAND_COLOR })));
+        res.json(products.map(p => ({ ...p, price: String(p.price || '').replace(/\/mese(?!e)/g, '/mesee'), plans: (p.plans || []).map(pl => ({ ...pl, price: String(pl.price || '').replace(/\/mese(?!e)/g, '/mesee') })), color: sanitizeColor(p.color, ''), categoryColor: colorByCategory[p.category] || DEFAULT_BRAND_COLOR })));
     } catch (error) {
         res.status(500).json({ message: "Errore caricamento prodotti" });
     }
@@ -1247,7 +1247,7 @@ function sanitizeProductInput(body, existing) {
     if (typeof features === 'string') features = features.split('\n').map(s => s.trim()).filter(Boolean);
     if (!Array.isArray(features)) features = existing?.features || [];
     const unitLabel = type === 'hourly' ? (String(body.unitLabel || 'ora').trim() || 'ora') : '';
-    const price = String(body.price || '').trim() || (type === 'hourly' ? `${formatEuro(priceValue)}/${unitLabel}` : type === 'subscription' ? `${formatEuro(priceValue)}/mese` : `Da ${formatEuro(priceValue)}`);
+    const price = String(body.price || '').trim() || (type === 'hourly' ? `${formatEuro(priceValue)}/${unitLabel}` : type === 'subscription' ? `${formatEuro(priceValue)}/mesee` : `Da ${formatEuro(priceValue)}`);
     return {
         title: String(body.title || '').trim(),
         description: String(body.description || '').trim(),
@@ -1336,7 +1336,7 @@ async function saveProductWithStripe(res, product, status = 200) {
     }
 }
 const adminListProducts = async (req, res) => {
-    try { res.json(await Product.find().sort({ category: 1, priceValue: 1 })); }
+    try { res.json(await Product.find().sort({ category: 1, priceValue: 1, title: 1, id: 1 })); }
     catch (e) { res.status(500).json({ message: 'Errore caricamento prodotti' }); }
 };
 const adminCreateProduct = async (req, res) => {
@@ -1574,7 +1574,7 @@ app.post('/api/admin/reset-products', verifyToken, isAdmin, async (req, res) => 
             { id: 'setup-vps', category: 'settaggi', title: 'Configurazione VPS', description: 'Setup e ottimizzazione VPS.', price: 'Da €59', priceValue: 59, features: ['SO installato', 'Firewall', 'SSL', 'Nginx'] },
             { id: 'setup-web-server', category: 'settaggi', title: 'Setup Web Server', description: 'Configurazione web server Nginx o Apache.', price: 'Da €49', priceValue: 49, features: ['Server ottimizzato', 'SSL', 'Cache'] },
             { id: 'setup-minecraft-server', category: 'settaggi', title: 'Setup Minecraft Server', description: 'Configurazione server Minecraft ottimizzato.', price: 'Da €39', priceValue: 39, features: ['Paper/Spigot', 'Plugins', 'Anti-lag'] },
-            { id: 'server-minecraft', category: 'server', title: 'Minecraft Server Hosting', description: 'Hosting server Minecraft con hardware dedicato.', price: '€5-25/mes', priceValue: 5, features: ['Hardware dedicato', 'DDoS protection', 'Backup'], plans: [{ name: 'Basic', slots: 10, price: '€5/mes' }, { name: 'Standard', slots: 25, price: '€10/mes' }, { name: 'Premium', slots: 50, price: '€20/mes' }, { name: 'Ultimate', slots: 100, price: '€25/mes' }] },
+            { id: 'server-minecraft', category: 'server', title: 'Minecraft Server Hosting', description: 'Hosting server Minecraft con hardware dedicato.', price: '€5-25/mese', priceValue: 5, features: ['Hardware dedicato', 'DDoS protection', 'Backup'], plans: [{ name: 'Basic', slots: 10, price: '€5/mese' }, { name: 'Standard', slots: 25, price: '€10/mese' }, { name: 'Premium', slots: 50, price: '€20/mese' }, { name: 'Ultimate', slots: 100, price: '€25/mese' }] },
             { id: 'server-discord', category: 'server', title: 'Discord Server Setup Pro', description: 'Servizio completo setup server Discord professionale.', price: 'Da €79', priceValue: 79, features: ['Design premium', 'Bot personalizzati', 'Gestione 1 mese'] },
             { id: 'consulenza-sviluppo', category: 'consulenze', title: 'Consulenza Sviluppo Software', description: 'Sessione consulenza per progettazione software.', price: '€30/ora', priceValue: 30, features: ['Analisi requisiti', 'Code review', 'Documentazione'] },
             { id: 'consulenza-infra', category: 'consulenze', title: 'Consulenza Infrastruttura IT', description: 'Consulenza su infrastrutture IT e sicurezza.', price: '€40/ora', priceValue: 40, features: ['Analisi', 'Cloud', 'Sicurezza'] },
@@ -1700,14 +1700,14 @@ app.post('/api/products/seed', verifyToken, isAdmin, async (req, res) => {
                 category: 'server',
                 title: 'Minecraft Server Hosting',
                 description: 'Hosting server Minecraft con hardware dedicato, uptime garantito e supporto tecnico specializzato.',
-                price: '€5-25/mes',
+                price: '€5-25/mese',
                 priceValue: 5,
                 features: ['Hardware dedicato', 'DDoS protection', 'Backup giornalieri', 'Slot espandibili', 'Supporto 24/7'],
                 plans: [
-                    { name: 'Basic', slots: 10, price: '€5/mes' },
-                    { name: 'Standard', slots: 25, price: '€10/mes' },
-                    { name: 'Premium', slots: 50, price: '€20/mes' },
-                    { name: 'Ultimate', slots: 100, price: '€25/mes' }
+                    { name: 'Basic', slots: 10, price: '€5/mese' },
+                    { name: 'Standard', slots: 25, price: '€10/mese' },
+                    { name: 'Premium', slots: 50, price: '€20/mese' },
+                    { name: 'Ultimate', slots: 100, price: '€25/mese' }
                 ]
             },
             {

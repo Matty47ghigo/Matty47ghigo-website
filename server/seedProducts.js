@@ -137,14 +137,14 @@ const defaultProducts = [
         category: 'server',
         title: 'Minecraft Server Hosting',
         description: 'Hosting server Minecraft con hardware dedicato, uptime garantito e supporto tecnico specializzato.',
-        price: '€5-25/mes',
+        price: '€5-25/mese',
         priceValue: 5,
         features: ['Hardware dedicato', 'DDoS protection', 'Backup giornalieri', 'Slot espandibili', 'Supporto 24/7'],
         plans: [
-            { name: 'Basic', slots: 10, price: '€5/mes' },
-            { name: 'Standard', slots: 25, price: '€10/mes' },
-            { name: 'Premium', slots: 50, price: '€20/mes' },
-            { name: 'Ultimate', slots: 100, price: '€25/mes' }
+            { name: 'Basic', slots: 10, price: '€5/mese' },
+            { name: 'Standard', slots: 25, price: '€10/mese' },
+            { name: 'Premium', slots: 50, price: '€20/mese' },
+            { name: 'Ultimate', slots: 100, price: '€25/mese' }
         ]
     },
     {

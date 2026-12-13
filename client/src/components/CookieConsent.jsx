@@ -403,7 +403,7 @@ const CookieConsent = () => {
             position: "fixed",
             left: "0.75rem",
             bottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px))",
-            zIndex: 8999,
+            zIndex: 90,
             display: "flex",
             alignItems: "center",
             gap: "0.4rem",

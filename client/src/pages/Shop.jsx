@@ -270,7 +270,7 @@ const Shop = () => {
                 const mapped = {
                     ...base, id: p.id, title: p.title,
                     description: edited || !base.description ? p.description : base.description,
-                    price: p.priceValue, priceDisplay: p.price,
+                    price: p.priceValue, priceDisplay: String(p.price || '').replace(/\/mes(?!e)/g, '/mese'),
                     features: edited && p.features?.length ? p.features : (base.features || p.features || []),
                     image: p.image || base.image,
                     stripeId: p.stripeProductId || base.stripeId,
@@ -284,6 +284,17 @@ const Shop = () => {
                 const existingCat = cats.find(c => c.id === p.category);
                 if (!existingCat) cats.push({ id: p.category, name: p.categoryLabel || p.category, icon: <Globe size={24} />, color: p.categoryColor || '#3b82f6' });
                 else { if (p.categoryLabel) existingCat.name = p.categoryLabel; if (p.categoryColor) existingCat.color = p.categoryColor; }
+            });
+            // Ordine stabile: ordine catalogo storico, poi prezzo/titolo/id
+            const fallbackOrder = new Map(flat.map((x, i) => [x.id, i]));
+            Object.values(merged).forEach(arr => arr.sort((a,b) =>
+                (fallbackOrder.get(a.id) ?? 9999) - (fallbackOrder.get(b.id) ?? 9999) ||
+                (a.price ?? 0) - (b.price ?? 0) ||
+                String(a.title).localeCompare(String(b.title), 'it') ||
+                String(a.id).localeCompare(String(b.id))));
+            cats.sort((a,b) => {
+                const ai = baseCategories.findIndex(c => c.id === a.id), bi = baseCategories.findIndex(c => c.id === b.id);
+                return (ai < 0 ? 9999 : ai) - (bi < 0 ? 9999 : bi) || String(a.name).localeCompare(String(b.name), 'it');
             });
             // Nuove categorie create in admin compaiono da sole appena hanno prodotti
             setProducts(merged); setCategories(cats.filter(c => merged[c.id]?.length));
@@ -674,7 +685,7 @@ const Shop = () => {
             </nav>
 
             {/* Header Section */}
-            <section style={{ paddingTop: '140px', paddingBottom: '4rem', position: 'relative', zIndex: 1 }}>
+            <section style={{ paddingTop: '140px', paddingBottom: '4rem', position: 'relative', zIndex: 1, backgroundColor: '#000000', color: '#ffffff' }}>
                 <div className="container" style={{ maxWidth: '1400px', margin: '0 auto', padding: '0 1.5rem' }}>
                     <motion.div
                         initial={{ opacity: 0, y: 20 }}
@@ -1141,7 +1152,7 @@ const Shop = () => {
                 zIndex: 1
             }}>
                 <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                    © 2025 Matty47ghigo Studios. Tutti i diritti riservati.
+                    © {new Date().getFullYear()} Matty47ghigo Studios. Tutti i diritti riservati.
                 </p>
                 <div style={{ marginTop: '1rem', display: 'flex', justifyContent: 'center', gap: '2rem' }}>
                     <Link to="/privacy" style={{ color: 'var(--text-muted)', textDecoration: 'none', fontSize: '0.8rem' }}>Privacy</Link>

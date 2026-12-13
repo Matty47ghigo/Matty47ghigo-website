@@ -1,14 +1,13 @@
 import React from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 
 const ProtectedRoute = ({ children }) => {
-    const user = localStorage.getItem('user');
-
-    if (!user) {
-        // Redirect to login if not authenticated
-        return <Navigate to="/login" replace />;
+    const location = useLocation();
+    let user = null;
+    try { user = JSON.parse(localStorage.getItem('user') || 'null'); } catch { user = null; }
+    if (!user || !(user._id || user.id || user.email)) {
+        return <Navigate to="/login" replace state={{ from: location.pathname }} />;
     }
-
     return children;
 };
 
