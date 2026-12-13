@@ -19,6 +19,16 @@ const CALENDLY_LINKS = {
     1: 'https://calendly.com/mattiaghigo60/consulenza-1-o-2-ore',
     2: 'https://calendly.com/mattiaghigo60/consulenza-1-o-2-ore'
 };
+const normalizeReceiptEmail = (body) => {
+    if (!body || typeof body !== 'object') return null;
+    const billing = body.billingInfo || body.billing || {};
+    const receiptEmail = String(body.receiptEmail || billing.receiptEmail || billing.email || '').trim().toLowerCase();
+    if (receiptEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(receiptEmail)) return 'Email per il resoconto acquisto non valida.';
+    if (body.billingInfo) body.billingInfo = { ...billing, receiptEmail };
+    if (body.billing) body.billing = { ...billing, receiptEmail };
+    body.receiptEmail = receiptEmail;
+    return null;
+};
 const defaultCalendlyUrlForOrder = (order) => {
     const item = (order?.items || []).find(
         (entry) => (entry.options && entry.options.ore) || /consulenza/i.test(entry.name || '')
@@ -50,7 +60,7 @@ async function resolveCatalogItems(items) {
         } else if ((p.type === 'subscription' || item.isSubscription) && item.options?.billingPeriod === 'year') {
             price = price * 10;
         }
-        return { ...item, productId: p.id, name: p.title, price, image: p.image || item.image, stripeProductId: p.stripeProductId || item.stripeId, stripePriceId: p.stripePriceId || undefined };
+        return { ...item, productId: p.id, name: p.title, price, image: p.image || item.image, stripeProductId: p.stripeProductId || item.stripeId, stripePriceId: p.stripePriceId || undefined, type: p.type, isHourly: p.type === 'hourly' };
     });
 }
 
@@ -117,6 +127,7 @@ const getOrCreateStripeCustomer = async (userId, billingInfo) => {
 // Create Stripe Checkout Session (one-time payment)
 router.post('/checkout/create-session', async (req, res) => {
     try {
+        const receiptEmailError = normalizeReceiptEmail(req.body); if (receiptEmailError) return res.status(400).json({ error: receiptEmailError });
         const {
             items,
             billingInfo,
@@ -211,6 +222,7 @@ router.post('/checkout/create-session', async (req, res) => {
                 options: item.options || {}
             })),
             billingInfo,
+            receiptEmail: req.body.receiptEmail || billingInfo?.receiptEmail || billingInfo?.email,
             paymentMethod: 'stripe',
             subtotal,
             discount: discountAmount || 0,
@@ -270,6 +282,7 @@ router.post('/checkout/create-session', async (req, res) => {
 // Create Stripe Checkout Session (subscription)
 router.post('/checkout/create-subscription', async (req, res) => {
     try {
+        const receiptEmailError = normalizeReceiptEmail(req.body); if (receiptEmailError) return res.status(400).json({ error: receiptEmailError });
         const {
             items,
             billingInfo,
@@ -310,6 +323,7 @@ router.post('/checkout/create-subscription', async (req, res) => {
                 options: { ...(item.options || {}), billingPeriod: billingPeriod }
             }],
             billingInfo,
+            receiptEmail: req.body.receiptEmail || billingInfo?.receiptEmail || billingInfo?.email,
             paymentMethod: 'stripe_subscription',
             subtotal,
             discount: discount || 0,
@@ -382,6 +396,7 @@ router.post('/checkout/create-subscription', async (req, res) => {
 // Create PayPal Order
 router.post('/paypal/create-order', async (req, res) => {
     try {
+        const receiptEmailError = normalizeReceiptEmail(req.body); if (receiptEmailError) return res.status(400).json({ error: receiptEmailError });
         const { items, billingInfo, userId, discount: discountAmount } = req.body;
 
         if (!items || items.length === 0) {
@@ -414,6 +429,7 @@ router.post('/paypal/create-order', async (req, res) => {
                 options: item.options || {}
             })),
             billingInfo,
+            receiptEmail: req.body.receiptEmail || billingInfo?.receiptEmail || billingInfo?.email,
             paymentMethod: 'paypal',
             subtotal,
             discount: discountAmount || 0,
@@ -676,6 +692,7 @@ router.post('/cart/sync', async (req, res) => {
 // Create order (main endpoint called from checkout)
 router.post('/orders', async (req, res) => {
     try {
+        const receiptEmailError = normalizeReceiptEmail(req.body); if (receiptEmailError) return res.status(400).json({ error: receiptEmailError });
         const {
             userId,
             items,
@@ -720,6 +737,7 @@ router.post('/orders', async (req, res) => {
                 options: item.options || {}
             })),
             billingInfo,
+            receiptEmail: req.body.receiptEmail || billingInfo?.receiptEmail || billingInfo?.email,
             paymentMethod,
             subtotal: effectiveSubtotal,
             discount: effectiveDiscount,
@@ -750,6 +768,7 @@ router.post('/orders', async (req, res) => {
 // Create order (legacy endpoint)
 router.post('/orders/create', async (req, res) => {
     try {
+        const receiptEmailError = normalizeReceiptEmail(req.body); if (receiptEmailError) return res.status(400).json({ error: receiptEmailError });
         const { userId, items, total, billing, couponCode, discount } = req.body;
 
         // Consulenze a ore: solo da 1 a 2 ore per ciascuna consulenza.
@@ -775,6 +794,7 @@ router.post('/orders/create', async (req, res) => {
             items,
             total: effectiveTotal,
             billingInfo: billing,
+            receiptEmail: req.body.receiptEmail || billing?.receiptEmail || billing?.email,
             paymentMethod: 'pending',
             subtotal: effectiveSubtotal,
             discount: effectiveDiscount,

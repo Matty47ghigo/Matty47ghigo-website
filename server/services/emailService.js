@@ -56,7 +56,7 @@ const sendOrderConfirmation = async (order) => {
 
     const mailOptions = {
         from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
-        to: billingInfo.email,
+        to: order.receiptEmail || billingInfo.receiptEmail || billingInfo.email,
         subject: `Conferma Ordine #${orderNumber} - Matty47ghigo Studios`,
         html: `
             <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e0e0e0; border-radius: 12px; overflow: hidden; background-color: #ffffff;">
@@ -166,6 +166,7 @@ const sendNewOrderAdminNotification = async (order) => {
                     <h2 style="font-size: 18px; color: #333; margin-top: 0;">Cliente</h2>
                     <p style="margin: 4px 0; color: #333;"><strong>${escapeHtml(customerName)}</strong></p>
                     <p style="margin: 4px 0; color: #555;">Email: ${escapeHtml(billingInfo.email || '')}</p>
+                    <p style="margin: 4px 0; color: #555;">Email resoconto/ricevuta: ${escapeHtml(order.receiptEmail || billingInfo.receiptEmail || billingInfo.email || '')}</p>
                     ${billingInfo.phone ? `<p style="margin: 4px 0; color: #555;">Telefono: ${escapeHtml(billingInfo.phone)}</p>` : ''}
                     <p style="margin: 4px 0; color: #555;">Pagamento: ${escapeHtml(paymentMethod || 'non indicato')}</p>
 

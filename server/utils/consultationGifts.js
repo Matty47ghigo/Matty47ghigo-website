@@ -78,7 +78,7 @@ function parseConsultationGiftCode(code) {
 // True se l'articolo del carrello è una delle tre consulenze a ore
 function isConsultationItem(item) {
     const id = item.productId || item.id || item._id || '';
-    return Boolean(item.isHourly) || Object.prototype.hasOwnProperty.call(CONSULTATION_GIFTS, String(id));
+    return Boolean(item.isHourly) || item.type === 'hourly' || String(id).startsWith('consulenza-') || Object.prototype.hasOwnProperty.call(CONSULTATION_GIFTS, String(id));
 }
 
 // Valida le ore delle consulenze nel carrello: per ciascuna consulenza
