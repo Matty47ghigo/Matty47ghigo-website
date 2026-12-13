@@ -38,6 +38,7 @@ const AdminProducts = () => {
   const [renameCategoryName, setRenameCategoryName] = useState("");
   const [confirmAction, setConfirmAction] = useState(null); // { type: "product"|"category", item }
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
 
   const fetchProducts = async () => {
     setLoading(true);
@@ -71,7 +72,7 @@ const AdminProducts = () => {
       id: p.id, title: p.title || "", description: p.description || "",
       category: p.category || "web-editing", categoryLabel: p.categoryLabel || p.category || "",
       newCategory: "", priceValue: p.priceValue ?? "", price: p.price || "",
-      type: p.type || (String(p.id).startsWith("consulenza-") ? "hourly" : "product"),
+      type: p.type && p.type !== "product" ? p.type : (String(p.id).startsWith("consulenza-") ? "hourly" : p.id === "server-minecraft" ? "subscription" : "product"),
       unitLabel: p.unitLabel || "ora", image: p.image || "",
       color: p.color || "#3b82f6", features: (p.features || []).join("\n"), isActive: p.isActive !== false,
     });
@@ -106,6 +107,16 @@ const AdminProducts = () => {
     } catch (err) {
       setMessage({ type: "error", text: err.response?.data?.message || err.message });
     } finally { setSaving(false); }
+  };
+
+  const syncAllStripe = async () => {
+    setSyncing(true); setMessage({ type: "", text: "" });
+    try {
+      const res = await api.post("/api/admin/products/sync-stripe");
+      setMessage({ type: "success", text: res.data?.message || "Prodotti sincronizzati con Stripe." });
+      await fetchProducts();
+    } catch (err) { setMessage({ type: "error", text: err.response?.data?.message || err.message }); }
+    finally { setSyncing(false); }
   };
 
   const archive = (p) => setConfirmAction({ type: "product", item: p });
@@ -167,6 +178,7 @@ const AdminProducts = () => {
             <p className="text-muted text-sm">Crea categorie/sezioni (es. Siti Web) e dentro creaci nuovi prodotti. Al salvataggio si crea/aggiorna automaticamente il prodotto su Stripe. Eliminazione: mai acquistato = eliminato, acquistato = archiviato.</p>
           </div>
           <div style={{ display: "flex", gap: "0.75rem" }}>
+            <button className="btn-primary" onClick={syncAllStripe} disabled={syncing} style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}><RefreshCw size={16} /> {syncing ? "Sincronizzazione Stripe…" : "Sincronizza tutti con Stripe"}</button>
             <button className="btn-primary" onClick={fetchProducts} style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}><RefreshCw size={16} /> Aggiorna</button>
             <button className="btn-primary" onClick={openNew} style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}><Plus size={16} /> Nuovo prodotto</button>
           </div>
@@ -271,9 +283,9 @@ const AdminProducts = () => {
                 </div>
                 <p className="text-muted text-sm" style={{ margin: "0.5rem 0" }}>{p.description}</p>
                 <p className="text-muted text-sm">
-                  Sezione: {p.categoryLabel || p.category} · {p.type === "hourly" ? "a ore" : p.type === "subscription" ? "mensile" : "una tantum"}
+                  Sezione: {p.categoryLabel || p.category} · {(p.type === "hourly" || String(p.id).startsWith("consulenza-")) ? "a ore" : (p.type === "subscription" || p.id === "server-minecraft") ? "mensile" : "una tantum"}
                   {p.isActive === false ? " · ARCHIVIATO" : ""}
-                  <br />Colore: <span style={{ color: p.color || categories.find(c => c.id === p.category)?.color || "#3b82f6", fontWeight: 800 }}>●</span> {p.color || categories.find(c => c.id === p.category)?.color || "#3b82f6"}<br />Stripe: {p.stripeProductId || "non ancora sincronizzato (salva per sincronizzare)"}
+                  <br />Colore: <span style={{ color: p.color || categories.find(c => c.id === p.category)?.color || "#3b82f6", fontWeight: 800 }}>●</span> {p.color || categories.find(c => c.id === p.category)?.color || "#3b82f6"}<br />Stripe: {p.stripeProductId ? <span style={{ color: "#4ade80", fontWeight: 700 }}>✅ Collegato · {p.stripeProductId}{p.stripePriceId ? ` · Prezzo ${p.stripePriceId}` : ""}</span> : "non collegato (premi Sincronizza tutti con Stripe)"}
                 </p>
                 <div style={{ display: "flex", gap: "0.5rem", marginTop: "1rem" }}>
                   <button className="btn-primary" onClick={() => openEdit(p)} style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}><Pencil size={14} /> Modifica</button>

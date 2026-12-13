@@ -1247,6 +1247,14 @@ const KNOWN_STRIPE_PRODUCT_IDS = {
     'consulenza-sviluppo': 'prod_VmTG2WY7SYUDQQ', 'consulenza-infra': 'prod_VmTGYD40JtJo4t',
     'consulenza-gaming': 'prod_VmTGsp4Ty7j3ZQ'
 };
+const KNOWN_PRODUCT_TYPES = { 'consulenza-sviluppo': 'hourly', 'consulenza-infra': 'hourly', 'consulenza-gaming': 'hourly', 'server-minecraft': 'subscription' };
+const KNOWN_CATEGORY_LABELS = { 'web-editing': 'Web Editing', bot: 'Bot', settaggi: 'Settaggi', server: 'Server', consulenze: 'Consulenze Tecniche' };
+function normalizeProductForSync(product) {
+    if (!product.type || product.type === 'product') product.type = KNOWN_PRODUCT_TYPES[product.id] || product.type || 'product';
+    if (product.type === 'hourly' && !product.unitLabel) product.unitLabel = 'ora';
+    if (!product.categoryLabel || product.categoryLabel === product.category) product.categoryLabel = KNOWN_CATEGORY_LABELS[product.category] || product.categoryLabel || product.category;
+    return product;
+}
 const slugifyProduct = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
 const DEFAULT_BRAND_COLOR = '#3b82f6';
 const sanitizeColor = (v, fallback = '') => /^#[0-9a-fA-F]{6}$/.test(String(v || '').trim()) ? String(v).trim().toLowerCase() : fallback;
@@ -1274,6 +1282,7 @@ function sanitizeProductInput(body, existing) {
     };
 }
 async function syncProductToStripe(product) {
+    normalizeProductForSync(product);
     const key = process.env.STRIPE_SECRET_KEY;
     if (!key || key.includes('placeholder')) return { skipped: true, reason: 'STRIPE_SECRET_KEY non configurata' };
     const stripe = new (require('stripe'))(key);
@@ -1289,13 +1298,29 @@ async function syncProductToStripe(product) {
             color: sanitizeColor(product.color, categoryColor), categoryColor,
             type: product.type || 'product'
         },
-        images: product.image && /^https?:\/\//.test(product.image) ? [product.image] : [],
+        ...(product.image && /^https?:\/\//.test(product.image) ? { images: [product.image] } : {}),
         ...(product.type === 'hourly' ? { unit_label: product.unitLabel || 'ora' } : {})
     };
     let stripeProductId = product.stripeProductId || KNOWN_STRIPE_PRODUCT_IDS[product.id] || '';
     if (stripeProductId) {
         try { await stripe.products.update(stripeProductId, payload); }
         catch (e) { if (e.code === 'resource_missing') stripeProductId = ''; else throw e; }
+    }
+    if (!stripeProductId) {
+        // Collega un prodotto Stripe gia esistente (metadata, oppure nome+prezzo)
+        // invece di crearne un duplicato.
+        try {
+            const existing = await stripe.products.list({ limit: 100, expand: ['data.default_price'] });
+            const norm = (v) => String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+            const unitAmount = Math.round(Number(product.priceValue) * 100);
+            const match = existing.data.find(x => x.metadata?.siteProductId === product.id || x.metadata?.site_id === product.id)
+                || existing.data.find(x => x.active === !!product.isActive && norm(x.name) === norm(product.title) && x.default_price?.unit_amount === unitAmount && x.default_price?.currency === 'eur');
+            if (match) {
+                stripeProductId = match.id;
+                if (!product.image && match.images?.[0]) product.image = match.images[0];
+                await stripe.products.update(stripeProductId, payload);
+            }
+        } catch (e) { console.warn('Match prodotto Stripe esistente:', e.message); }
     }
     if (!stripeProductId) {
         const created = await stripe.products.create(payload);
@@ -1324,6 +1349,7 @@ async function syncProductToStripe(product) {
         }
     }
     product.stripePriceId = price.id;
+    try { await stripe.prices.update(price.id, { metadata: { siteProductId: product.id, category: product.category, color: sanitizeColor(product.color, categoryColor), type: product.type || 'product' } }); } catch (e) {}
     try { await stripe.products.update(stripeProductId, { default_price: price.id }); } catch (e) { console.warn('default_price Stripe:', e.message); }
     await product.save();
     return { stripeProductId, stripePriceId: price.id };
@@ -1348,9 +1374,34 @@ async function saveProductWithStripe(res, product, status = 200) {
         return res.status(status).json({ product, stripeError: 'Prodotto salvato sul sito, ma sync Stripe fallita: ' + error.message });
     }
 }
+async function syncAllProductsToStripe() {
+    const products = await Product.find().sort({ category: 1, priceValue: 1, title: 1, id: 1 });
+    const results = [];
+    for (const product of products) {
+        try { results.push({ id: product.id, title: product.title, ...(await syncProductToStripe(product)) }); }
+        catch (e) { results.push({ id: product.id, title: product.title, error: e.message }); }
+    }
+    return results;
+}
 const adminListProducts = async (req, res) => {
-    try { res.json(await Product.find().sort({ category: 1, priceValue: 1, title: 1, id: 1 })); }
+    try {
+        let products = await Product.find().sort({ category: 1, priceValue: 1, title: 1, id: 1 });
+        // Backfill automatico: prodotti storici senza codice Stripe salvato
+        // vengono collegati al prodotto Stripe esistente e i codici salvati in DB.
+        if (products.some(p => !p.stripeProductId || !p.stripePriceId || !p.type || !p.categoryLabel)) {
+            await syncAllProductsToStripe();
+            products = await Product.find().sort({ category: 1, priceValue: 1, title: 1, id: 1 });
+        }
+        res.json(products);
+    }
     catch (e) { res.status(500).json({ message: 'Errore caricamento prodotti' }); }
+};
+const adminSyncAllProducts = async (req, res) => {
+    try {
+        const results = await syncAllProductsToStripe();
+        const failed = results.filter(r => r.error);
+        res.json({ results, message: failed.length ? `Sincronizzati ${results.length - failed.length}/${results.length} prodotti con Stripe. Errori: ${failed.map(f => f.title).join(', ')}` : `Tutti i ${results.length} prodotti sono collegati e sincronizzati con Stripe.` });
+    } catch (e) { res.status(500).json({ message: 'Errore sincronizzazione Stripe: ' + e.message }); }
 };
 const adminCreateProduct = async (req, res) => {
     try {
@@ -1553,6 +1604,7 @@ const adminDeleteOrArchiveProduct = async (req, res) => {
 };
 const adminArchiveProduct = adminDeleteOrArchiveProduct;
 app.get('/api/admin/products', verifyToken, isAdmin, adminListProducts);
+app.post('/api/admin/products/sync-stripe', verifyToken, isAdmin, adminSyncAllProducts);
 app.post('/api/admin/products', verifyToken, isAdmin, adminCreateProduct);
 app.put('/api/admin/products/:id', verifyToken, isAdmin, adminUpdateProduct);
 app.delete('/api/admin/products/:id', verifyToken, isAdmin, adminDeleteOrArchiveProduct);
