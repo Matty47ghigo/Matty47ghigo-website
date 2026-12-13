@@ -775,7 +775,7 @@ app.patch('/api/users/me/billing', verifyToken, async (req, res) => {
 
 // --- Ticket Messaging & Status ---
 
-app.post('/api/tickets/:id/mesesage', verifyToken, async (req, res) => {
+app.post('/api/tickets/:id/message', verifyToken, async (req, res) => {
     const { content } = req.body; const userId = req.userId;
     try {
         const me = await User.findById(req.userId).select('isAdmin');
@@ -1201,7 +1201,7 @@ app.get('/api/products', async (req, res) => {
         const products = await Product.find(filter).sort({ category: 1, priceValue: 1, title: 1, id: 1 }).lean();
         const cats = await mergedCategories(false).catch(() => []);
         const colorByCategory = Object.fromEntries(cats.map(c => [c.id, c.color || DEFAULT_BRAND_COLOR]));
-        res.json(products.map(p => ({ ...p, price: String(p.price || '').replace(/\/mese(?!e)/g, '/mesee'), plans: (p.plans || []).map(pl => ({ ...pl, price: String(pl.price || '').replace(/\/mese(?!e)/g, '/mesee') })), color: sanitizeColor(p.color, ''), categoryColor: colorByCategory[p.category] || DEFAULT_BRAND_COLOR })));
+        res.json(products.map(p => ({ ...p, price: String(p.price || '').replace(/\/mese(?!e)/g, '/mese'), plans: (p.plans || []).map(pl => ({ ...pl, price: String(pl.price || '').replace(/\/mese(?!e)/g, '/mese') })), color: sanitizeColor(p.color, ''), categoryColor: colorByCategory[p.category] || DEFAULT_BRAND_COLOR })));
     } catch (error) {
         res.status(500).json({ message: "Errore caricamento prodotti" });
     }
@@ -1247,7 +1247,7 @@ function sanitizeProductInput(body, existing) {
     if (typeof features === 'string') features = features.split('\n').map(s => s.trim()).filter(Boolean);
     if (!Array.isArray(features)) features = existing?.features || [];
     const unitLabel = type === 'hourly' ? (String(body.unitLabel || 'ora').trim() || 'ora') : '';
-    const price = String(body.price || '').trim() || (type === 'hourly' ? `${formatEuro(priceValue)}/${unitLabel}` : type === 'subscription' ? `${formatEuro(priceValue)}/mesee` : `Da ${formatEuro(priceValue)}`);
+    const price = String(body.price || '').trim() || (type === 'hourly' ? `${formatEuro(priceValue)}/${unitLabel}` : type === 'subscription' ? `${formatEuro(priceValue)}/mese` : `Da ${formatEuro(priceValue)}`);
     return {
         title: String(body.title || '').trim(),
         description: String(body.description || '').trim(),
