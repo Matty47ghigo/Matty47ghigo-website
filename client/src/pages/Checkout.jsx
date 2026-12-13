@@ -46,6 +46,7 @@ const Checkout = () => {
     firstName: "",
     lastName: "",
     email: "",
+    receiptEmail: "",
     phone: "",
     company: "",
     address: "",
@@ -240,6 +241,11 @@ const Checkout = () => {
         console.error("Billing save error:", saveErr);
       }
 
+      if (billingInfo.receiptEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(billingInfo.receiptEmail.trim())) {
+        setError("Email per il resoconto acquisto non valida.");
+        setLoading(false);
+        return;
+      }
       setStep("payment");
     } catch (err) {
       setError(err.response?.data?.message || "Errore durante la validazione");
@@ -1189,6 +1195,13 @@ const Checkout = () => {
                               }}
                             />
                           </div>
+                        </div>
+                        <div style={{ marginBottom: "1.5rem" }}>
+                          <label style={{ display: "block", marginBottom: "0.5rem", fontSize: "0.85rem", fontWeight: 600 }}>
+                            Email per resoconto / ricevuta acquisto
+                          </label>
+                          <input type="email" value={billingInfo.receiptEmail || ""} onChange={(e) => setBillingInfo({ ...billingInfo, receiptEmail: e.target.value })} placeholder={billingInfo.email || "Lascia vuoto per usare l'email sopra"} style={{ width: "100%", padding: "1rem", borderRadius: "1rem", border: "1px solid var(--border-subtle)", background: "rgba(255,255,255,0.02)", color: "white", fontSize: "1rem", outline: "none", boxSizing: "border-box" }} />
+                          <p style={{ margin: "0.5rem 0 0", fontSize: "0.8rem", opacity: 0.75 }}>Scegli dove ricevere resoconto e ricevuta: lascia vuoto per l'email dell'account/fatturazione, oppure scrivi un'altra email.</p>
                         </div>
 
                         <div style={{ marginBottom: "1.5rem" }}>
