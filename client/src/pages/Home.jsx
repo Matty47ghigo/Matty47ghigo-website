@@ -1,6 +1,6 @@
 import React from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { startGoogleLogin } from "../utils/googleAuth";
+import { startGoogleLogin, startGitHubLogin, startDiscordLogin, openTelegramLogin } from "../utils/googleAuth";
 import {
   Briefcase,
   Coffee,
@@ -108,18 +108,8 @@ const Home = () => {
     return () => clearTimeout(timer);
   }, []);
 
-  const handleGitHubLogin = () => {
-    localStorage.setItem("auth_provider", "github");
-    const clientId = import.meta.env.VITE_GITHUB_CLIENT_ID;
-    const redirectUri = window.location.origin + "/callback";
-    window.location.href = `https://github.com/login/oauth/authorize?client_id=${clientId}&scope=user:email&redirect_uri=${encodeURIComponent(redirectUri)}`;
-  };
-
-  const handleDiscordLogin = () => {
-    localStorage.setItem("auth_provider", "discord");
-    window.location.href =
-      "https://discord.com/oauth2/authorize?client_id=1468322361093914882&response_type=code&redirect_uri=https%3A%2F%2Fmatty47ghigo-studios.vercel.app%2Fcallback&scope=identify+email+connections";
-  };
+  const handleGitHubLogin = () => startGitHubLogin();
+  const handleDiscordLogin = () => startDiscordLogin();
 
   const googleLogin = () => {
     try { startGoogleLogin(); }

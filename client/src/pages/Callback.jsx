@@ -21,8 +21,8 @@ const Callback = () => {
           // Determine provider: check URL, localStorage, or explicit request
           const urlParams = new URLSearchParams(window.location.search);
           const state = urlParams.get("state"); // Some providers use state
-          let provider = state === "google"
-            ? "google"
+          let provider = ["google","github","discord"].includes(state)
+            ? state
             : isLinking
               ? localStorage.getItem("linking_provider")
               : localStorage.getItem("auth_provider");
@@ -43,7 +43,7 @@ const Callback = () => {
             );
           }
 
-          const payload = provider === "google"
+          const payload = ["google","github","discord"].includes(provider)
             ? { code, redirect_uri: `${window.location.origin}/callback` }
             : { code };
           const res = await axios.post(`/api/auth/${provider}`, payload);
@@ -62,8 +62,8 @@ const Callback = () => {
           localStorage.setItem("user", JSON.stringify(user));
           localStorage.removeItem("linking");
           localStorage.removeItem("auth_provider");
-          const returnTo = localStorage.getItem("google_return_to");
-          localStorage.removeItem("google_return_to");
+          const returnTo = localStorage.getItem("auth_return_to");
+          localStorage.removeItem("auth_return_to");
 
           if (isLinking) {
             alert("Account collegato con successo!");

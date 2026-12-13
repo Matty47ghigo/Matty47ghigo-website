@@ -12,7 +12,7 @@ import {
 import axios from "axios";
 import api from "../utils/api";
 import { useNavigate, Link } from "react-router-dom";
-import { startGoogleLogin } from "../utils/googleAuth";
+import { startGoogleLogin, startGitHubLogin, startDiscordLogin, openTelegramLogin } from "../utils/googleAuth";
 
 const Login = () => {
   const navigate = useNavigate();
@@ -55,7 +55,7 @@ const Login = () => {
       navigate("/dashboard");
     } catch (err) {
       setError(
-        err.response?.data?.message || "Invalid credentials. Please try again.",
+        err.response?.data?.message || "Credenziali non valide. Riprova.",
       );
     } finally {
       setLoading(false);
@@ -102,16 +102,8 @@ const Login = () => {
     catch (err) { setError(err.message || "Login Google non disponibile."); }
   };
 
-  const handleGitHubLogin = () => {
-    localStorage.setItem("auth_provider", "github");
-    window.location.href = `https://github.com/login/oauth/authorize?client_id=Ov23liaNFwaY3610bNBP&scope=user:email&redirect_uri=http://localhost:5173/callback`;
-  };
-
-  const handleDiscordLogin = () => {
-    localStorage.setItem("auth_provider", "discord");
-    window.location.href =
-      "https://discord.com/oauth2/authorize?client_id=1468322361093914882&response_type=code&redirect_uri=https%3A%2F%2Fmatty47ghigo-studios.vercel.app%2Fcallback&scope=identify+email+connections";
-  };
+  const handleGitHubLogin = () => startGitHubLogin();
+  const handleDiscordLogin = () => startDiscordLogin();
 
   // Telegram Login - called by Telegram Widget
   const handleTelegramLogin = async (user) => {
@@ -141,7 +133,7 @@ const Login = () => {
       navigate("/dashboard");
     } catch (err) {
       setError(
-        err.response?.data?.message || "Telegram authentication failed.",
+        err.response?.data?.message || "Accesso Telegram non riuscito.",
       );
     } finally {
       setLoading(false);
@@ -412,7 +404,7 @@ const Login = () => {
                 className="btn-primary"
                 style={{ marginTop: "1rem" }}
               >
-                {loading ? "Signing in..." : "Sign In"}
+                {loading ? "Accesso in corso..." : "Accedi"}
                 {!loading && <CornerDownRight size={14} />}
               </button>
             </form>
@@ -479,18 +471,7 @@ const Login = () => {
           >
             <button
               type="button"
-              onClick={() => {
-                // Open Telegram Login in a popup
-                const width = 300;
-                const height = 400;
-                const left = window.screenX + (window.outerWidth - width) / 2;
-                const top = window.screenY + (window.outerHeight - height) / 2;
-                window.open(
-                  `https://oauth.telegram.org/auth?bot_id=8163306414&origin=${encodeURIComponent(window.location.origin)}&embed=0&request_access=write`,
-                  "telegram_login",
-                  `width=${width},height=${height},left=${left},top=${top},status=0`,
-                );
-              }}
+              onClick={() => openTelegramLogin(setError)}
               className="btn-social"
               style={{
                 width: "100%",
@@ -529,7 +510,7 @@ const Login = () => {
               fontWeight: 500,
             }}
           >
-            Don't have an account?
+            Non hai un account?
             <Link
               to="/register"
               style={{
@@ -539,7 +520,7 @@ const Login = () => {
                 textDecoration: "none",
               }}
             >
-              Sign up
+              Registrati
             </Link>
           </p>
         </div>

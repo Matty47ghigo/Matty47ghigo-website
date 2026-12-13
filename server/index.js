@@ -71,6 +71,12 @@ app.use(async (req, res, next) => {
 });
 
 // --- Auth Routes ---
+const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
+const allowedCallback = (uri) => new Set([
+    'https://matty47ghigo-studios.vercel.app/callback',
+    'http://localhost:5173/callback',
+    ...(process.env.APP_URL ? [`${process.env.APP_URL.replace(/\/$/, '')}/callback`] : []),
+]).has(uri);
 
 // Debug route for time sync (essential for TOTP)
 app.get('/api/auth/time', (req, res) => {
@@ -93,7 +99,9 @@ app.get('/api/auth/status', async (req, res) => {
 
 // Standard Registration
 app.post('/api/auth/register', async (req, res) => {
-    const { name, surname, email, password, address, cap } = req.body;
+    const { name, surname, address, cap } = req.body; const email = normalizeEmail(req.body.email); const password = req.body.password;
+    if (!name || !email || !password) return res.status(400).json({ message: 'Compila nome, email e password.' });
+    if (password.length < 8) return res.status(400).json({ message: 'La password deve avere almeno 8 caratteri.' });
     try {
         const existingUser = await User.findOne({ email });
         if (existingUser) return res.status(400).json({ message: "Email già registrata" });
@@ -113,7 +121,7 @@ app.post('/api/auth/register', async (req, res) => {
             provider: 'standard'
         });
 
-        await sendVerificationEmail(email, name, verificationToken);
+        try { await sendVerificationEmail(email, name, verificationToken); } catch (e) { await User.deleteOne({ _id: newUser._id }); throw e; }
 
         res.json({ message: "Registrazione completata! Controlla la tua email per attivare l'account." });
     } catch (error) {
@@ -125,6 +133,7 @@ app.post('/api/auth/register', async (req, res) => {
 // Email Verification
 app.get('/api/auth/verify', async (req, res) => {
     const { token } = req.query;
+    if (!token) return res.status(400).json({ message: 'Link di verifica mancante.' });
     try {
         const user = await User.findOne({ verificationToken: token });
         if (!user) return res.status(400).json({ message: "Token non valido o scaduto" });
@@ -147,15 +156,17 @@ app.get('/api/auth/verify', async (req, res) => {
 
 // Login (Standard)
 app.post('/api/auth/login', async (req, res) => {
-    const { email, password } = req.body;
+    const email = normalizeEmail(req.body.email); const password = req.body.password;
+    if (!email || !password) return res.status(400).json({ message: 'Inserisci email e password.' });
     try {
         const user = await User.findOne({ email });
         if (!user) return res.status(401).json({ message: "Credenziali non valide" });
 
-        if (user.provider === 'standard') {
+        if (user.provider === 'standard' || user.passwordHash) {
             if (!user.isVerified) return res.status(403).json({ message: "Si prega di verificare l'email prima di accedere" });
 
-            const isMatch = await bcrypt.compare(password, user.passwordHash);
+            if (!user.passwordHash) return res.status(400).json({ message: 'Imposta prima una password dal profilo per disattivare la 2FA.' });
+        const isMatch = await bcrypt.compare(password || '', user.passwordHash);
             if (!isMatch) return res.status(401).json({ message: "Credenziali non valide" });
         } else {
             return res.status(400).json({ message: `Questo account è collegato tramite ${user.provider}. Usa il login social.` });
@@ -180,13 +191,12 @@ app.post('/api/auth/login', async (req, res) => {
 
 // 2FA Login Verification
 app.post('/api/auth/2fa/login-verify', async (req, res) => {
-    const { userId, token } = req.body;
+    const { userId } = req.body; const token = String(req.body.token || '').trim();
+    if (!userId || !token) return res.status(400).json({ message: 'Inserisci il codice di sicurezza.' });
     try {
         const user = await User.findById(userId);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
-
-        // Check if it's a backup code
-        const isBackup = user.twoFactorBackupCodes.includes(token.toUpperCase());
+        const isBackup = (user.twoFactorBackupCodes || []).includes(token.toUpperCase());
         const isTOTP = user.twoFactorSecret ? authenticator.check(token, user.twoFactorSecret) : false;
         const isEmailCode = user.tempAuthCode === token && user.tempAuthCodeExpires > Date.now();
 
@@ -195,7 +205,7 @@ app.post('/api/auth/2fa/login-verify', async (req, res) => {
         }
 
         if (isBackup) {
-            user.twoFactorBackupCodes = user.twoFactorBackupCodes.filter(c => c !== token.toUpperCase());
+            user.twoFactorBackupCodes = (user.twoFactorBackupCodes || []).filter(c => c !== token.toUpperCase());
         }
 
         // Clear temp email code if used
@@ -276,6 +286,7 @@ const upsertSocialUser = async (profile) => {
 // Set Password for Social Users
 app.post('/api/auth/set-password', verifyToken, async (req, res) => {
     const { password } = req.body; const userId = req.userId;
+    if (!password || password.length < 8) return res.status(400).json({ message: 'La password deve avere almeno 8 caratteri.' });
     try {
         const user = await User.findById(userId);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
@@ -292,7 +303,8 @@ app.post('/api/auth/set-password', verifyToken, async (req, res) => {
 
 // Forgot Password Request
 app.post('/api/auth/forgot-password', async (req, res) => {
-    const { email } = req.body;
+    const email = normalizeEmail(req.body.email);
+    if (!email) return res.status(400).json({ message: 'Inserisci la tua email.' });
     try {
         const user = await User.findOne({ email });
         // Security: Don't reveal if user exists. Just say email sent.
@@ -322,6 +334,7 @@ app.post('/api/auth/forgot-password', async (req, res) => {
 // Reset Password
 app.post('/api/auth/reset-password', async (req, res) => {
     const { token, newPassword } = req.body;
+    if (!token || !newPassword || newPassword.length < 8) return res.status(400).json({ message: 'Link non valido o password troppo corta (minimo 8 caratteri).' });
     try {
         const user = await User.findOne({
             resetPasswordToken: token,
@@ -349,6 +362,7 @@ app.post('/api/auth/reset-password', async (req, res) => {
 app.post('/api/auth/link/:provider', verifyToken, async (req, res) => {
     const { externalId } = req.body; const userId = req.userId;
     const { provider } = req.params;
+    if (!['google','github','discord','telegram'].includes(provider) || !externalId) return res.status(400).json({ message: 'Provider o account da collegare non valido.' });
     try {
         const user = await User.findById(userId);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
@@ -376,12 +390,7 @@ app.post('/api/auth/google', async (req, res) => {
     try {
         let idToken = token;
         if (code) {
-            const allowedRedirects = new Set([
-                'https://matty47ghigo-studios.vercel.app/callback',
-                'http://localhost:5173/callback',
-                ...(process.env.APP_URL ? [`${process.env.APP_URL.replace(/\/$/, '')}/callback`] : []),
-            ]);
-            if (!allowedRedirects.has(redirectUri)) {
+            if (!allowedCallback(redirectUri)) {
                 return res.status(400).json({ message: "Redirect Google non valido." });
             }
             const tokenRes = await axios.post('https://oauth2.googleapis.com/token', new URLSearchParams({
@@ -426,65 +435,52 @@ app.post('/api/auth/google', async (req, res) => {
 
 // GitHub Auth
 app.post('/api/auth/github', async (req, res) => {
-    const { code } = req.body;
+    const { code, redirect_uri: redirectUri } = req.body || {};
+    if (!code) return res.status(400).json({ message: "Codice GitHub mancante. Riprova l'accesso." });
+    if (!process.env.GITHUB_CLIENT_ID || !process.env.GITHUB_CLIENT_SECRET) return res.status(500).json({ message: "Configurazione GitHub mancante sul server." });
+    if (redirectUri && !allowedCallback(redirectUri)) return res.status(400).json({ message: "Redirect GitHub non valido." });
     try {
         const tokenRes = await axios.post('https://github.com/login/oauth/access_token', {
             client_id: process.env.GITHUB_CLIENT_ID,
             client_secret: process.env.GITHUB_CLIENT_SECRET,
-            code
+            code,
+            ...(redirectUri ? { redirect_uri: redirectUri } : {}),
         }, { headers: { Accept: 'application/json' } });
-
-        const accessToken = tokenRes.data.access_token;
-        const userRes = await axios.get('https://api.github.com/user', {
-            headers: { Authorization: `token ${accessToken}` }
-        });
-
-        // GitHub name is often just a single string
-        const fullName = userRes.data.name || userRes.data.login;
-        const nameParts = fullName.split(' ');
-
-        const user = await upsertSocialUser({
-            name: nameParts[0],
-            surname: nameParts.slice(1).join(' '),
-            email: userRes.data.email,
-            picture: userRes.data.avatar_url,
-            provider: 'github',
-            externalId: userRes.data.id.toString()
-        });
-
-        const result = await handleTwoFactorCheck(user);
-        if (result.requires2FA) {
-            return res.json({
-                message: "2FA_REQUIRED",
-                userId: result.userId,
-                tempId: result.tempId
-            });
+        if (!tokenRes.data.access_token) {
+            return res.status(401).json({ message: "Accesso GitHub non riuscito: codice scaduto o redirect non autorizzato in GitHub OAuth App." });
         }
-
-        const token = generateToken(result.user._id, result.user.email);
-        setTokenCookie(res, token);
-        res.json({ message: "GitHub login successful", user: result.user });
+        const headers = { Authorization: `Bearer ${tokenRes.data.access_token}`, Accept: 'application/vnd.github+json' };
+        const userRes = await axios.get('https://api.github.com/user', { headers });
+        let email = userRes.data.email;
+        if (!email) {
+            const emails = await axios.get('https://api.github.com/user/emails', { headers });
+            email = (emails.data.find(e => e.primary && e.verified) || emails.data.find(e => e.verified) || {}).email;
+        }
+        if (!email) return res.status(400).json({ message: "GitHub non ha fornito un'email verificata. Rendila disponibile o usa un altro accesso." });
+        const nameParts = (userRes.data.name || userRes.data.login).split(' ');
+        const user = await upsertSocialUser({ name: nameParts[0], surname: nameParts.slice(1).join(' '), email: normalizeEmail(email), picture: userRes.data.avatar_url, provider: 'github', externalId: userRes.data.id.toString() });
+        const result = await handleTwoFactorCheck(user);
+        if (result.requires2FA) return res.json({ message: "2FA_REQUIRED", userId: result.userId, tempId: result.tempId });
+        setTokenCookie(res, generateToken(result.user._id, result.user.email));
+        res.json({ message: "Accesso GitHub effettuato", user: result.user });
     } catch (error) {
-        console.error("GitHub Auth Error:", error.response?.data || error.message);
-        const errorMsg = error.response?.data?.error_description || error.response?.data?.message || "Errore GitHub";
-        res.status(500).json({ message: `Errore GitHub: ${errorMsg}` });
+        console.error("GitHub Auth Error:", error.response?.data?.error || error.message);
+        res.status(401).json({ message: "Accesso GitHub non riuscito. Riprova." });
     }
 });
 
 // Discord Auth
 app.post('/api/auth/discord', async (req, res) => {
-    const { code } = req.body;
-
-    if (!code) {
-        return res.status(400).json({ message: "Code mancante" });
-    }
+    const { code, redirect_uri: requestedRedirect } = req.body || {};
+    if (!code) return res.status(400).json({ message: "Codice Discord mancante. Riprova l'accesso." });
 
     if (!process.env.DISCORD_CLIENT_ID || !process.env.DISCORD_CLIENT_SECRET) {
         console.error('Discord credentials non configurate');
         return res.status(500).json({ message: "Configurazione Discord mancante" });
     }
 
-    const redirectUri = process.env.APP_URL ? `${process.env.APP_URL}/callback` : 'https://matty47ghigo-studios.vercel.app/callback';
+    const redirectUri = requestedRedirect || 'https://matty47ghigo-studios.vercel.app/callback';
+    if (!allowedCallback(redirectUri)) return res.status(400).json({ message: 'Redirect Discord non valido.' });
 
     try {
         const tokenRes = await axios.post('https://discord.com/api/oauth2/token', new URLSearchParams({
@@ -530,7 +526,7 @@ app.post('/api/auth/discord', async (req, res) => {
         res.json({ message: "Discord login successful", user: result.user });
     } catch (error) {
         console.error("Discord Auth Error:", error.response?.data || error.message);
-        res.status(500).json({ message: `Errore Discord: ${error.response?.data?.message || error.message}` });
+        res.status(401).json({ message: "Accesso Discord non riuscito: codice scaduto o redirect non autorizzato nel Discord Developer Portal." });
     }
 });
 
@@ -553,8 +549,7 @@ app.post('/api/auth/telegram', async (req, res) => {
         const botToken = process.env.TELEGRAM_BOT_TOKEN;
 
         // Create data check string by sorting parameters alphabetically
-        const dataToCheck = Object.keys(req.body)
-            .filter(key => key !== 'hash')
+        const dataToCheck = ['id','first_name','last_name','username','photo_url','auth_date'].filter(key => req.body[key] !== undefined && req.body[key] !== '')
             .sort()
             .map(key => `${key}=${req.body[key]}`)
             .join('\n');
@@ -569,14 +564,15 @@ app.post('/api/auth/telegram', async (req, res) => {
             .digest('hex');
 
         // Compare hashes
-        if (calculatedHash !== hash) {
+        const a=Buffer.from(calculatedHash), b=Buffer.from(String(hash));
+        if (a.length !== b.length || !crypto.timingSafeEqual(a,b)) {
             return res.status(401).json({ message: "Verifica Telegram fallita" });
         }
 
         // Check if auth_date is not too old (24 hours)
         const authTimestamp = parseInt(auth_date);
         const currentTimestamp = Math.floor(Date.now() / 1000);
-        if (currentTimestamp - authTimestamp > 86400) {
+        if (!authTimestamp || authTimestamp > currentTimestamp + 300 || currentTimestamp - authTimestamp > 86400) {
             return res.status(401).json({ message: "Sessione Telegram scaduta" });
         }
 
@@ -963,8 +959,9 @@ app.delete('/api/users/:id', verifyToken, requireSelfOrAdmin, async (req, res) =
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
 
         // Verify password
-        if (user.provider === 'standard') {
-            const isMatch = await bcrypt.compare(password, user.passwordHash);
+        if (user.provider === 'standard' || user.passwordHash) {
+            if (!user.passwordHash) return res.status(400).json({ message: 'Imposta prima una password dal profilo per disattivare la 2FA.' });
+        const isMatch = await bcrypt.compare(password || '', user.passwordHash);
             if (!isMatch) return res.status(401).json({ message: "Password non corretta. Impossibile eliminare l'account." });
         }
 
@@ -1042,7 +1039,7 @@ app.post('/api/auth/2fa/verify', verifyToken, async (req, res) => {
         if (!user.twoFactorSecret) return res.status(400).json({ message: "Nessun segreto 2FA configurato" });
 
         // Sanitize token: remove spaces, ensure it's numeric
-        const cleanToken = token.replace(/\s/g, '');
+        const cleanToken = String(token || '').replace(/\s/g, '');
         if (!/^\d{6}$/.test(cleanToken)) {
             return res.status(400).json({ message: "Il codice deve essere composto da 6 cifre numeriche." });
         }
@@ -1071,11 +1068,13 @@ app.post('/api/auth/2fa/verify', verifyToken, async (req, res) => {
 // 2FA Disable
 app.post('/api/auth/2fa/disable', verifyToken, async (req, res) => {
     const { password } = req.body; const userId = req.userId;
+    if (!password || password.length < 8) return res.status(400).json({ message: 'La password deve avere almeno 8 caratteri.' });
     try {
         const user = await User.findById(userId);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
 
-        const isMatch = await bcrypt.compare(password, user.passwordHash);
+        if (!user.passwordHash) return res.status(400).json({ message: 'Imposta prima una password dal profilo per disattivare la 2FA.' });
+        const isMatch = await bcrypt.compare(password || '', user.passwordHash);
         if (!isMatch) return res.status(401).json({ message: "Password non corretta" });
 
         user.isTwoFactorEnabled = false;
@@ -1096,7 +1095,7 @@ app.post('/api/auth/2fa/send-email-code', async (req, res) => {
         const user = await User.findById(userId);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
         if (!user.email) return res.status(400).json({ message: "Email non configurata" });
-
+        if (!user.isTwoFactorEnabled) return res.status(400).json({ message: 'La verifica in due passaggi non è attiva per questo account.' });
         // Generate 6-digit code
         const code = Math.floor(100000 + Math.random() * 900000).toString();
 

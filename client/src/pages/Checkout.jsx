@@ -21,7 +21,7 @@ import {
 import axios from "axios";
 import { useCart } from "../context/CartContext";
 import { PayPalScriptProvider, PayPalButtons } from "@paypal/react-paypal-js";
-import { startGoogleLogin } from "../utils/googleAuth";
+import { startGoogleLogin, startGitHubLogin, startDiscordLogin, openTelegramLogin } from "../utils/googleAuth";
 
 const Checkout = () => {
   const navigate = useNavigate();
@@ -144,9 +144,9 @@ const Checkout = () => {
         password: registerPassword,
       });
 
-      localStorage.setItem("user", JSON.stringify(res.data.user));
-      setStep("billing");
-      setBillingInfo((prev) => ({ ...prev, email: registerEmail }));
+      setSuccess(res.data.message || "Registrazione completata: verifica l'email, poi accedi per continuare.");
+      setAuthMode("login");
+      setLoginEmail(registerEmail);
     } catch (err) {
       setError(
         err.response?.data?.message || "Errore durante la registrazione",
@@ -156,18 +156,8 @@ const Checkout = () => {
     }
   };
 
-  const handleGitHubLogin = () => {
-    localStorage.setItem("auth_provider", "github");
-    const clientId = import.meta.env.VITE_GITHUB_CLIENT_ID;
-    const redirectUri = window.location.origin + "/callback";
-    window.location.href = `https://github.com/login/oauth/authorize?client_id=${clientId}&scope=user:email&redirect_uri=${encodeURIComponent(redirectUri)}`;
-  };
-
-  const handleDiscordLogin = () => {
-    localStorage.setItem("auth_provider", "discord");
-    window.location.href =
-      "https://discord.com/oauth2/authorize?client_id=1468322361093914882&response_type=code&redirect_uri=https%3A%2F%2Fmatty47ghigo-studios.vercel.app%2Fcallback&scope=identify+email+connections";
-  };
+  const handleGitHubLogin = () => startGitHubLogin("/checkout");
+  const handleDiscordLogin = () => startDiscordLogin("/checkout");
 
   const googleLogin = () => {
     try { startGoogleLogin("/checkout"); }
@@ -178,7 +168,7 @@ const Checkout = () => {
     localStorage.setItem("auth_provider", "telegram");
     try {
       const response = await axios.post(
-        `${import.meta.env.VITE_API_URL}/api/auth/telegram`,
+        "/api/auth/telegram",
         {
           id: user.id,
           first_name: user.first_name,
@@ -190,11 +180,15 @@ const Checkout = () => {
         },
         { withCredentials: true },
       );
-      if (response.data.success) {
-        setStep("billing");
+      if (response.data.message === "2FA_REQUIRED") {
+        localStorage.setItem("tempUserId", response.data.userId);
+        localStorage.setItem("tempId", response.data.tempId);
+        navigate("/login"); return;
       }
+      localStorage.setItem("user", JSON.stringify(response.data.user));
+      setStep("billing");
     } catch (error) {
-      console.error("Telegram login error:", error);
+      setError(error.response?.data?.message || "Accesso Telegram non riuscito.");
     }
   };
 

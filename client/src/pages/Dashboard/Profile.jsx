@@ -226,8 +226,8 @@ const Profile = () => {
 
   const handleLink = (provider) => {
     const authUrls = {
-      github: `https://github.com/login/oauth/authorize?client_id=Ov23liaNFwaY3610bNBP&scope=user:email&redirect_uri=http://localhost:5173/callback`,
-      discord: `https://discord.com/oauth2/authorize?client_id=1468322361093914882&response_type=code&redirect_uri=https%3A%2F%2Fmatty47ghigo-studios.vercel.app%2Fcallback&scope=identify+email+connections`,
+      github: `https://github.com/login/oauth/authorize?client_id=${import.meta.env.VITE_GITHUB_CLIENT_ID || "Ov23liaNFwaY3610bNBP"}&scope=read:user%20user:email&redirect_uri=${encodeURIComponent(window.location.origin + "/callback")}&state=github`,
+      discord: `https://discord.com/oauth2/authorize?client_id=${import.meta.env.VITE_DISCORD_CLIENT_ID || "1468322361093914882"}&response_type=code&redirect_uri=${encodeURIComponent(window.location.origin + "/callback")}&scope=identify%20email&state=discord`,
       google: `https://accounts.google.com/o/oauth2/v2/auth?client_id=${import.meta.env.VITE_GOOGLE_CLIENT_ID}&redirect_uri=${encodeURIComponent(window.location.origin + "/callback")}&response_type=code&scope=openid%20email%20profile&state=google&prompt=select_account`,
     };
     // Store linking state to handle in callback
