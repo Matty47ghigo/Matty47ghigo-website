@@ -206,8 +206,8 @@ const sendNewsletterWelcomeEmail = async (email, gift = 'sconto30', giftCode = '
     const isFreeGift = gift === 'gratis';
     const giftTitle = isFreeGift ? `La tua consulenza gratuita (${giftLabel})` : 'Il tuo codice sconto';
     const giftText = isFreeGift
-        ? `Usa questo codice al checkout per ottenere <b>la tua consulenza gratuita (${giftLabel})</b>: aggiungi al carrello quella consulenza per quelle ore e applica il codice, il totale diventa 0€. Il codice vale solo per quella consulenza e quelle ore (la consulenza gratuita copre al massimo 2 ore). Dopo l'ordine potrai prenotare l'appuntamento su Calendly.`
-        : 'Utilizza questo codice al checkout per ottenere <b>30€ di sconto</b> su qualsiasi servizio o prodotto dello store. Attenzione: lo sconto di 30€ vale solo per il sito e non per le consulenze.';
+        ? `Usa questo codice al checkout per ottenere <b>la tua consulenza gratuita (${giftLabel})</b>: aggiungi al carrello quella consulenza per quelle ore e applica il codice, il totale diventa 0€. Il codice vale solo per quella consulenza e quelle ore (la consulenza gratuita copre al massimo 2 ore). Dopo l'ordine potrai prenotare l'appuntamento su Calendly. Il codice vale una sola volta per il tuo account registrato con la stessa email della newsletter.`
+        : 'Utilizza questo codice al checkout per ottenere <b>30€ di sconto</b> su qualsiasi servizio o prodotto dello store. Attenzione: lo sconto di 30€ vale solo per il sito e non per le consulenze, una sola volta per utente registrato.';
     const html = `
     <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden; background-color: #ffffff;">
         <div style="background: #050505; padding: 32px 20px; text-align: center;">

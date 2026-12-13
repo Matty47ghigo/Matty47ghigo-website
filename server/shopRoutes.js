@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
-const { Order, User, Product } = require('./db');
+const { Order, User, Product, DiscountRedemption, Newsletter } = require('./db');
+const jwt = require('jsonwebtoken');
 const Stripe = require('stripe');
 const { verifyToken, isAdmin } = require('./authMiddleware');
 
@@ -29,6 +30,196 @@ const normalizeReceiptEmail = (body) => {
     body.receiptEmail = receiptEmail;
     return null;
 };
+// ============ SCONTI UNA TANTUM PER UTENTE REGISTRATO ============
+// Ogni codice vale una sola volta per ciascun utente registrato: chi lo ha
+// gia usato in un ordine pagato/completato non puo riutilizzarlo, gli altri
+// utenti possono usarlo una volta a testa. Stripe non supporta nativamente
+// il limite per-cliente (max_redemptions e globale e bloccherebbe tutti),
+// quindi la regola e applicata qui con DiscountRedemption (unique
+// userId+code) e su Stripe sincronizziamo solo metadata
+// per_user_one_time / requires_registered_user.
+const PER_USER_METADATA = {
+    per_user_one_time: 'true',
+    requires_registered_user: 'true',
+    redemption_enforcement: 'site_discount_redemptions'
+};
+const RESERVATION_MS = 30 * 60 * 1000;
+const normalizeCode = (code) => String(code || '').trim().toUpperCase();
+const discountError = (message, status = 400) => Object.assign(new Error(message), { status });
+
+// Utente solo dal JWT (cookie), mai da body/header: un codice sconto non
+// deve poter essere attribuito a un altro utente.
+async function getAuthUser(req) {
+    try {
+        const decoded = jwt.verify(req.cookies?.token, process.env.JWT_SECRET);
+        const user = await User.findById(decoded.userId);
+        if (!user || user.isBanned) return null;
+        return user;
+    } catch (e) { return null; }
+}
+
+// Ordini storici gia pagati con quel codice: contano come uso consumato
+// anche se precedono questa regola.
+async function backfillHistoricalRedemption(user, code) {
+    const historical = await Order.findOne({
+        userId: user._id,
+        status: { $in: ['completed', 'processing'] },
+        couponCode: { $regex: `^${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' }
+    }).sort({ completedAt: 1, createdAt: 1 });
+    if (!historical) return null;
+    return DiscountRedemption.findOneAndUpdate(
+        { userId: user._id, code },
+        { $set: { email: user.email, status: 'redeemed', orderId: historical._id, orderNumber: historical.orderNumber, redeemedAt: historical.completedAt || historical.createdAt, source: 'historical_order', updatedAt: new Date() } },
+        { upsert: true, new: true }
+    );
+}
+
+async function assertDiscountAvailable(user, code) {
+    let record = await DiscountRedemption.findOne({ userId: user._id, code });
+    if (!record || record.status !== 'redeemed') {
+        record = await backfillHistoricalRedemption(user, code) || record;
+    }
+    if (record?.status === 'redeemed') {
+        throw discountError(`Hai già usato il codice ${code}: ogni sconto vale una sola volta per utente registrato.`, 409);
+    }
+    if (record?.status === 'reserved' && record.expiresAt && record.expiresAt > new Date()) {
+        throw discountError(`Il codice ${code} è già in uso in un tuo checkout in corso. Completalo o attendi la scadenza della prenotazione (30 minuti).`, 409);
+    }
+    // Consulenza gratuita newsletter: il codice e legato all'email iscritta
+    // e verificata, quindi l'account deve avere la stessa email.
+    if (parseConsultationGiftCode(code)) {
+        const subscriber = await Newsletter.findOne({ email: String(user.email || '').toLowerCase(), isVerified: true, giftCode: code });
+        if (!subscriber) {
+            throw discountError('Questo codice di consulenza gratuita è legato all’email iscritta alla newsletter: accedi con un account con la stessa email.', 403);
+        }
+    }
+    return record;
+}
+
+// Prenotazione atomica all'avvio del checkout: impedisce due checkout
+// contemporanei dello stesso utente con lo stesso codice. Scade dopo
+// 30 minuti se il pagamento non viene completato.
+async function reserveDiscount(user, code, extra = {}) {
+    await assertDiscountAvailable(user, code);
+    const now = new Date();
+    const fields = {
+        email: user.email, status: 'reserved', reservedAt: now,
+        expiresAt: new Date(now.getTime() + RESERVATION_MS),
+        redeemedAt: null, releasedAt: null, source: extra.source || 'checkout',
+        stripeCouponId: extra.stripeCouponId || code,
+        stripePromotionCodeId: extra.stripePromotionCodeId || null,
+        updatedAt: now
+    };
+    try {
+        return await DiscountRedemption.create({ userId: user._id, code, ...fields });
+    } catch (e) {
+        if (e.code !== 11000) throw e;
+    }
+    const updated = await DiscountRedemption.findOneAndUpdate(
+        { userId: user._id, code, $or: [{ status: 'released' }, { status: 'reserved', expiresAt: { $lte: now } }] },
+        { $set: fields },
+        { new: true }
+    );
+    if (!updated) {
+        throw discountError(`Hai già usato il codice ${code}, oppure è in uso in un tuo checkout in corso: ogni sconto vale una sola volta per utente registrato.`, 409);
+    }
+    return updated;
+}
+
+async function attachReservationOrder(userId, code, order) {
+    if (!userId || !code || !order) return;
+    await DiscountRedemption.findOneAndUpdate(
+        { userId, code: normalizeCode(code), status: 'reserved' },
+        { $set: { orderId: order._id, orderNumber: order.orderNumber, updatedAt: new Date() } }
+    );
+}
+
+// Consumo definitivo: solo ordine pagato/completato (webhook Stripe,
+// verify-session, capture PayPal, ordine gratuito).
+async function redeemDiscountForOrder(order) {
+    const code = normalizeCode(order?.couponCode);
+    if (!code || !order.userId) return;
+    const now = new Date();
+    await DiscountRedemption.findOneAndUpdate(
+        { userId: order.userId, code },
+        { $set: { status: 'redeemed', orderId: order._id, orderNumber: order.orderNumber, redeemedAt: order.completedAt || now, expiresAt: null, updatedAt: now }, $setOnInsert: { source: 'completed_order' } },
+        { upsert: true }
+    );
+}
+
+async function releaseDiscountForOrder(order) {
+    const code = normalizeCode(order?.couponCode);
+    if (!code || !order.userId) return;
+    await DiscountRedemption.findOneAndUpdate(
+        { userId: order.userId, code, status: 'reserved' },
+        { $set: { status: 'released', releasedAt: new Date(), expiresAt: null, updatedAt: new Date() } }
+    );
+}
+
+// Risolve il codice su Stripe (promotion code attivo o coupon diretto) e
+// calcola lo sconto lato server: mai fidarsi dell'importo del client.
+async function resolveStripeDiscount(code, subtotal) {
+    const upper = normalizeCode(code);
+    let promo = null;
+    let coupon = null;
+    try {
+        const list = await stripe.promotionCodes.list({ code: upper, active: true, limit: 1, expand: ['data.coupon'] });
+        if (list.data.length) { promo = list.data[0]; coupon = promo.coupon; }
+    } catch (e) { /* prova il coupon diretto sotto */ }
+    if (!coupon) {
+        try { coupon = await stripe.coupons.retrieve(upper); } catch (e) { coupon = null; }
+    }
+    if (!coupon || coupon.valid === false) {
+        throw discountError('Codice sconto non valido o scaduto');
+    }
+    const amount = coupon.percent_off
+        ? Math.round(subtotal * coupon.percent_off) / 100
+        : Math.min((coupon.amount_off || 0) / 100, subtotal);
+    return { promo, coupon, amount, code: upper };
+}
+
+// Prepara lo sconto per un checkout: richiede login, verifica la regola
+// una-tantum e (se reserve=true) prenota il codice per questo utente.
+async function prepareDiscount(req, { code, clientDiscount, subtotal, reserve = true, source }) {
+    const upper = normalizeCode(code);
+    if (!upper) {
+        if (Number(clientDiscount) > 0) throw discountError('Per usare uno sconto inserisci un codice valido ed effettua l’accesso.');
+        return { user: await getAuthUser(req), code: null, amount: 0, promo: null, coupon: null };
+    }
+    const user = await getAuthUser(req);
+    if (!user) throw discountError('Per usare un codice sconto devi accedere con un account registrato: ogni sconto vale una sola volta per utente.', 401);
+    const resolved = await resolveStripeDiscount(upper, subtotal);
+    if (reserve) {
+        await reserveDiscount(user, upper, { source, stripeCouponId: resolved.coupon.id, stripePromotionCodeId: resolved.promo?.id || null });
+    } else {
+        await assertDiscountAvailable(user, upper);
+    }
+    return { user, ...resolved };
+}
+
+// Regole prodotto dei codici (SCONTO30 e consulenze gratuite), valide per
+// ogni metodo di pagamento, non solo Stripe.
+function validateCouponRules(items, code) {
+    const upper = normalizeCode(code);
+    if (!upper) return;
+    if (upper === 'SCONTO30' && items.some(isConsultationItem)) {
+        throw discountError('Il codice SCONTO30 vale solo per il sito e non per le consulenze. Per la consulenza gratuita usa il codice che hai ricevuto via email.');
+    }
+    const parsedGift = parseConsultationGiftCode(upper);
+    if (parsedGift && !isIssuableGiftCode(upper)) {
+        throw discountError(`Il codice ${upper} non è più valido: la consulenza gratuita copre al massimo ${MAX_FREE_CONSULTATION_HOURS} ore.`);
+    }
+    if (parsedGift) {
+        const consultationItems = items.filter(isConsultationItem);
+        const otherItems = items.filter((item) => !isConsultationItem(item));
+        const totalHours = consultationItems.reduce((sum, i) => sum + (i.quantity || 1), 0);
+        const sameProduct = consultationItems.length > 0 && consultationItems.every((i) => (i.productId || i.id || i._id || '') === parsedGift.product);
+        if (!sameProduct || otherItems.length > 0 || totalHours !== parsedGift.hours) {
+            throw discountError(`Il codice ${upper} vale solo per ${parsedGift.hours} ${parsedGift.hours === 1 ? 'ora' : 'ore'} di ${parsedGift.name}: metti nel carrello solo quella consulenza per quelle ore.`);
+        }
+    }
+}
+
 const defaultCalendlyUrlForOrder = (order) => {
     const item = (order?.items || []).find(
         (entry) => (entry.options && entry.options.ore) || /consulenza/i.test(entry.name || '')
@@ -73,6 +264,9 @@ async function resolveCatalogItems(items) {
 // viene rimandato e il fallito viene riprovato alla prossima finalizzazione.
 const finalizeOrder = async (order) => {
     if (order.status !== 'completed') return;
+    // Solo ora (ordine pagato/completato) il codice risulta consumato
+    // per questo utente e non potra piu riutilizzarlo.
+    try { await redeemDiscountForOrder(order); } catch (e) { console.error('Discount redemption error:', e); }
     let changed = false;
     if (!order.emailSent) {
         console.log(`Sending confirmation email for order ${order.orderNumber}`);
@@ -207,12 +401,16 @@ router.post('/checkout/create-session', async (req, res) => {
         const orderNumber = 'ORD-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substring(2, 6).toUpperCase();
 
         const subtotal = catalogItems.reduce((sum, i) => sum + (i.price * (i.quantity || 1)), 0);
-        const total = Math.max(0, subtotal - (discountAmount || 0));
+        // Sconto una tantum per utente registrato: login obbligatorio,
+        // importo ricalcolato da Stripe, codice prenotato per 30 minuti.
+        const prepared = await prepareDiscount(req, { code: couponCode, clientDiscount: discountAmount, subtotal, source: 'stripe_checkout' });
+        const authUserId = prepared.user?._id || null;
+        const total = Math.max(0, subtotal - prepared.amount);
 
         // Create pending order in database
         const order = await Order.create({
             orderNumber,
-            userId: userId || null,
+            userId: authUserId,
             items: catalogItems.map(item => ({
                 productId: item.productId || item._id,
                 name: item.name,
@@ -225,9 +423,9 @@ router.post('/checkout/create-session', async (req, res) => {
             receiptEmail: req.body.receiptEmail || billingInfo?.receiptEmail || billingInfo?.email,
             paymentMethod: 'stripe',
             subtotal,
-            discount: discountAmount || 0,
+            discount: prepared.amount,
             total,
-            couponCode: couponCode || null,
+            couponCode: prepared.code,
             status: 'pending',
             expiresAt: new Date(Date.now() + 30 * 60 * 1000), // 30 minutes to pay
             metadata: {
@@ -235,12 +433,17 @@ router.post('/checkout/create-session', async (req, res) => {
             }
         });
 
+        await attachReservationOrder(authUserId, prepared.code, order);
+
         // Get or create Stripe Customer
-        const stripeCustomerId = await getOrCreateStripeCustomer(userId, billingInfo);
+        const stripeCustomerId = await getOrCreateStripeCustomer(authUserId, billingInfo);
 
         // Create Stripe checkout session
-        const session = await stripe.checkout.sessions.create({
-            ...(discountAmount >= subtotal ? {} : {
+        let session;
+        try {
+        session = await stripe.checkout.sessions.create({
+            expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
+            ...(prepared.amount >= subtotal ? {} : {
                 // Solo carta: customer_balance / bonifico SEPA rimosso.
                 // Stripe richiedeva eu_bank_transfer con country (DE/FR/IE/NL),
                 // quindi la sessione falliva per i clienti italiani con:
@@ -256,17 +459,23 @@ router.post('/checkout/create-session', async (req, res) => {
             ...(stripeCustomerId ? { customer: stripeCustomerId } : { customer_email: billingInfo.email }),
             metadata: {
                 orderId: order._id.toString(),
-                orderNumber: orderNumber
+                orderNumber: orderNumber,
+                ...(prepared.code ? { couponCode: prepared.code, userId: String(authUserId), per_user_one_time: 'true' } : {})
             },
             billing_address_collection: 'required',
-            ...(stripePromotionCode ? {
-                discounts: [{ promotion_code: stripePromotionCode }]
-            } : couponCode ? {
-                discounts: [{ coupon: couponCode }]
-            } : {
-                allow_promotion_codes: true
-            })
+            // Niente allow_promotion_codes: un codice inserito direttamente
+            // su Stripe bypasserebbe la regola una-tantum per utente.
+            ...(prepared.promo ? {
+                discounts: [{ promotion_code: prepared.promo.id }]
+            } : prepared.coupon ? {
+                discounts: [{ coupon: prepared.coupon.id }]
+            } : {})
         });
+        } catch (sessionError) {
+            await releaseDiscountForOrder(order);
+            await Order.findByIdAndUpdate(order._id, { status: 'cancelled' });
+            throw sessionError;
+        }
 
         res.json({
             sessionId: session.id,
@@ -275,7 +484,7 @@ router.post('/checkout/create-session', async (req, res) => {
         });
     } catch (error) {
         console.error('Stripe checkout session error:', error);
-        res.status(500).json({ error: 'Errore creazione sessione pagamento: ' + error.message });
+        res.status(error.status || 500).json({ error: error.status ? error.message : 'Errore creazione sessione pagamento: ' + error.message });
     }
 });
 
@@ -301,19 +510,21 @@ router.post('/checkout/create-subscription', async (req, res) => {
             return res.status(400).json({ error: 'Per le sottoscrizioni è possibile selezionare un solo prodotto' });
         }
 
-        const item = items[0];
+        const [item] = await resolveCatalogItems(items);
         const periodDays = billingPeriod === 'year' ? 365 : 30;
 
         // Generate order number
         const orderNumber = 'SUB-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substring(2, 6).toUpperCase();
 
         const subtotal = item.price;
-        const total = Math.max(0, subtotal - (discount || 0));
+        const prepared = await prepareDiscount(req, { code: couponCode, clientDiscount: discount, subtotal, source: 'stripe_subscription' });
+        const authUserId = prepared.user?._id || null;
+        const total = Math.max(0, subtotal - prepared.amount);
 
         // Create pending subscription order in database
         const order = await Order.create({
             orderNumber,
-            userId: userId || null,
+            userId: authUserId,
             items: [{
                 productId: item.productId || item._id,
                 name: item.name,
@@ -326,7 +537,8 @@ router.post('/checkout/create-subscription', async (req, res) => {
             receiptEmail: req.body.receiptEmail || billingInfo?.receiptEmail || billingInfo?.email,
             paymentMethod: 'stripe_subscription',
             subtotal,
-            discount: discount || 0,
+            discount: prepared.amount,
+            couponCode: prepared.code,
             total,
             status: 'pending',
             expiresAt: new Date(Date.now() + 30 * 60 * 1000),
@@ -336,13 +548,13 @@ router.post('/checkout/create-subscription', async (req, res) => {
             }
         });
 
-        // Get or create Stripe Customer
-        const stripeCustomerId = await getOrCreateStripeCustomer(userId, billingInfo);
-
-        // In production, you would create Stripe products and prices first
-        // For now, we create a checkout session with custom data
-        const session = await stripe.checkout.sessions.create({
-            ...(discount >= subtotal ? {} : { payment_method_types: ['card'] }),
+        await attachReservationOrder(authUserId, prepared.code, order);
+        const stripeCustomerId = await getOrCreateStripeCustomer(authUserId, billingInfo);
+        let session;
+        try {
+        session = await stripe.checkout.sessions.create({
+            expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
+            ...(prepared.amount >= subtotal ? {} : { payment_method_types: ['card'] }),
             line_items: [{
                 price_data: {
                     currency: 'eur',
@@ -368,17 +580,21 @@ router.post('/checkout/create-subscription', async (req, res) => {
             metadata: {
                 orderId: order._id.toString(),
                 orderNumber: orderNumber,
-                billingPeriod: billingPeriod
+                billingPeriod: billingPeriod,
+                ...(prepared.code ? { couponCode: prepared.code, userId: String(authUserId), per_user_one_time: 'true' } : {})
             },
             billing_address_collection: 'required',
-            ...(stripePromotionCode ? {
-                discounts: [{ promotion_code: stripePromotionCode }]
-            } : couponCode ? {
-                discounts: [{ coupon: couponCode }]
-            } : {
-                allow_promotion_codes: true
-            })
+            ...(prepared.promo ? {
+                discounts: [{ promotion_code: prepared.promo.id }]
+            } : prepared.coupon ? {
+                discounts: [{ coupon: prepared.coupon.id }]
+            } : {})
         });
+        } catch (sessionError) {
+            await releaseDiscountForOrder(order);
+            await Order.findByIdAndUpdate(order._id, { status: 'cancelled' });
+            throw sessionError;
+        }
 
         res.json({
             sessionId: session.id,
@@ -387,7 +603,7 @@ router.post('/checkout/create-subscription', async (req, res) => {
         });
     } catch (error) {
         console.error('Stripe subscription session error:', error);
-        res.status(500).json({ error: 'Errore creazione sessione sottoscrizione: ' + error.message });
+        res.status(error.status || 500).json({ error: error.status ? error.message : 'Errore creazione sessione sottoscrizione: ' + error.message });
     }
 });
 
@@ -397,7 +613,7 @@ router.post('/checkout/create-subscription', async (req, res) => {
 router.post('/paypal/create-order', async (req, res) => {
     try {
         const receiptEmailError = normalizeReceiptEmail(req.body); if (receiptEmailError) return res.status(400).json({ error: receiptEmailError });
-        const { items, billingInfo, userId, discount: discountAmount } = req.body;
+        const { items, billingInfo, userId, couponCode, discount: discountAmount } = req.body;
 
         if (!items || items.length === 0) {
             return res.status(400).json({ error: 'Il carrello è vuoto' });
@@ -409,9 +625,12 @@ router.post('/paypal/create-order', async (req, res) => {
             return res.status(400).json({ error: consultationHoursError });
         }
 
+        validateCouponRules(items, couponCode);
         const catalogItems = await resolveCatalogItems(items);
         const subtotal = catalogItems.reduce((sum, i) => sum + (i.price * (i.quantity || 1)), 0);
-        const total = Math.max(0, subtotal - (discountAmount || 0));
+        const prepared = await prepareDiscount(req, { code: couponCode, clientDiscount: discountAmount, subtotal, source: 'paypal_checkout' });
+        const authUserId = prepared.user?._id || null;
+        const total = Math.max(0, subtotal - prepared.amount);
 
         // Generate order number
         const orderNumber = 'ORD-PY-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substring(2, 6).toUpperCase();
@@ -419,7 +638,7 @@ router.post('/paypal/create-order', async (req, res) => {
         // Create pending order in database
         const order = await Order.create({
             orderNumber,
-            userId: userId || null,
+            userId: authUserId,
             items: catalogItems.map(item => ({
                 productId: item.productId || item._id,
                 name: item.name,
@@ -432,14 +651,23 @@ router.post('/paypal/create-order', async (req, res) => {
             receiptEmail: req.body.receiptEmail || billingInfo?.receiptEmail || billingInfo?.email,
             paymentMethod: 'paypal',
             subtotal,
-            discount: discountAmount || 0,
+            discount: prepared.amount,
+            couponCode: prepared.code,
             total,
             status: 'pending',
             expiresAt: new Date(Date.now() + 30 * 60 * 1000)
         });
 
+        await attachReservationOrder(authUserId, prepared.code, order);
         if (total > 0) {
-            const paypalOrder = await payPalService.createOrder(total);
+            let paypalOrder;
+            try {
+                paypalOrder = await payPalService.createOrder(total);
+            } catch (paypalError) {
+                await releaseDiscountForOrder(order);
+                await Order.findByIdAndUpdate(order._id, { status: 'cancelled' });
+                throw paypalError;
+            }
 
             // Link PayPal order ID to our order
             order.paymentId = paypalOrder.id;
@@ -467,7 +695,7 @@ router.post('/paypal/create-order', async (req, res) => {
         }
     } catch (error) {
         console.error('PayPal create order error:', error);
-        res.status(500).json({ error: 'Errore creazione ordine PayPal: ' + error.message });
+        res.status(error.status || 500).json({ error: error.status ? error.message : 'Errore creazione ordine PayPal: ' + error.message });
     }
 });
 
@@ -492,6 +720,11 @@ router.post('/paypal/capture-order', async (req, res) => {
 
             res.json(captureData);
         } else {
+            const failedOrder = await Order.findById(orderId);
+            if (failedOrder && failedOrder.status !== 'completed') {
+                await releaseDiscountForOrder(failedOrder);
+                await Order.findByIdAndUpdate(orderId, { status: 'cancelled' });
+            }
             res.status(400).json({ error: 'Pagamento PayPal non completato', status: captureData.status });
         }
     } catch (error) {
@@ -589,7 +822,7 @@ router.post('/webhook/stripe', async (req, res) => {
             const session = event.data.object;
             const orderId = session.metadata?.orderId;
 
-            if (orderId) {
+            if (orderId && (session.payment_status === 'paid' || session.payment_status === 'no_payment_required' || session.amount_total === 0)) {
                 const order = await Order.findByIdAndUpdate(orderId, {
                     status: 'completed',
                     paymentId: session.payment_intent || session.subscription,
@@ -604,17 +837,23 @@ router.post('/webhook/stripe', async (req, res) => {
             break;
 
         case 'checkout.session.async_payment_failed':
+        case 'checkout.session.expired': {
             const failedSession = event.data.object;
             const failedOrderId = failedSession.metadata?.orderId;
             if (failedOrderId) {
-                console.log(`Async payment failed for order ${failedOrderId}`);
-                // Optional: validare e inviare email di fallimento
-                await Order.findByIdAndUpdate(failedOrderId, {
-                    status: 'cancelled', // o 'payment_failed'
-                    notes: 'Bank transfer failed'
-                });
+                const failedOrder = await Order.findById(failedOrderId);
+                if (failedOrder && failedOrder.status !== 'completed') {
+                    // Pagamento non completato: il codice torna disponibile
+                    // per questo utente (non risulta consumato).
+                    await releaseDiscountForOrder(failedOrder);
+                    await Order.findByIdAndUpdate(failedOrderId, {
+                        status: 'cancelled',
+                        notes: event.type === 'checkout.session.expired' ? 'Checkout scaduto' : 'Pagamento fallito'
+                    });
+                }
             }
             break;
+        }
 
         case 'customer.subscription.created':
         case 'customer.subscription.updated':
@@ -720,15 +959,18 @@ router.post('/orders', async (req, res) => {
         // Totale ricalcolato lato server: mai fidarsi del totale del client.
         // Con un coupon 100% (es. BENVENUTO100 su €299 o €199) il totale
         // salvato deve essere €0, non il prezzo di listino.
-        const computedSubtotal = items.reduce((sum, i) => sum + ((i.price || 0) * (i.quantity || 1)), 0);
-        const effectiveSubtotal = typeof subtotal === 'number' ? subtotal : computedSubtotal;
-        const effectiveDiscount = discount || 0;
+        validateCouponRules(items, couponCode);
+        const catalogItems = await resolveCatalogItems(items);
+        const effectiveSubtotal = catalogItems.reduce((sum, i) => sum + ((i.price || 0) * (i.quantity || 1)), 0);
+        const prepared = await prepareDiscount(req, { code: couponCode, clientDiscount: discount, subtotal: effectiveSubtotal, source: 'order' });
+        const authUserId = prepared.user?._id || null;
+        const effectiveDiscount = prepared.amount;
         const effectiveTotal = Math.max(0, effectiveSubtotal - effectiveDiscount);
 
         const order = await Order.create({
             orderNumber,
-            userId: userId || null,
-            items: items.map(item => ({
+            userId: authUserId,
+            items: catalogItems.map(item => ({
                 productId: item.productId || item._id,
                 name: item.name,
                 price: item.price,
@@ -742,14 +984,13 @@ router.post('/orders', async (req, res) => {
             subtotal: effectiveSubtotal,
             discount: effectiveDiscount,
             total: effectiveTotal,
-            couponCode: couponCode || null,
+            couponCode: prepared.code,
             status: 'pending',
             expiresAt: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000) // 5 days to pay
         });
-
-        // If userId provided, update user info
-        if (userId) {
-            await User.findByIdAndUpdate(userId, {
+        await attachReservationOrder(authUserId, prepared.code, order);
+        if (authUserId) {
+            await User.findByIdAndUpdate(authUserId, {
                 lastOrderId: order._id,
                 lastOrderDate: new Date()
             });
@@ -761,7 +1002,7 @@ router.post('/orders', async (req, res) => {
         });
     } catch (error) {
         console.error('Order create error:', error);
-        res.status(500).json({ message: 'Errore creazione ordine: ' + error.message });
+        res.status(error.status || 500).json({ message: error.status ? error.message : 'Errore creazione ordine: ' + error.message });
     }
 });
 
@@ -783,15 +1024,18 @@ router.post('/orders/create', async (req, res) => {
         // Prima lo sconto era forzato a 0 e subtotal = total: un ordine con
         // coupon 100% veniva salvato a prezzo pieno (€299/€199 invece di €0).
         // Ora il totale e ricalcolato: total = max(0, subtotal - discount).
-        const itemsSubtotal = Array.isArray(items) ? items.reduce((sum, i) => sum + ((i && i.price ? i.price : 0) * (i && i.quantity ? i.quantity : 1)), 0) : 0;
-        const effectiveDiscount = discount || 0;
-        const effectiveSubtotal = itemsSubtotal > 0 ? itemsSubtotal : (typeof total === 'number' ? total + effectiveDiscount : 0);
+        validateCouponRules(items || [], couponCode);
+        const catalogItems = await resolveCatalogItems(items || []);
+        const effectiveSubtotal = catalogItems.reduce((sum, i) => sum + ((i.price || 0) * (i.quantity || 1)), 0);
+        const prepared = await prepareDiscount(req, { code: couponCode, clientDiscount: discount, subtotal: effectiveSubtotal, source: 'order_legacy' });
+        const authUserId = prepared.user?._id || null;
+        const effectiveDiscount = prepared.amount;
         const effectiveTotal = Math.max(0, effectiveSubtotal - effectiveDiscount);
 
         const order = await Order.create({
             orderNumber,
-            userId: userId || null,
-            items,
+            userId: authUserId,
+            items: catalogItems,
             total: effectiveTotal,
             billingInfo: billing,
             receiptEmail: req.body.receiptEmail || billing?.receiptEmail || billing?.email,
@@ -799,13 +1043,12 @@ router.post('/orders/create', async (req, res) => {
             subtotal: effectiveSubtotal,
             discount: effectiveDiscount,
             status: 'pending',
-            couponCode: couponCode || null,
+            couponCode: prepared.code,
             expiresAt: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000)
         });
-
-        // If userId provided, update user info
-        if (userId) {
-            await User.findByIdAndUpdate(userId, {
+        await attachReservationOrder(authUserId, prepared.code, order);
+        if (authUserId && billing) {
+            await User.findByIdAndUpdate(authUserId, {
                 address: billing.address,
                 cap: billing.cap
             });
@@ -819,7 +1062,7 @@ router.post('/orders/create', async (req, res) => {
         });
     } catch (error) {
         console.error('Order create error:', error);
-        res.status(500).json({ message: 'Errore creazione ordine' });
+        res.status(error.status || 500).json({ message: error.status ? error.message : 'Errore creazione ordine' });
     }
 });
 
@@ -872,9 +1115,11 @@ router.patch('/orders/:id/status', verifyToken, isAdmin, async (req, res) => {
 
         const order = await Order.findByIdAndUpdate(
             req.params.id,
-            { status },
+            { status, ...(status === 'completed' ? { completedAt: new Date() } : {}) },
             { new: true }
         );
+        if (order && status === 'completed') await finalizeOrder(order);
+        if (order && status === 'cancelled') await releaseDiscountForOrder(order);
 
         res.json(order);
     } catch (error) {
@@ -986,88 +1231,131 @@ function couponDisplayInfo(coupon) {
     };
 }
 
-// Get all coupons (admin)
+// Backfill usi storici + sync metadata Stripe della regola per-utente.
+// max_redemptions NON viene impostato: e un limite globale Stripe e
+// bloccherebbe il codice per tutti dopo il primo uso.
+async function syncPerUserCouponMetadata() {
+    const historical = await Order.find({
+        status: { $in: ['completed', 'processing'] },
+        couponCode: { $nin: [null, ''] },
+        userId: { $ne: null }
+    }).select('userId couponCode orderNumber completedAt createdAt');
+    for (const order of historical) {
+        const code = normalizeCode(order.couponCode);
+        const user = await User.findById(order.userId).select('email');
+        await DiscountRedemption.findOneAndUpdate(
+            { userId: order.userId, code },
+            { $set: { email: user?.email, status: 'redeemed', orderId: order._id, orderNumber: order.orderNumber, redeemedAt: order.completedAt || order.createdAt, source: 'historical_order', updatedAt: new Date() } },
+            { upsert: true }
+        );
+    }
+    const coupons = await stripe.coupons.list({ limit: 100 });
+    for (const coupon of coupons.data) {
+        if (coupon.metadata?.per_user_one_time !== 'true') {
+            await stripe.coupons.update(coupon.id, { metadata: { ...(coupon.metadata || {}), ...PER_USER_METADATA } });
+        }
+    }
+    const promos = await stripe.promotionCodes.list({ limit: 100, active: true });
+    for (const promo of promos.data) {
+        if (promo.metadata?.per_user_one_time !== 'true') {
+            await stripe.promotionCodes.update(promo.id, { metadata: { ...(promo.metadata || {}), ...PER_USER_METADATA } });
+        }
+    }
+    return { historicalOrders: historical.length, coupons: coupons.data.length, promotionCodes: promos.data.length };
+}
+
+// Get all coupons (admin), con uso per singolo utente
 router.get('/admin/coupons', verifyToken, isAdmin, async (req, res) => {
     try {
         const stripeCoupons = await stripe.coupons.list({ limit: 100 });
-        res.json({ coupons: stripeCoupons.data.map((c) => ({ ...c, display: couponDisplayInfo(c) })) });
+        const redemptions = await DiscountRedemption.find()
+            .populate('userId', 'name surname email')
+            .sort({ redeemedAt: -1, updatedAt: -1 });
+        const byCode = {};
+        for (const r of redemptions) {
+            const code = normalizeCode(r.code);
+            byCode[code] = byCode[code] || { redeemed: 0, reserved: 0, users: [] };
+            if (r.status === 'redeemed') byCode[code].redeemed += 1;
+            if (r.status === 'reserved' && r.expiresAt > new Date()) byCode[code].reserved += 1;
+            if (r.status !== 'released') {
+                byCode[code].users.push({
+                    name: [r.userId?.name, r.userId?.surname].filter(Boolean).join(' ') || null,
+                    email: r.userId?.email || r.email || null,
+                    status: r.status,
+                    orderNumber: r.orderNumber || null,
+                    redeemedAt: r.redeemedAt || null,
+                    expiresAt: r.expiresAt || null
+                });
+            }
+        }
+        res.json({
+            perUserOneTime: true,
+            note: 'Ogni codice vale una sola volta per utente registrato. Stripe non supporta il limite per-cliente: max_redemptions e globale, quindi la regola e applicata dal sito e sincronizzata su Stripe via metadata.',
+            coupons: stripeCoupons.data.map((c) => ({
+                ...c,
+                display: couponDisplayInfo(c),
+                perUserUsage: byCode[normalizeCode(c.id)] || { redeemed: 0, reserved: 0, users: [] }
+            }))
+        });
     } catch (error) {
         console.error('Get coupons error:', error);
-        // Return empty list if Stripe is not configured
         res.json({ coupons: [], error: 'Stripe non configurato' });
     }
 });
 
-// Create coupon (admin)
+// Sincronizza regola per-utente su Stripe (metadata) + backfill storico
+router.post('/admin/coupons/sync-per-user', verifyToken, isAdmin, async (req, res) => {
+    try {
+        const result = await syncPerUserCouponMetadata();
+        res.json({ success: true, message: 'Regola una-tantum per utente sincronizzata con Stripe (metadata, senza limite globale).', ...result });
+    } catch (error) {
+        console.error('Sync per-user coupons error:', error);
+        res.status(500).json({ error: 'Errore sincronizzazione Stripe: ' + error.message });
+    }
+});
+
+// Create coupon (admin): sempre una tantum per utente registrato
 router.post('/admin/coupons/create', verifyToken, isAdmin, async (req, res) => {
     try {
-        const {
-            code,
-            type,
-            value,
-            duration,
-            maxRedemptions,
-            minAmount,
-            currency
-        } = req.body;
-
-        // Build Stripe coupon data
+        const { code, type, value, duration, currency } = req.body;
+        if (!code || !value) return res.status(400).json({ error: 'Codice e valore richiesti' });
         const couponData = {
+            id: normalizeCode(code),
             duration: duration === 'once' ? 'once' : duration === 'repeating' ? 'repeating' : 'forever',
-            max_redemptions: maxRedemptions || undefined,
+            metadata: { ...PER_USER_METADATA }
+            // Niente max_redemptions: limite globale Stripe, bloccherebbe tutti.
         };
-
-        // Set either percentage or fixed amount off
         if (type === 'percentage') {
             couponData.percent_off = value;
         } else {
-            couponData.amount_off = Math.round(value * 100); // Convert to cents
+            couponData.amount_off = Math.round(value * 100);
             couponData.currency = currency || 'eur';
         }
-
-        // For repeating duration, default to 3 months
-        if (duration === 'repeating') {
-            couponData.duration_in_months = 3;
-        }
-
-        // Create the coupon in Stripe
-        try {
-            // Using the code as the ID so it's user-friendly
-            couponData.id = code.toUpperCase();
-
-            const stripeCoupon = await stripe.coupons.create(couponData);
-
-            // Create promotion code for the coupon
-            const promotionCode = await stripe.promotionCodes.create({
-                coupon: stripeCoupon.id,
-                code: code.toUpperCase(),
-                max_redemptions: maxRedemptions || undefined,
-            });
-
-            res.json({
-                success: true,
-                message: 'Coupon creato con successo su Stripe',
-                coupon: {
-                    id: stripeCoupon.id,
-                    code: code.toUpperCase(),
-                    promotion_code_id: promotionCode.id,
-                    percent_off: stripeCoupon.percent_off,
-                    amount_off: stripeCoupon.amount_off,
-                    currency: stripeCoupon.currency,
-                    max_redemptions: stripeCoupon.max_redemptions,
-                    times_redeemed: stripeCoupon.times_redeemed,
-                    created: stripeCoupon.created
-                }
-            });
-        } catch (stripeError) {
-            console.error('Stripe coupon creation error:', stripeError);
-            res.status(500).json({
-                error: 'Errore Stripe: ' + stripeError.message
-            });
-        }
+        if (duration === 'repeating') couponData.duration_in_months = 3;
+        const stripeCoupon = await stripe.coupons.create(couponData);
+        const promotionCode = await stripe.promotionCodes.create({
+            coupon: stripeCoupon.id,
+            code: normalizeCode(code),
+            metadata: { ...PER_USER_METADATA }
+        });
+        res.json({
+            success: true,
+            message: 'Coupon creato su Stripe: valido una sola volta per utente registrato.',
+            coupon: {
+                id: stripeCoupon.id,
+                code: normalizeCode(code),
+                promotion_code_id: promotionCode.id,
+                percent_off: stripeCoupon.percent_off,
+                amount_off: stripeCoupon.amount_off,
+                currency: stripeCoupon.currency,
+                max_redemptions: null,
+                times_redeemed: stripeCoupon.times_redeemed,
+                created: stripeCoupon.created
+            }
+        });
     } catch (error) {
         console.error('Create coupon error:', error);
-        res.status(500).json({ message: 'Errore creazione coupon' });
+        res.status(500).json({ error: 'Errore Stripe: ' + error.message });
     }
 });
 
@@ -1095,71 +1383,49 @@ router.delete('/admin/coupons/:id', verifyToken, isAdmin, async (req, res) => {
     }
 });
 
-// Validate coupon (for checkout)
+// Validate coupon (for checkout): solo utenti registrati, una volta a testa
 router.post('/coupons/validate', async (req, res) => {
     try {
-        const { code } = req.body;
-
-        if (!code) {
-            return res.json({ valid: false, message: 'Codice non inserito' });
+        const code = normalizeCode(req.body?.code);
+        if (!code) return res.json({ valid: false, message: 'Codice non inserito' });
+        const user = await getAuthUser(req);
+        if (!user) {
+            return res.status(401).json({ valid: false, requiresLogin: true, message: 'Per usare un codice sconto devi accedere con un account registrato: ogni sconto vale una sola volta per utente.' });
         }
-
-        // Tetto 2 ore: i codici consulenza gratuita 3-8H non sono più validi
-        // e vanno rifiutati qui, prima ancora della verifica su Stripe (i
-        // coupon 3-8H sono stati cancellati da Stripe il 10/12/2026 e i loro
-        // promotion code sono disattivati in automatico).
-        const upperValidateCode = code.toUpperCase();
-        if (parseConsultationGiftCode(upperValidateCode) && !isIssuableGiftCode(upperValidateCode)) {
-            return res.json({ valid: false, message: `Il codice ${upperValidateCode} non è più valido: la consulenza gratuita copre al massimo ${MAX_FREE_CONSULTATION_HOURS} ore.` });
+        if (parseConsultationGiftCode(code) && !isIssuableGiftCode(code)) {
+            return res.json({ valid: false, message: `Il codice ${code} non è più valido: la consulenza gratuita copre al massimo ${MAX_FREE_CONSULTATION_HOURS} ore.` });
         }
-
-        // First check Stripe for the coupon code
         try {
-            // Search for promotion codes
-            const promotionCodes = await stripe.promotionCodes.list({
-                code: code.toUpperCase(),
-                active: true,
-                expand: ['data.coupon']
-            });
-
-            if (promotionCodes.data.length > 0) {
-                const promoCode = promotionCodes.data[0];
-                const coupon = promoCode.coupon;
-
-                if (coupon.percent_off) {
-                    return res.json({
-                        valid: true,
-                        coupon: {
-                            type: 'percentage',
-                            value: coupon.percent_off,
-                            stripeId: promoCode.id,
-                            code: promoCode.code
-                        },
-                        message: `Sconto del ${coupon.percent_off}% applicato!`
-                    });
-                } else if (coupon.amount_off) {
-                    return res.json({
-                        valid: true,
-                        coupon: {
-                            type: 'fixed',
-                            value: coupon.amount_off / 100,
-                            stripeId: promoCode.id,
-                            code: promoCode.code
-                        },
-                        message: `Sconto di ${(coupon.amount_off / 100).toFixed(2)}€ applicato!`
-                    });
-                }
-            }
-        } catch (stripeError) {
-            console.log('Stripe coupon lookup failed:', stripeError.message);
+            await assertDiscountAvailable(user, code);
+        } catch (e) {
+            return res.status(e.status || 400).json({ valid: false, message: e.message });
         }
-
-        // No fallback - only valid Stripe coupons are accepted
-        res.json({ valid: false, message: 'Codice sconto non valido o scaduto' });
+        let resolved;
+        try {
+            resolved = await resolveStripeDiscount(code, Number.MAX_SAFE_INTEGER / 100);
+        } catch (e) {
+            return res.json({ valid: false, message: e.message });
+        }
+        const { promo, coupon } = resolved;
+        if (coupon.percent_off) {
+            return res.json({
+                valid: true,
+                coupon: { type: 'percentage', value: coupon.percent_off, stripeId: promo?.id || null, code },
+                message: `Sconto del ${coupon.percent_off}% applicato! Vale una sola volta per il tuo account.`
+            });
+        }
+        return res.json({
+            valid: true,
+            coupon: { type: 'fixed', value: (coupon.amount_off || 0) / 100, stripeId: promo?.id || null, code },
+            message: `Sconto di ${((coupon.amount_off || 0) / 100).toFixed(2)}€ applicato! Vale una sola volta per il tuo account.`
+        });
     } catch (error) {
         console.error('Validate coupon error:', error);
-        res.status(500).json({ message: 'Errore validazione coupon' });
+        res.status(500).json({ valid: false, message: 'Errore validazione coupon' });
     }
 });
 
+router.syncPerUserCouponMetadata = syncPerUserCouponMetadata;
+router.finalizeOrder = finalizeOrder;
+router.releaseDiscountForOrder = releaseDiscountForOrder;
 module.exports = router;

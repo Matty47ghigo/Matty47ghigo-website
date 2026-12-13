@@ -1764,6 +1764,7 @@ const Checkout = () => {
                                         fullName: `${billingInfo.firstName} ${billingInfo.lastName}`,
                                       },
                                       discount: getDiscount(),
+                                      couponCode: couponDetails?.code || null,
                                     };
 
                                     const res = await axios.post(
@@ -1773,7 +1774,7 @@ const Checkout = () => {
                                     return res.data.id;
                                   } catch (err) {
                                     console.error("PayPal create error:", err);
-                                    setError("Errore creazione ordine PayPal");
+                                    setError(err.response?.data?.error || "Errore creazione ordine PayPal");
                                     return null;
                                   }
                                 }}

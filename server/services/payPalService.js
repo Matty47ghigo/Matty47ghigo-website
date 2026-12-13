@@ -66,7 +66,18 @@ const captureOrder = async (orderId) => {
     }
 };
 
+const getOrder = async (orderId) => {
+    const accessToken = await getAccessToken();
+    const response = await axios({
+        url: `${PAYPAL_API}/v2/checkout/orders/${orderId}`,
+        method: 'get',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }
+    });
+    return response.data;
+};
+
 module.exports = {
     createOrder,
-    captureOrder
+    captureOrder,
+    getOrder
 };

@@ -6,7 +6,7 @@ const axios = require('axios');
 const crypto = require('crypto');
 const cookieParser = require('cookie-parser');
 const { OAuth2Client } = require('google-auth-library');
-const { User, Ticket, Order, Stats, AdminConfig, Product, Category, getAdminStatus, incrementVisitors } = require('./db');
+const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, getAdminStatus, incrementVisitors } = require('./db');
 const { sendVerificationEmail, sendTicketClosedEmail, sendAdminNotification, send2FACodeEmail } = require('./email');
 const shopRoutes = require('./shopRoutes');
 const newsletterRoutes = require('./newsletterRoutes');
@@ -1430,6 +1430,243 @@ const adminSyncAllProducts = async (req, res) => {
         res.json({ results, message: failed.length ? `Sincronizzati ${results.length - failed.length}/${results.length} prodotti con Stripe. Errori: ${failed.map(f => f.title).join(', ')}` : `Tutti i ${results.length} prodotti sono collegati e sincronizzati con Stripe.` });
     } catch (e) { res.status(500).json({ message: 'Errore sincronizzazione Stripe: ' + e.message }); }
 };
+
+// ============ SINCRONIZZA TUTTO (Admin) ============
+// Unico pulsante: prodotti/categorie/prezzi Stripe, coupon per-utente,
+// ordini Stripe/PayPal e stati, clienti/utenti, abbonamenti, fatture e
+// ricevute email, Calendly (se token configurato), newsletter.
+// Regole: niente duplicati, ordini storici mai cancellati/riscritti nei
+// dati economici, solo stati/collegamenti mancanti vengono allineati.
+const adminSyncAll = async (req, res) => {
+    const startedAt = new Date();
+    const sections = {};
+    const run = async (name, fn) => {
+        try { sections[name] = { ok: true, ...(await fn()) }; }
+        catch (e) { sections[name] = { ok: false, errors: [e.message] }; }
+    };
+    const stripe = getStripeClient();
+
+    await run('prodottiCategoriePrezzi', async () => {
+        const results = await syncAllProductsToStripe();
+        const products = await Product.find();
+        for (const product of products) await ensureCategory(product);
+        const categories = await mergedCategories(true);
+        let stripeProducts = [], orphanStripe = [];
+        if (stripe) {
+            stripeProducts = (await stripe.products.list({ limit: 100 })).data;
+            const linked = new Set(products.map(p => p.stripeProductId).filter(Boolean));
+            orphanStripe = stripeProducts.filter(sp => sp.active && !linked.has(sp.id)).map(sp => sp.name);
+        }
+        return {
+            prodottiSito: products.length,
+            prodottiAttivi: products.filter(p => p.isActive).length,
+            prodottiArchiviati: products.filter(p => !p.isActive).length,
+            collegatiStripe: products.filter(p => p.stripeProductId && p.stripePriceId).length,
+            categorie: categories.length,
+            categorieAttive: categories.filter(c => c.isActive !== false).length,
+            prodottiStripe: stripeProducts.length,
+            stripeAttiviNonCollegati: orphanStripe,
+            errors: results.filter(r => r.error).map(r => `${r.title}: ${r.error}`)
+        };
+    });
+
+    await run('couponScontiPerUtente', async () => {
+        const sync = await shopRoutes.syncPerUserCouponMetadata();
+        const redemptions = await DiscountRedemption.find();
+        let globalCap = [];
+        if (stripe) {
+            const promos = (await stripe.promotionCodes.list({ limit: 100, active: true })).data;
+            globalCap = promos.filter(p => p.max_redemptions).map(p => p.code);
+        }
+        return {
+            ...sync,
+            usiConsumati: redemptions.filter(r => r.status === 'redeemed').length,
+            prenotazioniAttive: redemptions.filter(r => r.status === 'reserved' && r.expiresAt > new Date()).length,
+            regola: '1 volta per utente registrato; altri utenti possono usarlo una volta a testa',
+            avvisi: globalCap.length ? [`Codici con tetto globale Stripe ancora presente: ${globalCap.join(', ')}`] : []
+        };
+    });
+
+    await run('ordiniStripe', async () => {
+        if (!stripe) throw new Error('Stripe non configurato');
+        const sessions = (await stripe.checkout.sessions.list({ limit: 100 })).data;
+        let completati = 0, scaduti = 0, senzaOrdinePagati = 0, abbinati = 0;
+        for (const session of sessions) {
+            const orderId = session.metadata?.orderId;
+            const order = orderId ? await Order.findById(orderId).catch(() => null) : null;
+            if (!order) { if (session.payment_status === 'paid') senzaOrdinePagati += 1; continue; }
+            abbinati += 1;
+            if ((session.payment_status === 'paid' || session.amount_total === 0) && order.status !== 'completed') {
+                order.status = 'completed';
+                order.paymentId = session.payment_intent || session.subscription || order.paymentId;
+                order.completedAt = order.completedAt || new Date(session.created * 1000);
+                await order.save();
+                await shopRoutes.finalizeOrder(order);
+                completati += 1;
+            } else if (session.status === 'expired' && order.status === 'pending') {
+                await shopRoutes.releaseDiscountForOrder(order);
+                order.status = 'cancelled'; await order.save(); scaduti += 1;
+            }
+        }
+        const orders = await Order.find();
+        return {
+            sessioniStripeControllate: sessions.length, abbinateAOrdini: abbinati,
+            ordiniCompletatiAggiornati: completati, ordiniScadutiAnnullati: scaduti,
+            sessioniPagateSenzaOrdineSito: senzaOrdinePagati,
+            ordiniSito: orders.length,
+            perStato: orders.reduce((a, o) => ({ ...a, [o.status]: (a[o.status] || 0) + 1 }), {})
+        };
+    });
+
+    await run('ordiniPayPal', async () => {
+        const payPalService = require('./services/payPalService');
+        const pending = await Order.find({ paymentMethod: 'paypal', status: 'pending', paymentId: { $nin: [null, '', 'free_order_paypal_intent'] } });
+        let completati = 0, annullati = 0, approvatiDaCatturare = 0;
+        const errors = [];
+        for (const order of pending) {
+            try {
+                const remote = await payPalService.getOrder(order.paymentId);
+                if (remote.status === 'COMPLETED') {
+                    order.status = 'completed'; order.completedAt = order.completedAt || new Date();
+                    await order.save(); await shopRoutes.finalizeOrder(order); completati += 1;
+                } else if (['VOIDED', 'EXPIRED'].includes(remote.status)) {
+                    await shopRoutes.releaseDiscountForOrder(order);
+                    order.status = 'cancelled'; await order.save(); annullati += 1;
+                } else if (remote.status === 'APPROVED') approvatiDaCatturare += 1;
+            } catch (e) { errors.push(`${order.orderNumber}: ${e.message}`); }
+        }
+        return { ordiniPayPalInAttesaControllati: pending.length, completati, annullati, approvatiDaCatturare, errors };
+    });
+
+    await run('clientiUtenti', async () => {
+        const users = await User.find();
+        let collegati = 0, conflitti = 0, clientiStripe = 0;
+        if (stripe) {
+            const customers = (await stripe.customers.list({ limit: 100 })).data;
+            clientiStripe = customers.length;
+            for (const customer of customers) {
+                if (!customer.email) continue;
+                const user = users.find(u => String(u.email || '').toLowerCase() === customer.email.toLowerCase());
+                if (!user) continue;
+                if (!user.stripeCustomerId) { user.stripeCustomerId = customer.id; await user.save(); collegati += 1; }
+                else if (user.stripeCustomerId !== customer.id) conflitti += 1;
+            }
+        }
+        return {
+            utentiRegistrati: users.length,
+            admin: users.filter(u => u.isAdmin).length,
+            conClienteStripe: users.filter(u => u.stripeCustomerId).length,
+            collegamentiCreati: collegati, conflittiNonSovrascritti: conflitti,
+            clientiStripe
+        };
+    });
+
+    await run('abbonamentiFatture', async () => {
+        if (!stripe) throw new Error('Stripe non configurato');
+        const subs = (await stripe.subscriptions.list({ status: 'all', limit: 100 })).data;
+        const invoices = (await stripe.invoices.list({ limit: 100 })).data;
+        let fattureCollegate = 0;
+        for (const invoice of invoices) {
+            if (!invoice.hosted_invoice_url) continue;
+            const order = await Order.findOne({ $or: [{ paymentId: invoice.subscription }, { paymentId: invoice.id }] });
+            if (order && order.invoiceUrl !== invoice.hosted_invoice_url) {
+                order.invoiceUrl = invoice.hosted_invoice_url; await order.save(); fattureCollegate += 1;
+            }
+        }
+        return {
+            abbonamenti: subs.length,
+            abbonamentiAttivi: subs.filter(s => ['active', 'trialing'].includes(s.status)).length,
+            fattureStripe: invoices.length,
+            fatturePagate: invoices.filter(i => i.status === 'paid').length,
+            fattureCollegateAOrdini: fattureCollegate
+        };
+    });
+
+    await run('ricevuteEmail', async () => {
+        const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+        const recent = await Order.find({ status: 'completed', completedAt: { $gte: since }, $or: [{ emailSent: { $ne: true } }, { adminEmailSent: { $ne: true } }] });
+        for (const order of recent) await shopRoutes.finalizeOrder(order);
+        const olderPending = await Order.countDocuments({ status: 'completed', completedAt: { $lt: since }, $or: [{ emailSent: { $ne: true } }, { adminEmailSent: { $ne: true } }] });
+        return {
+            ricevuteReinviateUltimi30Giorni: recent.length,
+            vecchieNonReinviatePerNonDisturbare: olderPending,
+            ordiniCompletati: await Order.countDocuments({ status: 'completed' })
+        };
+    });
+
+    await run('calendly', async () => {
+        const consultationOrders = await Order.find({ status: 'completed', 'items.name': /consulenza/i });
+        const booked = consultationOrders.filter(o => o.booking?.startTime || o.booking?.calendlyEventUri);
+        if (!process.env.CALENDLY_TOKEN) {
+            return {
+                configurato: false,
+                ordiniConsulenzaCompletati: consultationOrders.length,
+                prenotazioniRegistrateInDashboard: booked.length,
+                nota: 'CALENDLY_TOKEN non configurato sul server: prenotazioni Calendly non leggibili automaticamente, restano quelle registrate in dashboard ordini.'
+            };
+        }
+        const headers = { Authorization: `Bearer ${process.env.CALENDLY_TOKEN}` };
+        const me = (await axios.get('https://api.calendly.com/users/me', { headers })).data.resource;
+        const now = new Date();
+        const events = (await axios.get('https://api.calendly.com/scheduled_events', {
+            headers,
+            params: {
+                user: me.uri, status: 'active', count: 100,
+                min_start_time: new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000).toISOString(),
+                max_start_time: new Date(now.getTime() + 180 * 24 * 60 * 60 * 1000).toISOString()
+            }
+        })).data.collection || [];
+        let aggiornate = 0;
+        for (const event of events) {
+            try {
+                const invitees = (await axios.get(`${event.uri}/invitees`, { headers })).data.collection || [];
+                for (const invitee of invitees) {
+                    const order = consultationOrders.find(o =>
+                        String(o.receiptEmail || o.billingInfo?.email || '').toLowerCase() === String(invitee.email || '').toLowerCase() &&
+                        !o.booking?.calendlyEventUri);
+                    if (!order) continue;
+                    order.booking = {
+                        calendlyUrl: 'https://calendly.com/mattiaghigo60/consulenza-1-o-2-ore',
+                        calendlyEventUri: event.uri,
+                        meetUrl: event.location?.join_url || null,
+                        inviteeName: invitee.name || null,
+                        inviteeEmail: invitee.email || null,
+                        startTime: event.start_time ? new Date(event.start_time) : null,
+                        endTime: event.end_time ? new Date(event.end_time) : null,
+                        status: 'booked', slotsBooked: 1
+                    };
+                    await order.save(); aggiornate += 1;
+                }
+            } catch (e) { /* singolo evento non leggibile: continua */ }
+        }
+        return { configurato: true, eventiCalendly: events.length, prenotazioniCollegateAOrdini: aggiornate, ordiniConsulenzaCompletati: consultationOrders.length };
+    });
+
+    await run('newsletter', async () => {
+        const subscribers = await Newsletter.find();
+        const users = await User.find().select('email');
+        const userEmails = new Set(users.map(u => String(u.email || '').toLowerCase()));
+        return {
+            iscritti: subscribers.length,
+            verificati: subscribers.filter(s => s.isVerified).length,
+            conAccountRegistratoStessaEmail: subscribers.filter(s => userEmails.has(String(s.email || '').toLowerCase())).length,
+            regaloSconto30: subscribers.filter(s => s.gift !== 'gratis').length,
+            regaloConsulenzaGratuita: subscribers.filter(s => s.gift === 'gratis').length
+        };
+    });
+
+    const failed = Object.entries(sections).filter(([, v]) => !v.ok).map(([k]) => k);
+    res.json({
+        success: failed.length === 0,
+        startedAt, finishedAt: new Date(),
+        message: failed.length
+            ? `Sincronizzazione completata con errori in: ${failed.join(', ')}. Le altre sezioni sono sincronizzate.`
+            : 'Tutto sincronizzato: prodotti, categorie, prezzi, coupon per utente, ordini, clienti, abbonamenti, fatture, ricevute, Calendly e newsletter.',
+        sections
+    });
+};
+app.post('/api/admin/sync-all', verifyToken, isAdmin, adminSyncAll);
+
 const adminCreateProduct = async (req, res) => {
     try {
         const data = sanitizeProductInput(req.body || {});

@@ -21,6 +21,7 @@ import {
   Tag,
   Mail,
   Package,
+  RefreshCw,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -38,6 +39,7 @@ import AdminOrders from "./AdminOrders"; // Only for admin
 import AdminDangerZone from "./AdminDangerZone";
 import NewsletterAdmin from "./NewsletterAdmin";
 import AdminProducts from "./AdminProducts";
+import AdminSync from "./AdminSync";
 
 const DashboardLayout = () => {
   const navigate = useNavigate();
@@ -104,6 +106,12 @@ const DashboardLayout = () => {
         name: "Newsletter",
         path: "/dashboard/newsletter",
         icon: Mail,
+        adminOnly: true,
+      },
+      {
+        name: "Sincronizza tutto",
+        path: "/dashboard/admin-sync",
+        icon: RefreshCw,
         adminOnly: true,
       },
       {
@@ -296,6 +304,7 @@ const DashboardLayout = () => {
                 <Route path="/messages" element={<Messages />} />
                 <Route path="/stats" element={<AdminStats />} />
                 <Route path="/newsletter" element={<NewsletterAdmin />} />
+                <Route path="/admin-sync" element={<AdminSync />} />
                 <Route path="/admin-danger" element={<AdminDangerZone />} />
               </>
             )}

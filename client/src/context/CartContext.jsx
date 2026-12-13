@@ -208,12 +208,17 @@ export const CartProvider = ({ children }) => {
     };
 
     const applyCoupon = async (couponCode) => {
+        // Sconti una tantum per utente registrato: serve l'accesso.
+        if (!localStorage.getItem('user')) {
+            return { success: false, message: 'Per usare un codice sconto devi accedere con un account registrato: ogni sconto vale una sola volta per utente.' };
+        }
         try {
             const response = await fetch('/api/shop/coupons/validate', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                 },
+                credentials: 'include',
                 body: JSON.stringify({ code: couponCode }),
             });
 

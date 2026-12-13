@@ -54,6 +54,18 @@ const AdminCoupons = () => {
         }
     };
 
+    const handleSyncPerUser = async () => {
+        setLoading(true);
+        try {
+            const response = await fetch('/api/shop/admin/coupons/sync-per-user', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' } });
+            const data = await response.json();
+            setMessage({ type: data.success ? 'success' : 'error', text: data.message || data.error || 'Sincronizzazione completata' });
+            if (data.success) fetchCoupons();
+        } catch (error) {
+            setMessage({ type: 'error', text: 'Errore sincronizzazione Stripe' });
+        } finally { setLoading(false); }
+    };
+
     const handleCreateCoupon = async (e) => {
         e.preventDefault();
         setLoading(true);
@@ -152,9 +164,13 @@ const AdminCoupons = () => {
                         Gestione Coupon Stripe
                     </h1>
                     <p style={{ color: 'var(--text-muted)' }}>
-                        Crea e gestisci i coupon per gli sconti sullo shop. Per ogni codice vedi a cosa si applica e se vale per le consulenze.
+                        Ogni codice vale una sola volta per utente registrato: chi lo ha usato non puo riutilizzarlo, gli altri possono usarlo una volta a testa. Stripe non supporta il limite per-cliente (max_redemptions e globale), quindi la regola e applicata dal sito e sincronizzata su Stripe via metadata.
                     </p>
                 </div>
+                <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <button onClick={handleSyncPerUser} style={{ padding: '0.75rem 1.25rem', borderRadius: '100px', background: 'rgba(255,255,255,0.06)', color: 'white', border: '1px solid var(--border-subtle)', fontWeight: 700, cursor: 'pointer' }}>
+                    Sincronizza regola per-utente con Stripe
+                </button>
                 <button
                     onClick={() => setShowForm(true)}
                     className="btn-primary"
@@ -174,6 +190,7 @@ const AdminCoupons = () => {
                     <Plus size={18} />
                     Nuovo Coupon
                 </button>
+                </div>
             </div>
 
             {/* Message */}
@@ -407,32 +424,13 @@ const AdminCoupons = () => {
                         </div>
 
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: '1rem' }}>
-                            {/* Max Redemptions */}
                             <div>
-                                <label style={{ 
-                                    display: 'block', 
-                                    marginBottom: '0.5rem',
-                                    fontSize: '0.85rem',
-                                    color: 'var(--text-muted)'
-                                }}>
-                                    Max Utilizzi
+                                <label style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                                    Utilizzi
                                 </label>
-                                <input
-                                    type="number"
-                                    value={formData.maxRedemptions}
-                                    onChange={(e) => setFormData({ ...formData, maxRedemptions: parseInt(e.target.value) || 0 })}
-                                    min={1}
-                                    style={{
-                                        width: '100%',
-                                        padding: '0.75rem 1rem',
-                                        background: 'rgba(255,255,255,0.05)',
-                                        border: '1px solid var(--border-subtle)',
-                                        borderRadius: '0.75rem',
-                                        color: 'white',
-                                        fontSize: '0.9rem',
-                                        outline: 'none'
-                                    }}
-                                />
+                                <div style={{ padding: '0.75rem 1rem', background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.35)', borderRadius: '0.75rem', color: '#22c55e', fontSize: '0.9rem', fontWeight: 700 }}>
+                                    1 volta per utente registrato
+                                </div>
                             </div>
 
                             {/* Min Amount */}
@@ -639,7 +637,7 @@ const AdminCoupons = () => {
                                     </div>
                                     <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
                                         {coupon.percent_off ? `${coupon.percent_off}%` : `${coupon.amount_off / 100} ${coupon.currency.toUpperCase()}`} di sconto
-                                        {coupon.max_redemptions && ` • Max ${coupon.max_redemptions} utilizzi`}
+                                        {' • 1 volta per utente registrato'}
                                         {coupon.name && ` • ${coupon.name}`}
                                     </p>
                                     {/* A cosa si applica e se vale per le consulenze (dati live da Stripe, arricchiti dal server) */}
@@ -668,11 +666,18 @@ const AdminCoupons = () => {
                                         </span>
                                         {coupon.times_redeemed !== undefined && (
                                             <span>
-                                                Utilizzato: {coupon.times_redeemed} / {coupon.max_redemptions || '∞'}
+                                                Usato da {coupon.perUserUsage?.redeemed || 0} utenti{coupon.perUserUsage?.reserved ? ` • ${coupon.perUserUsage.reserved} checkout in corso` : ''} • Stripe times_redeemed: {coupon.times_redeemed}
                                             </span>
                                         )}
                                     </div>
                                 </div>
+                                {coupon.perUserUsage?.users?.length > 0 && (
+                                    <div style={{ marginTop: '0.75rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                                        {coupon.perUserUsage.users.slice(0, 10).map((u, i) => (
+                                            <div key={i}>{u.status === 'redeemed' ? '✅' : '⏳'} {u.name || ''} {u.email || ''}{u.orderNumber ? ` • ${u.orderNumber}` : ''}{u.redeemedAt ? ` • ${new Date(u.redeemedAt).toLocaleDateString('it')}` : ''}</div>
+                                        ))}
+                                    </div>
+                                )}
                             </div>
                             <button
                                 onClick={() => handleDeleteCoupon(coupon.id)}

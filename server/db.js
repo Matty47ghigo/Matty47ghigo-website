@@ -99,7 +99,7 @@ const OrderSchema = new mongoose.Schema({
         vatNumber: String
     },
     receiptEmail: String,
-    paymentMethod: { type: String, enum: ['stripe', 'paypal', 'bank_transfer', 'pending'], default: 'pending' },
+    paymentMethod: { type: String, enum: ['stripe', 'stripe_subscription', 'paypal', 'bank_transfer', 'pending'], default: 'pending' },
     subtotal: Number,
     discount: { type: Number, default: 0 },
     couponCode: { type: String, default: null },
@@ -206,6 +206,33 @@ const NewsletterSchema = new mongoose.Schema({
     subscribedAt: { type: Date, default: Date.now }
 });
 
+// Sconti una tantum per singolo utente registrato: ogni codice puo essere
+// usato una sola volta da ciascun utente, mentre altri utenti possono
+// usarlo una volta a testa. Stripe non offre questa regola nativamente
+// (max_redemptions e globale), quindi l'enforcement vive qui; su Stripe
+// restano coupon/promotion code con metadata per_user_one_time=true.
+// status: reserved = checkout in corso (scade), redeemed = ordine pagato/
+// completato, released = checkout annullato/scaduto, riutilizzabile.
+const DiscountRedemptionSchema = new mongoose.Schema({
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    email: { type: String, lowercase: true, trim: true },
+    code: { type: String, required: true, uppercase: true, trim: true },
+    status: { type: String, enum: ['reserved', 'redeemed', 'released'], default: 'reserved' },
+    orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order' },
+    orderNumber: String,
+    stripeCouponId: String,
+    stripePromotionCodeId: String,
+    source: { type: String, default: 'checkout' },
+    reservedAt: Date,
+    expiresAt: Date,
+    redeemedAt: Date,
+    releasedAt: Date,
+    createdAt: { type: Date, default: Date.now },
+    updatedAt: { type: Date, default: Date.now }
+});
+DiscountRedemptionSchema.index({ userId: 1, code: 1 }, { unique: true });
+DiscountRedemptionSchema.index({ code: 1, status: 1 });
+
 const NewsletterPostSchema = new mongoose.Schema({
     title: { type: String, required: true },
     content: { type: String, required: true },
@@ -225,6 +252,7 @@ const Product = mongoose.model('Product', ProductSchema);
 const Category = mongoose.model('Category', CategorySchema);
 const Newsletter = mongoose.model('Newsletter', NewsletterSchema);
 const NewsletterPost = mongoose.model('NewsletterPost', NewsletterPostSchema);
+const DiscountRedemption = mongoose.model('DiscountRedemption', DiscountRedemptionSchema);
 
 // --- Helpers ---
 
@@ -301,6 +329,7 @@ module.exports = {
     Category,
     Newsletter,
     NewsletterPost,
+    DiscountRedemption,
     getAdminStatus,
     incrementVisitors,
     mongoose
