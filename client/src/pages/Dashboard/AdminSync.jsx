@@ -58,7 +58,9 @@ export default function AdminSync() {
         coupon con regola 1 volta per utente registrato, ordini Stripe/PayPal e stati,
         clienti e utenti, abbonamenti, fatture, ricevute email, prenotazioni Calendly
         (se il token è configurato) e newsletter. Niente duplicati e ordini storici intatti:
-        vengono aggiornati solo stati e collegamenti mancanti.
+        vengono aggiornati solo stati e collegamenti mancanti. Le sessioni Stripe pagate senza
+        ordine sul sito vengono importate se reali (marcate come importate da Stripe) oppure
+        classificate nel report se prove a 0 € o duplicati, senza reinviare ricevute vecchie.
       </p>
 
       <button

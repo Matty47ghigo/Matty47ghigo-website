@@ -1437,6 +1437,11 @@ const adminSyncAllProducts = async (req, res) => {
 // ricevute email, Calendly (se token configurato), newsletter.
 // Regole: niente duplicati, ordini storici mai cancellati/riscritti nei
 // dati economici, solo stati/collegamenti mancanti vengono allineati.
+// Sessioni Stripe pagate senza ordine sul sito: gli ordini reali
+// (pagati o gratuiti veri) vengono importati marcati importedFromStripe
+// con backfill dello sconto per-utente; prove a 0 euro con BENVENUTO100
+// e duplicati vengono solo classificati nel report. Le ricevute degli
+// ordini storici non vengono mai reinviate.
 const adminSyncAll = async (req, res) => {
     const startedAt = new Date();
     const sections = {};
@@ -1489,32 +1494,164 @@ const adminSyncAll = async (req, res) => {
 
     await run('ordiniStripe', async () => {
         if (!stripe) throw new Error('Stripe non configurato');
-        const sessions = (await stripe.checkout.sessions.list({ limit: 100 })).data;
-        let completati = 0, scaduti = 0, senzaOrdinePagati = 0, abbinati = 0;
-        for (const session of sessions) {
-            const orderId = session.metadata?.orderId;
-            const order = orderId ? await Order.findById(orderId).catch(() => null) : null;
-            if (!order) { if (session.payment_status === 'paid') senzaOrdinePagati += 1; continue; }
-            abbinati += 1;
-            if ((session.payment_status === 'paid' || session.amount_total === 0) && order.status !== 'completed') {
-                order.status = 'completed';
-                order.paymentId = session.payment_intent || session.subscription || order.paymentId;
-                order.completedAt = order.completedAt || new Date(session.created * 1000);
-                await order.save();
-                await shopRoutes.finalizeOrder(order);
-                completati += 1;
-            } else if (session.status === 'expired' && order.status === 'pending') {
-                await shopRoutes.releaseDiscountForOrder(order);
-                order.status = 'cancelled'; await order.save(); scaduti += 1;
+        const { couponCodeFromSession, stripeDiscountIds, classifyPaidSession, buildImportedOrder } = require('./utils/stripeSessionImport');
+        const listAll = async (listFn, params = {}) => {
+            const all = [];
+            let startingAfter;
+            for (;;) {
+                const page = await listFn({ limit: 100, ...params, ...(startingAfter ? { starting_after: startingAfter } : {}) });
+                all.push(...page.data);
+                if (!page.has_more || !page.data.length) return all;
+                startingAfter = page.data[page.data.length - 1].id;
+            }
+        };
+        const sessions = await listAll(
+            (params) => stripe.checkout.sessions.list(params),
+            { expand: ['data.line_items', 'data.total_details.breakdown'] }
+        );
+        // Codice leggibile dei promotion code (anche disattivati: le
+        // sessioni storiche possono aver usato codici ora spenti).
+        const promotionCodes = await listAll((params) => stripe.promotionCodes.list(params));
+        const promotionCodeById = Object.fromEntries(promotionCodes.map(p => [p.id, p.code]));
+        // Rimborsi per payment intent: distinguono pagati reali da
+        // rimborsati totali/parziali.
+        const refunds = await listAll((params) => stripe.refunds.list(params));
+        const refundedByPaymentIntent = {};
+        for (const refund of refunds) {
+            const pi = typeof refund.payment_intent === 'string' ? refund.payment_intent : refund.payment_intent?.id;
+            if (pi) refundedByPaymentIntent[pi] = (refundedByPaymentIntent[pi] || 0) + (Number(refund.amount) || 0);
+        }
+        const products = await Product.find();
+        const productByStripeId = Object.fromEntries(products.filter(p => p.stripeProductId).map(p => [p.stripeProductId, p]));
+        const users = await User.find().select('email stripeCustomerId');
+        const userByEmail = new Map(users.map(u => [String(u.email || '').toLowerCase(), u]));
+        const userByStripeCustomer = new Map(users.filter(u => u.stripeCustomerId).map(u => [u.stripeCustomerId, u]));
+        const userById = new Map(users.map(u => [String(u._id), u]));
+        const resolveUser = (session) => {
+            const metadataUserId = String(session.metadata?.userId || '');
+            if (/^[a-f0-9]{24}$/i.test(metadataUserId) && userById.has(metadataUserId)) return userById.get(metadataUserId);
+            const customerId = typeof session.customer === 'string' ? session.customer : session.customer?.id;
+            if (customerId && userByStripeCustomer.has(customerId)) return userByStripeCustomer.get(customerId);
+            const email = String(session.customer_details?.email || session.customer_email || '').toLowerCase();
+            return userByEmail.get(email) || null;
+        };
+
+        // Ordini esistenti indicizzati per ogni chiave di abbinamento:
+        // id/metadata, numero ordine, sessione Stripe, pagamento.
+        const existingOrders = await Order.find();
+        const orderByKey = new Map();
+        const indexOrder = (order) => {
+            for (const key of [String(order._id), order.orderNumber, order.stripeSessionId, order.paymentId]) {
+                if (key) orderByKey.set(String(key), order);
+            }
+        };
+        existingOrders.forEach(indexOrder);
+        const findOrder = (session) => {
+            for (const key of [session.metadata?.orderId, session.metadata?.orderNumber, session.id, session.payment_intent, session.subscription]) {
+                if (key && orderByKey.has(String(key))) return orderByKey.get(String(key));
+            }
+            return null;
+        };
+
+        let completati = 0, scaduti = 0, abbinati = 0, pagate = 0;
+        let importati = 0, importatiRealiPagati = 0, importatiGratuitiReali = 0, importatiRimborsati = 0;
+        let testZeroClassificate = 0, duplicateClassificate = 0, nonSpiegate = 0, scontiBackfill = 0;
+        const testZeroOrderNumbers = [], importatiOrderNumbers = [], errors = [];
+        const seenPaidKeys = new Set();
+        const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
+
+        // Cronologico: l'eventuale backfill sconto per-utente resta
+        // attribuito al primo ordine storico con quel codice.
+        const chronological = [...sessions].sort((a, b) => a.created - b.created);
+        for (const session of chronological) {
+            const order = findOrder(session);
+            if (order) {
+                abbinati += 1;
+                if (session.payment_status === 'paid') pagate += 1;
+                if ((session.payment_status === 'paid' || session.amount_total === 0) && order.status !== 'completed') {
+                    order.status = 'completed';
+                    order.paymentId = session.payment_intent || session.subscription || order.paymentId;
+                    order.completedAt = order.completedAt || new Date(session.created * 1000);
+                    // Sessione storica: allinea lo stato senza reinviare
+                    // ricevuta/notifica vecchie.
+                    if (session.created * 1000 < thirtyDaysAgo) { order.emailSent = true; order.adminEmailSent = true; }
+                    await order.save();
+                    await shopRoutes.finalizeOrder(order);
+                    completati += 1;
+                } else if (session.status === 'expired' && order.status === 'pending') {
+                    await shopRoutes.releaseDiscountForOrder(order);
+                    order.status = 'cancelled'; await order.save(); scaduti += 1;
+                }
+                continue;
+            }
+            if (session.payment_status !== 'paid') continue;
+            pagate += 1;
+            // Sessione pagata senza ordine sul sito: importata se reale,
+            // classificata (non importata) se prova a 0 euro/duplicata.
+            const duplicateKeys = [session.id, session.payment_intent, session.subscription, session.metadata?.orderId, session.metadata?.orderNumber].filter(Boolean).map(String);
+            const isDuplicate = duplicateKeys.some(k => seenPaidKeys.has(k));
+            duplicateKeys.forEach(k => seenPaidKeys.add(k));
+            const couponCode = couponCodeFromSession(session, promotionCodeById);
+            const refundedAmount = session.payment_intent ? (refundedByPaymentIntent[session.payment_intent] || 0) : 0;
+            const classification = classifyPaidSession(session, { couponCode, refundedAmount, isDuplicate });
+            if (classification === 'duplicate') { duplicateClassificate += 1; continue; }
+            if (classification === 'test_zero') {
+                testZeroClassificate += 1;
+                if (session.metadata?.orderNumber) testZeroOrderNumbers.push(session.metadata.orderNumber);
+                continue;
+            }
+            try {
+                const user = resolveUser(session);
+                const imported = await Order.create(buildImportedOrder(session, {
+                    couponCode, classification, refundedAmount, productByStripeId,
+                    userId: user?._id || null
+                }));
+                indexOrder(imported);
+                importati += 1;
+                importatiOrderNumbers.push(imported.orderNumber);
+                if (classification === 'real_paid' || classification === 'partially_refunded') importatiRealiPagati += 1;
+                else if (classification === 'real_free') importatiGratuitiReali += 1;
+                else if (classification === 'refunded') importatiRimborsati += 1;
+                // Backfill sconto una-tantum per utente (solo ordini
+                // completati e utente identificabile): il codice risulta
+                // consumato da questo utente, libero per gli altri.
+                if (imported.status === 'completed' && imported.userId && imported.couponCode) {
+                    const existingRedemption = await DiscountRedemption.findOne({ userId: imported.userId, code: imported.couponCode }).select('status');
+                    if (existingRedemption?.status !== 'redeemed') {
+                        const { stripeCouponId, stripePromotionCodeId } = stripeDiscountIds(session);
+                        await DiscountRedemption.findOneAndUpdate(
+                            { userId: imported.userId, code: imported.couponCode },
+                            { $set: { email: user?.email, status: 'redeemed', orderId: imported._id, orderNumber: imported.orderNumber, stripeCouponId, stripePromotionCodeId, source: 'stripe_import', redeemedAt: imported.completedAt, expiresAt: null, updatedAt: new Date() } },
+                            { upsert: true }
+                        );
+                        scontiBackfill += 1;
+                    }
+                }
+            } catch (e) {
+                if (e.code === 11000) { duplicateClassificate += 1; continue; }
+                nonSpiegate += 1;
+                errors.push(`${session.metadata?.orderNumber || session.id}: ${e.message}`);
             }
         }
         const orders = await Order.find();
         return {
-            sessioniStripeControllate: sessions.length, abbinateAOrdini: abbinati,
+            sessioniStripeControllate: sessions.length,
+            sessioniPagate: pagate,
+            abbinateAOrdini: abbinati,
             ordiniCompletatiAggiornati: completati, ordiniScadutiAnnullati: scaduti,
-            sessioniPagateSenzaOrdineSito: senzaOrdinePagati,
+            ordiniStoriciImportatiDaStripe: importati,
+            importatiRealiPagati, importatiGratuitiReali, importatiRimborsati,
+            ordiniImportati: importatiOrderNumbers,
+            sessioniPagateClassificateTestZeroNonImportate: testZeroClassificate,
+            ordiniTestZeroClassificati: testZeroOrderNumbers,
+            sessioniPagateDuplicateClassificate: duplicateClassificate,
+            scontiBackfillPerUtente: scontiBackfill,
+            // Residuo dopo import/classificazione: deve restare 0.
+            sessioniPagateSenzaOrdineSito: nonSpiegate,
+            sessioniPagateSenzaOrdineNonSpiegate: nonSpiegate,
             ordiniSito: orders.length,
-            perStato: orders.reduce((a, o) => ({ ...a, [o.status]: (a[o.status] || 0) + 1 }), {})
+            perStato: orders.reduce((a, o) => ({ ...a, [o.status]: (a[o.status] || 0) + 1 }), {}),
+            errors
         };
     });
 

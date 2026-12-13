@@ -135,9 +135,22 @@ const OrderSchema = new mongoose.Schema({
     // Flag separato da emailSent: se l'invio fallisce, finalizeOrder riprova
     // alla prossima finalizzazione senza rimandare la conferma al cliente.
     adminEmailSent: { type: Boolean, default: false },
+    // Ordine storico importato da Stripe dalla sync admin (sessione
+    // pagata senza ordine sul sito): marcato per non confonderlo con
+    // gli ordini nati dal checkout e per non reinviare ricevute vecchie
+    // (emailSent/adminEmailSent nascono gia true per gli importati).
+    importedFromStripe: { type: Boolean, default: false },
+    stripeSessionId: String,
+    stripeCustomerId: String,
+    // real_paid | real_free | refunded | partially_refunded
+    stripeClassification: String,
+    importedAt: Date,
     createdAt: { type: Date, default: Date.now },
     updatedAt: { type: Date, default: Date.now }
 });
+// Una sessione Stripe puo generare al massimo un ordine importato:
+// rerun della sync senza duplicati.
+OrderSchema.index({ stripeSessionId: 1 }, { unique: true, sparse: true });
 
 const StatsSchema = new mongoose.Schema({
     visitors: { type: Number, default: 0 },

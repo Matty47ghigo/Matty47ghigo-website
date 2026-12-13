@@ -1239,9 +1239,14 @@ async function syncPerUserCouponMetadata() {
         status: { $in: ['completed', 'processing'] },
         couponCode: { $nin: [null, ''] },
         userId: { $ne: null }
-    }).select('userId couponCode orderNumber completedAt createdAt');
+    }).select('userId couponCode orderNumber completedAt createdAt')
+        .sort({ completedAt: 1, createdAt: 1 });
     for (const order of historical) {
         const code = normalizeCode(order.couponCode);
+        // L'uso consumato resta attribuito al primo ordine storico:
+        // gli ordini successivi con lo stesso codice non lo riscrivono.
+        const existing = await DiscountRedemption.findOne({ userId: order.userId, code }).select('status');
+        if (existing?.status === 'redeemed') continue;
         const user = await User.findById(order.userId).select('email');
         await DiscountRedemption.findOneAndUpdate(
             { userId: order.userId, code },
@@ -1427,5 +1432,6 @@ router.post('/coupons/validate', async (req, res) => {
 
 router.syncPerUserCouponMetadata = syncPerUserCouponMetadata;
 router.finalizeOrder = finalizeOrder;
+router.redeemDiscountForOrder = redeemDiscountForOrder;
 router.releaseDiscountForOrder = releaseDiscountForOrder;
 module.exports = router;
