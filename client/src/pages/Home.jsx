@@ -1,6 +1,6 @@
 import React from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useGoogleLogin } from "@react-oauth/google";
+import { startGoogleLogin } from "../utils/googleAuth";
 import {
   Briefcase,
   Coffee,
@@ -121,36 +121,10 @@ const Home = () => {
       "https://discord.com/oauth2/authorize?client_id=1468322361093914882&response_type=code&redirect_uri=https%3A%2F%2Fmatty47ghigo-studios.vercel.app%2Fcallback&scope=identify+email+connections";
   };
 
-  const handleGoogleSuccess = async (response) => {
-    try {
-      const res = await axios.post("/api/auth/google", {
-        token: response.credential,
-      });
-
-      // Check if 2FA is required
-      if (res.data.message === "2FA_REQUIRED") {
-        localStorage.setItem("tempUserId", res.data.userId);
-        localStorage.setItem("tempId", res.data.tempId);
-        window.location.href = "/login";
-        return;
-      }
-
-      localStorage.setItem("user", JSON.stringify(res.data.user));
-      window.location.href = res.data.user.isAdmin
-        ? "/dashboard"
-        : "/user-dashboard";
-    } catch (err) {
-      console.error("Server verify failed", err);
-    }
+  const googleLogin = () => {
+    try { startGoogleLogin(); }
+    catch (err) { alert(err.message || "Login Google non disponibile."); }
   };
-
-  // Un solo pulsante Google per menu: il componente GoogleLogin di
-  // Google rendeva il pulsante due volte identico in pagina, quindi
-  // si usa useGoogleLogin con pulsanti nostri (stesso flusso).
-  const googleLogin = useGoogleLogin({
-    onSuccess: handleGoogleSuccess,
-    onError: () => console.error("Google LogIn Failed"),
-  });
 
 
   // Dopo aver messo la mail il pop-up sparisce e non riappare più:

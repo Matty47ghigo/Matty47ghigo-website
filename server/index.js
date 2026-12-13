@@ -28,7 +28,6 @@ const QRCode = require('qrcode');
 require('dotenv').config();
 
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
-console.log('Google Client ID caricato:', process.env.GOOGLE_CLIENT_ID);
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -364,25 +363,40 @@ app.post('/api/auth/link/:provider', verifyToken, async (req, res) => {
     }
 });
 
-// Google Auth
+// Google Auth: authorization-code redirect flow (new) + ID token (legacy)
 app.post('/api/auth/google', async (req, res) => {
-    const { token } = req.body;
-
-    if (!token) {
-        return res.status(400).json({ message: "Token mancante" });
+    const { token, code, redirect_uri: redirectUri } = req.body || {};
+    if (!token && !code) {
+        return res.status(400).json({ message: "Codice Google mancante. Riprova l'accesso." });
     }
-
-    if (!process.env.GOOGLE_CLIENT_ID) {
-        console.error('GOOGLE_CLIENT_ID non configurato');
-        return res.status(500).json({ message: "Configurazione Google mancante" });
+    if (!process.env.GOOGLE_CLIENT_ID || (code && !process.env.GOOGLE_CLIENT_SECRET)) {
+        console.error('Configurazione Google server incompleta');
+        return res.status(500).json({ message: "Configurazione Google mancante sul server." });
     }
-
     try {
-        const ticket = await client.verifyIdToken({
-            idToken: token,
-            audience: process.env.GOOGLE_CLIENT_ID,
-        });
+        let idToken = token;
+        if (code) {
+            const allowedRedirects = new Set([
+                'https://matty47ghigo-studios.vercel.app/callback',
+                'http://localhost:5173/callback',
+                ...(process.env.APP_URL ? [`${process.env.APP_URL.replace(/\/$/, '')}/callback`] : []),
+            ]);
+            if (!allowedRedirects.has(redirectUri)) {
+                return res.status(400).json({ message: "Redirect Google non valido." });
+            }
+            const tokenRes = await axios.post('https://oauth2.googleapis.com/token', new URLSearchParams({
+                code,
+                client_id: process.env.GOOGLE_CLIENT_ID,
+                client_secret: process.env.GOOGLE_CLIENT_SECRET,
+                redirect_uri: redirectUri,
+                grant_type: 'authorization_code',
+            }), { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+            idToken = tokenRes.data.id_token;
+            if (!idToken) return res.status(401).json({ message: "Google non ha restituito un token valido." });
+        }
+        const ticket = await client.verifyIdToken({ idToken, audience: process.env.GOOGLE_CLIENT_ID });
         const payload = ticket.getPayload();
+        if (!payload?.email) return res.status(400).json({ message: "Google non ha fornito un'email." });
         const user = await upsertSocialUser({
             name: payload.given_name || payload.name,
             surname: payload.family_name || '',
@@ -391,22 +405,22 @@ app.post('/api/auth/google', async (req, res) => {
             provider: 'google',
             externalId: payload.sub
         });
-
         const result = await handleTwoFactorCheck(user);
         if (result.requires2FA) {
-            return res.json({
-                message: "2FA_REQUIRED",
-                userId: result.userId,
-                tempId: result.tempId
-            });
+            return res.json({ message: "2FA_REQUIRED", userId: result.userId, tempId: result.tempId });
         }
-
         const jwtToken = generateToken(result.user._id, result.user.email);
         setTokenCookie(res, jwtToken);
         res.json({ message: "Google login successful", user: result.user });
     } catch (error) {
-        console.error("Google Auth Error:", error);
-        res.status(401).json({ message: "Invalid Google token or authentication failed." });
+        const googleError = error.response?.data?.error;
+        console.error("Google Auth Error:", googleError || error.message);
+        const messages = {
+            redirect_uri_mismatch: "Redirect Google non autorizzato: aggiungi https://matty47ghigo-studios.vercel.app/callback in Google Cloud Console.",
+            invalid_grant: "Codice Google scaduto o già usato. Riprova l'accesso.",
+            invalid_client: "Configurazione Google server non valida.",
+        };
+        res.status(401).json({ message: messages[googleError] || "Accesso Google non riuscito. Riprova." });
     }
 });
 

@@ -12,7 +12,7 @@ import {
 import axios from "axios";
 import api from "../utils/api";
 import { useNavigate, Link } from "react-router-dom";
-import { useGoogleLogin } from "@react-oauth/google";
+import { startGoogleLogin } from "../utils/googleAuth";
 
 const Login = () => {
   const navigate = useNavigate();
@@ -97,41 +97,10 @@ const Login = () => {
     }
   };
 
-  const handleGoogleSuccess = async (response) => {
-    console.log(
-      "Google Client ID usato (client):",
-      import.meta.env.VITE_GOOGLE_CLIENT_ID,
-    );
-    console.log("Google response:", response);
-    try {
-      const res = await axios.post("/api/auth/google", {
-        token: response.credential,
-      });
-
-      if (res.data.message === "2FA_REQUIRED") {
-        setRequires2FA(true);
-        setTempUserId(res.data.userId);
-        setTempId(res.data.tempId);
-        localStorage.setItem("tempUserId", res.data.userId);
-        localStorage.setItem("tempId", res.data.tempId);
-        return;
-      }
-
-      localStorage.setItem("user", JSON.stringify(res.data.user));
-      navigate("/dashboard");
-    } catch (err) {
-      setError("Google authentication failed.");
-    }
+  const googleLogin = () => {
+    try { startGoogleLogin(); }
+    catch (err) { setError(err.message || "Login Google non disponibile."); }
   };
-
-  // Un solo pulsante "Accedi con Google": il componente GoogleLogin di
-  // Google rendeva il pulsante due volte identico in pagina, quindi si
-  // usa useGoogleLogin con un pulsante nostro (stesso flusso). Va dopo
-  // handleGoogleSuccess perché lo usa come callback.
-  const googleLogin = useGoogleLogin({
-    onSuccess: handleGoogleSuccess,
-    onError: () => setError("Google LogIn Failed"),
-  });
 
   const handleGitHubLogin = () => {
     localStorage.setItem("auth_provider", "github");

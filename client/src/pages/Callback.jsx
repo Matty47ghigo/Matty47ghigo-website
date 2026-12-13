@@ -10,16 +10,22 @@ const Callback = () => {
     const handleCallback = async () => {
       const urlParams = new URLSearchParams(window.location.search);
       const code = urlParams.get("code");
+      const oauthError = urlParams.get("error");
       const isLinking = localStorage.getItem("linking") === "true";
 
-      if (code) {
+      if (oauthError) {
+        setStatus(`Accesso annullato o rifiutato (${oauthError}). Reindirizzamento al login...`);
+        setTimeout(() => navigate("/login"), 3000);
+      } else if (code) {
         try {
           // Determine provider: check URL, localStorage, or explicit request
           const urlParams = new URLSearchParams(window.location.search);
           const state = urlParams.get("state"); // Some providers use state
-          let provider = isLinking
-            ? localStorage.getItem("linking_provider")
-            : localStorage.getItem("auth_provider");
+          let provider = state === "google"
+            ? "google"
+            : isLinking
+              ? localStorage.getItem("linking_provider")
+              : localStorage.getItem("auth_provider");
 
           // Fallback for legacy links or direct access if provider not set
           if (!provider) {
@@ -37,8 +43,10 @@ const Callback = () => {
             );
           }
 
-          console.log(`Using provider: ${provider}`);
-          const res = await axios.post(`/api/auth/${provider}`, { code });
+          const payload = provider === "google"
+            ? { code, redirect_uri: `${window.location.origin}/callback` }
+            : { code };
+          const res = await axios.post(`/api/auth/${provider}`, payload);
 
           // Check if 2FA is required
           if (res.data.message === "2FA_REQUIRED") {
@@ -53,10 +61,15 @@ const Callback = () => {
           
           localStorage.setItem("user", JSON.stringify(user));
           localStorage.removeItem("linking");
+          localStorage.removeItem("auth_provider");
+          const returnTo = localStorage.getItem("google_return_to");
+          localStorage.removeItem("google_return_to");
 
           if (isLinking) {
             alert("Account collegato con successo!");
             navigate("/dashboard/profile");
+          } else if (returnTo && returnTo.startsWith("/")) {
+            navigate(returnTo);
           } else {
             navigate(user.isAdmin ? "/dashboard" : "/user-dashboard");
           }

@@ -228,7 +228,7 @@ const Profile = () => {
     const authUrls = {
       github: `https://github.com/login/oauth/authorize?client_id=Ov23liaNFwaY3610bNBP&scope=user:email&redirect_uri=http://localhost:5173/callback`,
       discord: `https://discord.com/oauth2/authorize?client_id=1468322361093914882&response_type=code&redirect_uri=https%3A%2F%2Fmatty47ghigo-studios.vercel.app%2Fcallback&scope=identify+email+connections`,
-      google: `https://accounts.google.com/o/oauth2/v2/auth?client_id=573870177178-3jpnvm2uq6fejse4k2bl8c22bqu6kcad.apps.googleusercontent.com&redirect_uri=http://localhost:5173/callback&response_type=code&scope=email profile openid`,
+      google: `https://accounts.google.com/o/oauth2/v2/auth?client_id=${import.meta.env.VITE_GOOGLE_CLIENT_ID}&redirect_uri=${encodeURIComponent(window.location.origin + "/callback")}&response_type=code&scope=openid%20email%20profile&state=google&prompt=select_account`,
     };
     // Store linking state to handle in callback
     localStorage.setItem("linking", "true");

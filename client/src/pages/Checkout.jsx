@@ -21,7 +21,7 @@ import {
 import axios from "axios";
 import { useCart } from "../context/CartContext";
 import { PayPalScriptProvider, PayPalButtons } from "@paypal/react-paypal-js";
-import { useGoogleLogin } from "@react-oauth/google";
+import { startGoogleLogin } from "../utils/googleAuth";
 
 const Checkout = () => {
   const navigate = useNavigate();
@@ -169,37 +169,10 @@ const Checkout = () => {
       "https://discord.com/oauth2/authorize?client_id=1468322361093914882&response_type=code&redirect_uri=https%3A%2F%2Fmatty47ghigo-studios.vercel.app%2Fcallback&scope=identify+email+connections";
   };
 
-  // Login Google: stesso flusso di Login.jsx (/api/auth/google).
-  // GoogleOAuthProvider avvolge gia tutta l'app in main.jsx.
-  const handleGoogleSuccess = async (response) => {
-    setLoading(true);
-    setError("");
-    try {
-      const res = await axios.post("/api/auth/google", {
-        token: response.credential,
-      });
-      if (res.data.message === "2FA_REQUIRED") {
-        localStorage.setItem("tempUserId", res.data.userId);
-        localStorage.setItem("tempId", res.data.tempId);
-        navigate("/login");
-        return;
-      }
-      localStorage.setItem("user", JSON.stringify(res.data.user));
-      setStep("billing");
-    } catch (err) {
-      setError("Google authentication failed.");
-    } finally {
-      setLoading(false);
-    }
+  const googleLogin = () => {
+    try { startGoogleLogin("/checkout"); }
+    catch (err) { setError(err.message || "Login Google non disponibile."); }
   };
-
-  // Un solo pulsante "Continua con Google": il componente GoogleLogin
-  // di Google rendeva il pulsante due volte identico in pagina, quindi
-  // si usa useGoogleLogin con un pulsante nostro (stesso flusso).
-  const googleLogin = useGoogleLogin({
-    onSuccess: handleGoogleSuccess,
-    onError: () => setError("Google LogIn Failed"),
-  });
 
   const handleTelegramLogin = async (user) => {
     localStorage.setItem("auth_provider", "telegram");
