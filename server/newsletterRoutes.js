@@ -39,14 +39,14 @@ router.post('/subscribe', async (req, res) => {
             existing.giftCode = chosenGiftCode;
             await existing.save();
             await sendNewsletterVerificationEmail(email, token, chosenGift, chosenGiftCode, chosenGiftLabel);
-            return res.json({ message: 'Email di verifica inviata di nuovo. Controlla la tua posta!' });
+            return res.json({ message: 'Email di verifica inviata di nuovo. Controlla la tua posta, anche Spam e Promozioni: il mittente è Gmail/Google, non un dominio ufficiale. Se la trovi lì, segna «Non è spam».' });
         }
 
         const token = crypto.randomBytes(32).toString('hex');
         await Newsletter.create({ email, verificationToken: token, gift: chosenGift, giftProduct: chosenProduct, giftHours: chosenHours, giftCode: chosenGiftCode });
         await sendNewsletterVerificationEmail(email, token, chosenGift, chosenGiftCode, chosenGiftLabel);
 
-        res.status(201).json({ message: 'Ti abbiamo inviato un\'email di verifica. Conferma per ricevere il tuo sconto!' });
+        res.status(201).json({ message: 'Ti abbiamo inviato un\'email di verifica. Controlla anche Spam e Promozioni: il mittente è Gmail/Google, non un dominio ufficiale. Se la trovi lì, segna «Non è spam».' });
     } catch (error) {
         console.error('Newsletter subscribe error:', error);
         res.status(500).json({ message: 'Errore durante l\'iscrizione' });
@@ -76,7 +76,7 @@ router.get('/verify', async (req, res) => {
         const giftLabel = subscriber.gift === 'gratis' ? giftLabelFor(subscriber.giftProduct, subscriber.giftHours) : '';
         await sendNewsletterWelcomeEmail(subscriber.email, subscriber.gift || 'sconto30', giftCode, giftLabel);
 
-        res.json({ message: 'Iscrizione confermata! Controlla la tua email per il codice sconto.', gift: subscriber.gift || 'sconto30', giftCode, giftProduct: subscriber.giftProduct || 'consulenza-sviluppo', giftHours: subscriber.giftHours || 1 });
+        res.json({ message: 'Iscrizione confermata! Controlla la tua email per il codice sconto, anche in Spam e Promozioni: se è lì, segna «Non è spam».', gift: subscriber.gift || 'sconto30', giftCode, giftProduct: subscriber.giftProduct || 'consulenza-sviluppo', giftHours: subscriber.giftHours || 1 });
     } catch (error) {
         console.error('Newsletter verify error:', error);
         res.status(500).json({ message: 'Errore durante la verifica' });

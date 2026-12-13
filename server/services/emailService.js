@@ -83,6 +83,8 @@ const sendOrderConfirmation = async (order) => {
                         </p>
                     </div>
 
+                    <div style="margin-top: 24px; padding: 16px 20px; background-color: #fffbeb; border-radius: 8px; border-left: 4px solid #f59e0b;"><p style="margin: 0; font-size: 14px; color: #92400e; line-height: 1.6;"><strong>Controlla Spam e Promozioni:</strong> le nostre email partono da un mittente Gmail/Google, non da un dominio ufficiale, quindi potrebbero finire in Spam o Promozioni. Controlla sempre anche quelle cartelle e, se trovi una nostra email lì, segna «Non è spam» così le prossime arriveranno in posta in arrivo.</p></div>
+
                     <div style="margin-top: 30px; text-align: center;">
                         <a href="${process.env.APP_URL || 'https://matty47ghigo-studios.vercel.app'}/dashboard/orders" style="background-color: #333; color: white; padding: 12px 25px; border-radius: 50px; text-decoration: none; font-weight: bold; display: inline-block;">Visualizza Ordine</a>
                     </div>

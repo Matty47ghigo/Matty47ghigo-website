@@ -185,6 +185,7 @@ const sendNewsletterVerificationEmail = async (email, token, gift = 'sconto30', 
             <div style="margin: 35px 0;">
                 <a href="${APP_URL}/newsletter-verify?token=${token}" style="display: inline-block; padding: 16px 36px; background-color: #00e5ff; color: #050505; text-decoration: none; border-radius: 50px; font-weight: 800; font-size: 16px; box-shadow: 0 10px 15px -3px rgba(0, 229, 255, 0.3);">${isFreeGift ? 'Conferma e Ricevi la Consulenza Gratis' : 'Conferma e Ricevi lo Sconto'}</a>
             </div>
+            <div style="margin-top: 24px; padding: 16px 20px; background-color: #fffbeb; border-radius: 8px; border-left: 4px solid #f59e0b;"><p style="margin: 0; font-size: 14px; color: #92400e; line-height: 1.6;"><strong>Controlla Spam e Promozioni:</strong> le nostre email partono da un mittente Gmail/Google, non da un dominio ufficiale, quindi potrebbero finire in Spam o Promozioni. Controlla sempre anche quelle cartelle e, se trovi una nostra email lì, segna «Non è spam» così le prossime arriveranno in posta in arrivo.</p></div>
             <p style="font-size: 12px; color: #94a3b8;">Se non hai richiesto tu l'iscrizione, puoi ignorare questa email.</p>
         </div>
     </div>
@@ -225,6 +226,7 @@ const sendNewsletterWelcomeEmail = async (email, gift = 'sconto30', giftCode = '
             <p style="color: #475569; margin-bottom: 30px;">${giftText}</p>
             
             <a href="${APP_URL}/shop" style="display: inline-block; padding: 14px 32px; background-color: #050505; color: #ffffff; text-decoration: none; border-radius: 12px; font-weight: 700;">Vai allo Shop</a>
+            <div style="margin-top: 24px; padding: 16px 20px; background-color: #fffbeb; border-radius: 8px; border-left: 4px solid #f59e0b;"><p style="margin: 0; font-size: 14px; color: #92400e; line-height: 1.6;"><strong>Controlla Spam e Promozioni:</strong> le nostre email partono da un mittente Gmail/Google, non da un dominio ufficiale, quindi potrebbero finire in Spam o Promozioni. Controlla sempre anche quelle cartelle e, se trovi una nostra email lì, segna «Non è spam» così le prossime arriveranno in posta in arrivo.</p></div>
         </div>
         <div style="background-color: #f1f5f9; padding: 20px; text-align: center; font-size: 11px; color: #94a3b8;">
             © 2026 Matty47ghigo Studios. Professional Web Development.

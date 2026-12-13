@@ -29,6 +29,7 @@ import {
 import axios from "axios";
 import { Link } from "react-router-dom";
 import logo from "../assets/logo.png";
+import EmailSpamNotice from "../components/EmailSpamNotice";
 import profileAbout from "../assets/profile-about.webp";
 
 const Home = () => {
@@ -2219,6 +2220,7 @@ const Home = () => {
               >
                 Nessuno spam. Solo aggiornamenti importanti e offerte esclusive.
               </p>
+              <EmailSpamNotice style={{ marginTop: "1rem", fontSize: "0.78rem" }} />
             </motion.div>
           </div>
         )}

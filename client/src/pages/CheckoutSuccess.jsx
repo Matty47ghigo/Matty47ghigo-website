@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import { CheckCircle, ArrowRight, ShoppingCart, Download, Calendar } from "lucide-react";
 import axios from "axios";
 import { useCart } from "../context/CartContext";
+import EmailSpamNotice from "../components/EmailSpamNotice";
 
 const CheckoutSuccess = () => {
   const [searchParams] = useSearchParams();
@@ -245,6 +246,7 @@ const CheckoutSuccess = () => {
                 Grazie per il tuo acquisto! Il tuo ordine è stato elaborato con
                 successo. Riceverai una email di conferma con tutti i dettagli.
               </p>
+              <EmailSpamNotice style={{ marginBottom: "2rem" }} />
 
               {/* Order Details */}
               {order && (

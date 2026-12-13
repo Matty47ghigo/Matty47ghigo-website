@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import axios from "axios";
 import { useCart } from "../context/CartContext";
+import EmailSpamNotice from "../components/EmailSpamNotice";
 import { PayPalScriptProvider, PayPalButtons } from "@paypal/react-paypal-js";
 import { startGoogleLogin, startGitHubLogin, startDiscordLogin, openTelegramLogin } from "../utils/googleAuth";
 
@@ -1202,6 +1203,7 @@ const Checkout = () => {
                           </label>
                           <input type="email" value={billingInfo.receiptEmail || ""} onChange={(e) => setBillingInfo({ ...billingInfo, receiptEmail: e.target.value })} placeholder={billingInfo.email || "Lascia vuoto per usare l'email sopra"} style={{ width: "100%", padding: "1rem", borderRadius: "1rem", border: "1px solid var(--border-subtle)", background: "rgba(255,255,255,0.02)", color: "white", fontSize: "1rem", outline: "none", boxSizing: "border-box" }} />
                           <p style={{ margin: "0.5rem 0 0", fontSize: "0.8rem", opacity: 0.75 }}>Scegli dove ricevere resoconto e ricevuta: lascia vuoto per l'email dell'account/fatturazione, oppure scrivi un'altra email.</p>
+                          <EmailSpamNotice style={{ marginTop: "0.75rem" }} />
                         </div>
 
                         <div style={{ marginBottom: "1.5rem" }}>
