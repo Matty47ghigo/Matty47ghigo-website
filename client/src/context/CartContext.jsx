@@ -3,11 +3,11 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 const CartContext = createContext();
 
 // Consulenze a ore: da 1 a 2 ore massimo per ciascuna consulenza.
-const CONSULTATION_IDS = ['consulenza-sviluppo', 'consulenza-infra', 'consulenza-gaming'];
+const CONSULTATION_IDS = ['consulenza-sviluppo', 'consulenza-infra', 'consulenza-gaming', 'consulenza-social-media-manager', 'consulenza-strategia-contenuti-tendenze', 'consulenza-gestione-profilo-instagram-tiktok'];
 const MAX_CONSULTATION_HOURS = 2;
 const isConsultation = (item) =>
     Boolean(item?.isHourly) ||
-    CONSULTATION_IDS.includes(item?.id || item?._id || item?.productId) ||
+    CONSULTATION_IDS.includes(item?.id || item?._id || item?.productId) || String(item?.id || item?.productId || '').startsWith('consulenza-') ||
     Boolean(item?.options?.ore);
 const clampConsultationHours = (quantity) =>
     Math.max(1, Math.min(MAX_CONSULTATION_HOURS, parseInt(quantity, 10) || 1));

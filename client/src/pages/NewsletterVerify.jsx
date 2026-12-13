@@ -14,6 +14,9 @@ const GIFT_PRODUCT_LABELS = {
   "consulenza-sviluppo": "Sviluppo Software",
   "consulenza-infra": "Infrastruttura IT",
   "consulenza-gaming": "Gaming Community",
+  "consulenza-social-media-manager": "Social Media Manager",
+  "consulenza-strategia-contenuti-tendenze": "Strategia Contenuti e Tendenze",
+  "consulenza-gestione-profilo-instagram-tiktok": "Gestione Profilo Instagram/TikTok",
 };
 
 const NewsletterVerify = () => {
