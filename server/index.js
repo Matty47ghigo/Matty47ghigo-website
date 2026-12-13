@@ -1201,7 +1201,7 @@ app.get('/api/products', async (req, res) => {
         const products = await Product.find(filter).sort({ category: 1, priceValue: 1, title: 1, id: 1 }).lean();
         const cats = await mergedCategories(false).catch(() => []);
         const colorByCategory = Object.fromEntries(cats.map(c => [c.id, c.color || DEFAULT_BRAND_COLOR]));
-        res.json(products.map(p => ({ ...p, price: String(p.price || '').replace(/\/mese(?!e)/g, '/mese'), plans: (p.plans || []).map(pl => ({ ...pl, price: String(pl.price || '').replace(/\/mese(?!e)/g, '/mese') })), color: sanitizeColor(p.color, ''), categoryColor: colorByCategory[p.category] || DEFAULT_BRAND_COLOR })));
+        res.json(products.map(p => ({ ...p, price: String(p.price || '').replace(/\/mes(?!e)/g, '/mese'), plans: (p.plans || []).map(pl => ({ ...pl, price: String(pl.price || '').replace(/\/mes(?!e)/g, '/mese') })), color: sanitizeColor(p.color, ''), categoryColor: colorByCategory[p.category] || DEFAULT_BRAND_COLOR })));
     } catch (error) {
         res.status(500).json({ message: "Errore caricamento prodotti" });
     }
