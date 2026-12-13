@@ -20,6 +20,7 @@ import {
   ShieldAlert,
   Tag,
   Mail,
+  Package,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -36,6 +37,7 @@ import AdminCoupons from "./AdminCoupons"; // Only for admin
 import AdminOrders from "./AdminOrders"; // Only for admin
 import AdminDangerZone from "./AdminDangerZone";
 import NewsletterAdmin from "./NewsletterAdmin";
+import AdminProducts from "./AdminProducts";
 
 const DashboardLayout = () => {
   const navigate = useNavigate();
@@ -77,6 +79,12 @@ const DashboardLayout = () => {
         name: "Ordini Shop",
         path: "/dashboard/admin-orders",
         icon: ShoppingCart,
+        adminOnly: true,
+      },
+      {
+        name: "Prodotti",
+        path: "/dashboard/admin-products",
+        icon: Package,
         adminOnly: true,
       },
       {
@@ -282,6 +290,7 @@ const DashboardLayout = () => {
             {user.isAdmin && (
               <>
                 <Route path="/admin-orders" element={<AdminOrders />} />
+                <Route path="/admin-products" element={<AdminProducts />} />
                 <Route path="/coupons" element={<AdminCoupons />} />
                 <Route path="/users" element={<Users />} />
                 <Route path="/messages" element={<Messages />} />

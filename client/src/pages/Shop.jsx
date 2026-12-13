@@ -64,7 +64,7 @@ const stripeProductIds = {
     'consulenza-gaming': 'prod_VmTGsp4Ty7j3ZQ'
 };
 
-const categories = [
+const baseCategories = [
     { id: 'web-editing', name: 'Web Editing', icon: <Globe size={24} />, color: '#00e5ff' },
     { id: 'bot', name: 'Bot', icon: <Bot size={24} />, color: '#7289da' },
     { id: 'settaggi', name: 'Settaggi', icon: <Settings size={24} />, color: '#00ff88' },
@@ -72,7 +72,7 @@ const categories = [
     { id: 'consulenze', name: 'Consulenze Tecniche', icon: <UserCheck size={24} />, color: '#ffd700' }
 ];
 
-const products = {
+const fallbackProducts = {
     'web-editing': [
         {
             id: 'creazione-sito-web',
@@ -256,6 +256,35 @@ const Shop = () => {
     const [addingToCart, setAddingToCart] = useState(null);
     const [showToast, setShowToast] = useState(false);
     const [toastMessage, setToastMessage] = useState('');
+    // Catalogo da API (modificabile in admin); fallback hardcoded se API non risponde
+    const [products, setProducts] = useState(fallbackProducts);
+    const [categories, setCategories] = useState(baseCategories);
+    useEffect(() => {
+        fetch('/api/products').then(r => r.ok ? r.json() : Promise.reject(new Error(r.status))).then(list => {
+            if (!Array.isArray(list) || !list.length) return;
+            const flat = Object.values(fallbackProducts).flat();
+            const merged = {}; const cats = [...baseCategories];
+            list.forEach(p => {
+                const base = flat.find(x => x.id === p.id) || {};
+                const edited = !!(p.stripeProductId || p.updatedAt);
+                const mapped = {
+                    ...base, id: p.id, title: p.title,
+                    description: edited || !base.description ? p.description : base.description,
+                    price: p.priceValue, priceDisplay: p.price,
+                    features: edited && p.features?.length ? p.features : (base.features || p.features || []),
+                    image: p.image || base.image,
+                    stripeId: p.stripeProductId || base.stripeId,
+                    isHourly: p.type === 'hourly' || base.isHourly,
+                    unitLabel: p.unitLabel || base.unitLabel,
+                    isSubscription: p.type === 'subscription' || base.isSubscription,
+                    plans: base.plans || (p.plans?.length ? p.plans.map(pl => ({ name: pl.name, slots: pl.slots, price: parseFloat(String(pl.price).replace(/[^0-9.,]/g, '').replace(',', '.')) || p.priceValue })) : undefined),
+                };
+                (merged[p.category] = merged[p.category] || []).push(mapped);
+                if (!cats.find(c => c.id === p.category)) cats.push({ id: p.category, name: p.categoryLabel || p.category, icon: <Globe size={24} />, color: '#00e5ff' });
+            });
+            setProducts(merged); setCategories(cats);
+        }).catch(() => { /* resta il fallback */ });
+    }, []);
 
     // Load user from localStorage on mount and listen for changes
     useEffect(() => {
@@ -1114,6 +1143,7 @@ const Shop = () => {
                     <Link to="/privacy" style={{ color: 'var(--text-muted)', textDecoration: 'none', fontSize: '0.8rem' }}>Privacy</Link>
                     <Link to="/refund" style={{ color: 'var(--text-muted)', textDecoration: 'none', fontSize: '0.8rem' }}>Reso</Link>
                     <Link to="/terms" style={{ color: 'var(--text-muted)', textDecoration: 'none', fontSize: '0.8rem' }}>Termini</Link>
+                    <a href="https://matty47ghigo-studios.betteruptime.com" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--text-muted)', textDecoration: 'none', fontSize: '0.8rem' }}>Stato servizi</a>
                 </div>
             </footer>
         </div>

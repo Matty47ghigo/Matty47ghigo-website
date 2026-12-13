@@ -154,10 +154,17 @@ const AdminConfigSchema = new mongoose.Schema({
 const ProductSchema = new mongoose.Schema({
     id: { type: String, required: true, unique: true },
     category: { type: String, required: true },
+    categoryLabel: { type: String, default: '' },
     title: { type: String, required: true },
     description: { type: String, required: true },
     price: { type: String, required: true },
     priceValue: { type: Number, required: true },
+    image: { type: String, default: '' },
+    // product = una tantum, hourly = consulenza a ore (1-2h), subscription = mensile
+    type: { type: String, enum: ['product', 'hourly', 'subscription'], default: 'product' },
+    unitLabel: { type: String, default: '' },
+    stripeProductId: { type: String, default: '' },
+    stripePriceId: { type: String, default: '' },
     features: [String],
     plans: [{
         name: String,
@@ -165,7 +172,8 @@ const ProductSchema = new mongoose.Schema({
         price: String
     }],
     isActive: { type: Boolean, default: true },
-    createdAt: { type: Date, default: Date.now }
+    createdAt: { type: Date, default: Date.now },
+    updatedAt: { type: Date, default: Date.now }
 });
 
 const NewsletterSchema = new mongoose.Schema({

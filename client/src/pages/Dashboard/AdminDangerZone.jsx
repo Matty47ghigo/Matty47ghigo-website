@@ -16,7 +16,6 @@ const AdminDangerZone = () => {
 
         const password = prompt('ATTENZIONE: Questa azione eliminerà TUTTO eccetto te. Inserisci la password MASTER:');
         if (!password) return;
-        if (password !== 'Matty47ghigo231747#') return alert('Password master errata!');
         try {
             const res = await api.post('/api/admin/hard-reset', { password });
             alert(res.data.message);
@@ -34,7 +33,6 @@ const AdminDangerZone = () => {
 
         const password = prompt('Inserisci la password di sicurezza per resettare i ticket e gli ordini:');
         if (!password) return;
-        if (password !== 'Matty47ghigo231747#!') return alert('Password errata!');
         try {
             const res = await api.post('/api/admin/reset', { password });
             alert(res.data.message);
@@ -51,7 +49,6 @@ const AdminDangerZone = () => {
 
         const password = prompt('Inserisci la password per resettare i prodotti:');
         if (!password) return;
-        if (password !== 'Matty47ghigo231747#') return alert('Password errata!');
         
         try {
             const res = await api.post('/api/admin/reset-products', { password });

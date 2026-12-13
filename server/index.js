@@ -275,8 +275,8 @@ const upsertSocialUser = async (profile) => {
 };
 
 // Set Password for Social Users
-app.post('/api/auth/set-password', async (req, res) => {
-    const { userId, password } = req.body;
+app.post('/api/auth/set-password', verifyToken, async (req, res) => {
+    const { password } = req.body; const userId = req.userId;
     try {
         const user = await User.findById(userId);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
@@ -347,8 +347,8 @@ app.post('/api/auth/reset-password', async (req, res) => {
 });
 
 // Link Social Account
-app.post('/api/auth/link/:provider', async (req, res) => {
-    const { userId, externalId } = req.body;
+app.post('/api/auth/link/:provider', verifyToken, async (req, res) => {
+    const { externalId } = req.body; const userId = req.userId;
     const { provider } = req.params;
     try {
         const user = await User.findById(userId);
@@ -627,12 +627,24 @@ const summarizeText = (text) => {
     return summary;
 };
 
+// Solo il proprietario o un admin (utente dal JWT, mai da id nel body/header)
+const requireSelfOrAdmin = async (req, res, next) => {
+    try {
+        if (String(req.params.id) === String(req.userId)) return next();
+        const me = await User.findById(req.userId).select('isAdmin');
+        if (me && me.isAdmin) return next();
+        return res.status(403).json({ message: 'Accesso negato' });
+    } catch (e) { return res.status(500).json({ message: 'Errore verifica permessi' }); }
+};
+
 // --- Platform Routes ---
 
-app.get('/api/tickets', async (req, res) => {
+app.get('/api/tickets', verifyToken, async (req, res) => {
     try {
-        const tickets = await Ticket.find()
-            .populate('userId')
+        const me = await User.findById(req.userId).select('isAdmin');
+        const filter = me && me.isAdmin ? {} : { userId: req.userId };
+        const tickets = await Ticket.find(filter)
+            .populate('userId', 'name surname email picture isAdmin')
             .populate('messages.senderId', 'name picture') // Populate sender info
             .sort({ createdAt: -1 });
         res.json(tickets);
@@ -641,8 +653,8 @@ app.get('/api/tickets', async (req, res) => {
     }
 });
 
-app.post('/api/tickets', async (req, res) => {
-    const { userId, problem } = req.body;
+app.post('/api/tickets', verifyToken, async (req, res) => {
+    const { problem } = req.body; const userId = req.userId;
     try {
         const subject = summarizeText(problem);
         const ticket = await Ticket.create({
@@ -667,18 +679,18 @@ app.post('/api/tickets', async (req, res) => {
     }
 });
 
-app.get('/api/orders', async (req, res) => {
+app.get('/api/orders', verifyToken, isAdmin, async (req, res) => {
     try {
-        const orders = await Order.find().populate('userId').sort({ date: -1 });
+        const orders = await Order.find().populate('userId', 'name surname email picture isAdmin').sort({ date: -1 });
         res.json(orders);
     } catch (error) {
         res.status(500).json({ message: "Error fetching orders" });
     }
 });
 
-app.get('/api/users', async (req, res) => {
+app.get('/api/users', verifyToken, isAdmin, async (req, res) => {
     try {
-        const users = await User.find().sort({ lastLogin: -1 });
+        const users = await User.find().select('-passwordHash -twoFactorSecret -twoFactorBackupCodes -tempAuthCode -resetPasswordToken -verificationToken').sort({ lastLogin: -1 });
         res.json(users);
     } catch (error) {
         res.status(500).json({ message: "Error fetching users" });
@@ -706,7 +718,7 @@ app.patch('/api/users/:id/ban', verifyToken, isAdmin, async (req, res) => {
 });
 
 // --- User Profile Update ---
-app.patch('/api/users/:id', verifyToken, async (req, res) => {
+app.patch('/api/users/:id', verifyToken, requireSelfOrAdmin, async (req, res) => {
     const { address, cap, picture, name, surname, email } = req.body;
     try {
         const updateData = {};
@@ -763,11 +775,14 @@ app.patch('/api/users/me/billing', verifyToken, async (req, res) => {
 
 // --- Ticket Messaging & Status ---
 
-app.post('/api/tickets/:id/message', async (req, res) => {
-    const { userId, content, role } = req.body;
+app.post('/api/tickets/:id/message', verifyToken, async (req, res) => {
+    const { content } = req.body; const userId = req.userId;
     try {
+        const me = await User.findById(req.userId).select('isAdmin');
+        const role = me && me.isAdmin ? 'admin' : 'user';
         const ticket = await Ticket.findById(req.params.id);
         if (!ticket) return res.status(404).json({ message: "Ticket not found" });
+        if (role !== 'admin' && String(ticket.userId) !== String(req.userId)) return res.status(403).json({ message: 'Accesso negato' });
 
         ticket.messages.push({
             senderId: userId,
@@ -793,9 +808,11 @@ app.post('/api/tickets/:id/message', async (req, res) => {
 
 app.patch('/api/tickets/:id', async (req, res) => {
     const { status, rating, feedbackComment } = req.body;
+    const doPatch = async () => {
     try {
         const ticket = await Ticket.findById(req.params.id);
         if (!ticket) return res.status(404).json({ message: "Ticket non trovato" });
+        if (status && !req.isAdminUser && String(ticket.userId) !== String(req.userId)) return res.status(403).json({ message: 'Accesso negato' });
 
         if (status) ticket.status = status;
         if (rating) ticket.rating = rating;
@@ -815,6 +832,13 @@ app.patch('/api/tickets/:id', async (req, res) => {
     } catch (error) {
         res.status(500).json({ message: "Errore durante l'aggiornamento del ticket" });
     }
+    };
+    if (!status) return doPatch(); // solo feedback pubblico (rating/commento)
+    return verifyToken(req, res, async () => {
+        const me = await User.findById(req.userId).select('isAdmin');
+        req.isAdminUser = !!(me && me.isAdmin);
+        return doPatch();
+    });
 });
 
 // Get Recent Feedback (for admin dashboard)
@@ -836,7 +860,7 @@ app.get('/api/feedback/recent', async (req, res) => {
 });
 
 // Get User Orders
-app.get('/api/users/:id/orders', async (req, res) => {
+app.get('/api/users/:id/orders', verifyToken, requireSelfOrAdmin, async (req, res) => {
     try {
         const orders = await Order.find({ userId: req.params.id }).sort({ date: -1 });
         res.json(orders);
@@ -847,7 +871,7 @@ app.get('/api/users/:id/orders', async (req, res) => {
 });
 
 // --- User Payments ---
-app.get('/api/users/:id/payments', async (req, res) => {
+app.get('/api/users/:id/payments', verifyToken, requireSelfOrAdmin, async (req, res) => {
     try {
         const user = await User.findById(req.params.id);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
@@ -857,7 +881,7 @@ app.get('/api/users/:id/payments', async (req, res) => {
     }
 });
 
-app.post('/api/users/:id/payments', async (req, res) => {
+app.post('/api/users/:id/payments', verifyToken, requireSelfOrAdmin, async (req, res) => {
     const { type, last4, brand } = req.body;
     try {
         const user = await User.findById(req.params.id);
@@ -872,7 +896,7 @@ app.post('/api/users/:id/payments', async (req, res) => {
     }
 });
 
-app.delete('/api/users/:id/payments/:paymentId', async (req, res) => {
+app.delete('/api/users/:id/payments/:paymentId', verifyToken, requireSelfOrAdmin, async (req, res) => {
     try {
         const user = await User.findById(req.params.id);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
@@ -918,7 +942,7 @@ app.post('/api/admin/reset', verifyToken, isAdmin, async (req, res) => {
 // --- Enhanced Danger Zone & Security ---
 
 // User Account Deletion
-app.delete('/api/users/:id', verifyToken, async (req, res) => {
+app.delete('/api/users/:id', verifyToken, requireSelfOrAdmin, async (req, res) => {
     const { password } = req.body;
     try {
         const user = await User.findById(req.params.id);
@@ -972,8 +996,8 @@ app.post('/api/admin/hard-reset', verifyToken, isAdmin, async (req, res) => {
 });
 
 // 2FA Setup
-app.post('/api/auth/2fa/setup', async (req, res) => {
-    const { userId } = req.body;
+app.post('/api/auth/2fa/setup', verifyToken, async (req, res) => {
+    const userId = req.userId;
     try {
         const user = await User.findById(userId);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
@@ -994,8 +1018,8 @@ app.post('/api/auth/2fa/setup', async (req, res) => {
 });
 
 // 2FA Verify & Enable
-app.post('/api/auth/2fa/verify', async (req, res) => {
-    const { userId, token } = req.body;
+app.post('/api/auth/2fa/verify', verifyToken, async (req, res) => {
+    const { token } = req.body; const userId = req.userId;
     try {
         const user = await User.findById(userId);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
@@ -1031,8 +1055,8 @@ app.post('/api/auth/2fa/verify', async (req, res) => {
 });
 
 // 2FA Disable
-app.post('/api/auth/2fa/disable', async (req, res) => {
-    const { userId, password } = req.body;
+app.post('/api/auth/2fa/disable', verifyToken, async (req, res) => {
+    const { password } = req.body; const userId = req.userId;
     try {
         const user = await User.findById(userId);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
@@ -1142,7 +1166,7 @@ app.get('/api/stats', async (req, res) => {
     }
 });
 
-app.get('/api/users/:id/stats', async (req, res) => {
+app.get('/api/users/:id/stats', verifyToken, requireSelfOrAdmin, async (req, res) => {
     try {
         const userId = req.params.id;
         const ordersCount = await Order.countDocuments({ userId });
@@ -1194,50 +1218,147 @@ app.get('/api/products/:id', async (req, res) => {
     }
 });
 
-// Create product (admin only)
-app.post('/api/products', async (req, res) => {
-    try {
-        const product = await Product.create(req.body);
-        res.json(product);
-    } catch (error) {
-        res.status(500).json({ message: "Errore creazione prodotto" });
+// ============ ADMIN PRODOTTI + SYNC STRIPE ============
+// Prodotti Stripe gia esistenti per gli id storici dello shop: modificarli
+// in admin aggiorna QUEL prodotto Stripe, non ne crea un duplicato.
+const KNOWN_STRIPE_PRODUCT_IDS = {
+    'bot-discord': 'prod_TxJLgG8u6gOXVl', 'server-minecraft': 'prod_TxJZgPPMJHhD2E',
+    'creazione-sito-web': 'prod_TxKASZ3SqSvFOG', 'modernizzazione-sito': 'prod_TxKLQMN3iuKucA',
+    'sitoweb-minecraft-rp': 'prod_TxYg8spO4vwmVI', 'bot-telegram': 'prod_TxYlqDUAbTUuGd',
+    'bot-minecraft': 'prod_TxYqpHY3ojlH2k', 'setup-database': 'prod_TxYuKUIUEGCAXH',
+    'setup-discord-server': 'prod_TxYxrsqhhJo0lj', 'setup-vps': 'prod_TxYzCoXk6w2cRG',
+    'setup-web-server': 'prod_TxZ0ryWZ8wBljO', 'setup-minecraft-server': 'prod_TxZ3WeqEVB7ckO',
+    'server-discord': 'prod_TxZ7CKfYILe668',
+    'consulenza-sviluppo': 'prod_VmTG2WY7SYUDQQ', 'consulenza-infra': 'prod_VmTGYD40JtJo4t',
+    'consulenza-gaming': 'prod_VmTGsp4Ty7j3ZQ'
+};
+const slugifyProduct = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+const formatEuro = (v) => '€' + (Number.isInteger(v) ? String(v) : Number(v).toFixed(2).replace('.', ','));
+function sanitizeProductInput(body, existing) {
+    const type = ['product', 'hourly', 'subscription'].includes(body.type) ? body.type : (existing?.type || 'product');
+    const priceValue = Number(body.priceValue);
+    const categoryLabel = String(body.categoryLabel || body.category || existing?.categoryLabel || '').trim();
+    const category = slugifyProduct(body.category || categoryLabel || existing?.category || 'servizi');
+    let features = body.features;
+    if (typeof features === 'string') features = features.split('\n').map(s => s.trim()).filter(Boolean);
+    if (!Array.isArray(features)) features = existing?.features || [];
+    const unitLabel = type === 'hourly' ? (String(body.unitLabel || 'ora').trim() || 'ora') : '';
+    const price = String(body.price || '').trim() || (type === 'hourly' ? `${formatEuro(priceValue)}/${unitLabel}` : type === 'subscription' ? `${formatEuro(priceValue)}/mese` : `Da ${formatEuro(priceValue)}`);
+    return {
+        title: String(body.title || '').trim(),
+        description: String(body.description || '').trim(),
+        category, categoryLabel: categoryLabel || category,
+        price, priceValue, type, unitLabel,
+        image: String(body.image || '').trim(),
+        features: features.map(s => String(s).trim()).filter(Boolean).slice(0, 20),
+        isActive: body.isActive !== undefined ? !!body.isActive : (existing ? existing.isActive : true),
+        updatedAt: new Date()
+    };
+}
+async function syncProductToStripe(product) {
+    const key = process.env.STRIPE_SECRET_KEY;
+    if (!key || key.includes('placeholder')) return { skipped: true, reason: 'STRIPE_SECRET_KEY non configurata' };
+    const stripe = new (require('stripe'))(key);
+    const payload = {
+        name: product.title,
+        description: product.description || undefined,
+        active: !!product.isActive,
+        metadata: { siteProductId: product.id, category: product.category, type: product.type || 'product' },
+        ...(product.image && /^https?:\/\//.test(product.image) ? { images: [product.image] } : {}),
+        ...(product.type === 'hourly' ? { unit_label: product.unitLabel || 'ora' } : {})
+    };
+    let stripeProductId = product.stripeProductId || KNOWN_STRIPE_PRODUCT_IDS[product.id] || '';
+    if (stripeProductId) {
+        try { await stripe.products.update(stripeProductId, payload); }
+        catch (e) { if (e.code === 'resource_missing') stripeProductId = ''; else throw e; }
     }
-});
-
-// Update product (admin only)
-app.put('/api/products/:id', async (req, res) => {
-    try {
-        const product = await Product.findOneAndUpdate(
-            { id: req.params.id },
-            req.body,
-            { new: true }
-        );
-        if (!product) {
-            return res.status(404).json({ message: "Prodotto non trovato" });
+    if (!stripeProductId) {
+        const created = await stripe.products.create(payload);
+        stripeProductId = created.id;
+    }
+    product.stripeProductId = stripeProductId;
+    if (!product.isActive) { await product.save(); return { stripeProductId, stripePriceId: product.stripePriceId || '', archived: true }; }
+    // Prezzo Stripe immutabile: riusa un Price attivo identico, altrimenti
+    // ne crea uno nuovo e disattiva il vecchio.
+    const unitAmount = Math.round(Number(product.priceValue) * 100);
+    const recurring = product.type === 'subscription' ? { interval: 'month' } : undefined;
+    const matches = (pr) => pr && pr.active && pr.unit_amount === unitAmount && pr.currency === 'eur' &&
+        ((pr.recurring?.interval || null) === (recurring?.interval || null));
+    let price = null;
+    if (product.stripePriceId) {
+        try { const old = await stripe.prices.retrieve(product.stripePriceId); if (matches(old)) price = old; } catch (e) { /* ricrea sotto */ }
+    }
+    if (!price) {
+        const list = await stripe.prices.list({ product: stripeProductId, active: true, limit: 100 });
+        price = list.data.find(matches) || null;
+    }
+    if (!price) {
+        price = await stripe.prices.create({ product: stripeProductId, currency: 'eur', unit_amount: unitAmount, ...(recurring ? { recurring } : {}) });
+        if (product.stripePriceId && product.stripePriceId !== price.id) {
+            try { await stripe.prices.update(product.stripePriceId, { active: false }); } catch (e) { console.warn('Vecchio Price Stripe non disattivato:', e.message); }
         }
-        res.json(product);
-    } catch (error) {
-        res.status(500).json({ message: "Errore aggiornamento prodotto" });
     }
-});
-
-// Delete product (admin only)
-app.delete('/api/products/:id', async (req, res) => {
+    product.stripePriceId = price.id;
+    try { await stripe.products.update(stripeProductId, { default_price: price.id }); } catch (e) { console.warn('default_price Stripe:', e.message); }
+    await product.save();
+    return { stripeProductId, stripePriceId: price.id };
+}
+async function saveProductWithStripe(res, product, status = 200) {
     try {
-        const product = await Product.findOneAndDelete({ id: req.params.id });
-        if (!product) {
-            return res.status(404).json({ message: "Prodotto non trovato" });
-        }
-        res.json({ message: "Prodotto eliminato" });
+        const stripe = await syncProductToStripe(product);
+        return res.status(status).json({ product, stripe });
     } catch (error) {
-        res.status(500).json({ message: "Errore eliminazione prodotto" });
+        console.error('Sync Stripe prodotto:', error.message);
+        // Il prodotto resta salvato sul sito; l'admin vede l'errore e puo risalvare.
+        return res.status(status).json({ product, stripeError: 'Prodotto salvato sul sito, ma sync Stripe fallita: ' + error.message });
     }
-});
+}
+const adminListProducts = async (req, res) => {
+    try { res.json(await Product.find().sort({ category: 1, priceValue: 1 })); }
+    catch (e) { res.status(500).json({ message: 'Errore caricamento prodotti' }); }
+};
+const adminCreateProduct = async (req, res) => {
+    try {
+        const data = sanitizeProductInput(req.body || {});
+        const id = slugifyProduct(req.body?.id || data.title);
+        if (!id || !data.title || !data.description || !(data.priceValue >= 0)) return res.status(400).json({ message: 'Nome, descrizione e prezzo validi sono obbligatori' });
+        if (await Product.findOne({ id })) return res.status(409).json({ message: `Esiste gia un prodotto con id "${id}"` });
+        const product = await Product.create({ id, ...data });
+        return saveProductWithStripe(res, product, 201);
+    } catch (e) { console.error('Create product:', e); return res.status(500).json({ message: 'Errore creazione prodotto: ' + e.message }); }
+};
+const adminUpdateProduct = async (req, res) => {
+    try {
+        const product = await Product.findOne({ id: req.params.id });
+        if (!product) return res.status(404).json({ message: 'Prodotto non trovato' });
+        const data = sanitizeProductInput(req.body || {}, product);
+        if (!data.title || !data.description || !(data.priceValue >= 0)) return res.status(400).json({ message: 'Nome, descrizione e prezzo validi sono obbligatori' });
+        Object.assign(product, data); // id immutabile: ordini/codici esistenti restano validi
+        await product.save();
+        return saveProductWithStripe(res, product);
+    } catch (e) { console.error('Update product:', e); return res.status(500).json({ message: 'Errore aggiornamento prodotto: ' + e.message }); }
+};
+const adminArchiveProduct = async (req, res) => {
+    try {
+        const product = await Product.findOne({ id: req.params.id });
+        if (!product) return res.status(404).json({ message: 'Prodotto non trovato' });
+        product.isActive = false; product.updatedAt = new Date(); await product.save();
+        return saveProductWithStripe(res, product);
+    } catch (e) { return res.status(500).json({ message: 'Errore archiviazione prodotto: ' + e.message }); }
+};
+app.get('/api/admin/products', verifyToken, isAdmin, adminListProducts);
+app.post('/api/admin/products', verifyToken, isAdmin, adminCreateProduct);
+app.put('/api/admin/products/:id', verifyToken, isAdmin, adminUpdateProduct);
+app.delete('/api/admin/products/:id', verifyToken, isAdmin, adminArchiveProduct);
+// Vecchie rotte CRUD: ora protette admin, stesso comportamento (delete = archivia)
+app.post('/api/products', verifyToken, isAdmin, adminCreateProduct);
+app.put('/api/products/:id', verifyToken, isAdmin, adminUpdateProduct);
+app.delete('/api/products/:id', verifyToken, isAdmin, adminArchiveProduct);
 
 // Reset Products (delete all and re-seed)
-app.post('/api/admin/reset-products', async (req, res) => {
+app.post('/api/admin/reset-products', verifyToken, isAdmin, async (req, res) => {
     const { password } = req.body;
-    if (password !== 'Matty47ghigo231747#') {
+    if (!process.env.ADMIN_RESET_PASSWORD || password !== process.env.ADMIN_RESET_PASSWORD) {
         return res.status(401).json({ message: "Password errata" });
     }
 
@@ -1271,7 +1392,7 @@ app.post('/api/admin/reset-products', async (req, res) => {
 });
 
 // Seed products (for initial setup)
-app.post('/api/products/seed', async (req, res) => {
+app.post('/api/products/seed', verifyToken, isAdmin, async (req, res) => {
     try {
         const defaultProducts = [
             // Web Editing

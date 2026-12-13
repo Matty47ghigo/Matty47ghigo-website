@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { Order, User } = require('./db');
+const { Order, User, Product } = require('./db');
 const Stripe = require('stripe');
 const { verifyToken, isAdmin } = require('./authMiddleware');
 
@@ -26,6 +26,33 @@ const defaultCalendlyUrlForOrder = (order) => {
     const hours = Number(item?.options?.ore) || Number(item?.quantity) || 1;
     return CALENDLY_LINKS[Math.min(2, Math.max(1, hours))];
 };
+
+// Prezzi autorevoli dal DB: se l'admin cambia un prezzo, checkout e PayPal
+// usano quello nuovo anche con carrelli vecchi; il client non puo abbassarlo.
+// Prodotti non in DB (fallback storico) restano col prezzo del carrello.
+async function resolveCatalogItems(items) {
+    if (!Array.isArray(items)) return items;
+    const ids = items.map(i => i.productId || i.id || i._id).filter(Boolean);
+    if (!ids.length) return items;
+    let catalog = [];
+    try { catalog = await Product.find({ id: { $in: ids }, isActive: true }); } catch (e) { return items; }
+    const byId = Object.fromEntries(catalog.map(p => [p.id, p]));
+    return items.map(item => {
+        const p = byId[item.productId || item.id || item._id];
+        if (!p) return item;
+        let price = p.priceValue;
+        const planName = item.options?.plan;
+        if (planName && Array.isArray(p.plans) && p.plans.length) {
+            const plan = p.plans.find(pl => pl.name === planName);
+            const planPrice = plan ? parseFloat(String(plan.price).replace(/[^0-9.,]/g, '').replace(',', '.')) : NaN;
+            if (Number.isFinite(planPrice)) price = planPrice;
+            if (item.options?.billingPeriod === 'year') price = price * 10;
+        } else if ((p.type === 'subscription' || item.isSubscription) && item.options?.billingPeriod === 'year') {
+            price = price * 10;
+        }
+        return { ...item, productId: p.id, name: p.title, price, image: p.image || item.image, stripeProductId: p.stripeProductId || item.stripeId, stripePriceId: p.stripePriceId || undefined };
+    });
+}
 
 // Helper to get or create Stripe customer
 // Finalizza un ordine pagato: conferma al cliente + notifica all'admin.
@@ -145,8 +172,9 @@ router.post('/checkout/create-session', async (req, res) => {
         }
 
 
+        const catalogItems = await resolveCatalogItems(items);
         // Build line items for Stripe
-        const lineItems = items.map(item => ({
+        const lineItems = catalogItems.map(item => ({
             price_data: {
                 currency: 'eur',
                 product_data: {
@@ -167,14 +195,14 @@ router.post('/checkout/create-session', async (req, res) => {
         // Generate order number
         const orderNumber = 'ORD-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substring(2, 6).toUpperCase();
 
-        const subtotal = items.reduce((sum, i) => sum + (i.price * (i.quantity || 1)), 0);
+        const subtotal = catalogItems.reduce((sum, i) => sum + (i.price * (i.quantity || 1)), 0);
         const total = Math.max(0, subtotal - (discountAmount || 0));
 
         // Create pending order in database
         const order = await Order.create({
             orderNumber,
             userId: userId || null,
-            items: items.map(item => ({
+            items: catalogItems.map(item => ({
                 productId: item.productId || item._id,
                 name: item.name,
                 price: item.price,
@@ -366,7 +394,8 @@ router.post('/paypal/create-order', async (req, res) => {
             return res.status(400).json({ error: consultationHoursError });
         }
 
-        const subtotal = items.reduce((sum, i) => sum + (i.price * (i.quantity || 1)), 0);
+        const catalogItems = await resolveCatalogItems(items);
+        const subtotal = catalogItems.reduce((sum, i) => sum + (i.price * (i.quantity || 1)), 0);
         const total = Math.max(0, subtotal - (discountAmount || 0));
 
         // Generate order number
@@ -376,7 +405,7 @@ router.post('/paypal/create-order', async (req, res) => {
         const order = await Order.create({
             orderNumber,
             userId: userId || null,
-            items: items.map(item => ({
+            items: catalogItems.map(item => ({
                 productId: item.productId || item._id,
                 name: item.name,
                 price: item.price,
@@ -607,8 +636,9 @@ router.post('/cart/sync', async (req, res) => {
     try {
         const { items, cartId } = req.body;
 
-        // If user is logged in via header, save cart to user
-        const userId = req.headers['x-user-id'];
+        // Utente solo dal JWT (cookie), mai da header/body
+        let userId = null;
+        try { userId = require('jsonwebtoken').verify(req.cookies?.token, process.env.JWT_SECRET).userId; } catch (e) { userId = null; }
 
         if (userId) {
             // Save pending cart as order draft
@@ -774,12 +804,9 @@ router.post('/orders/create', async (req, res) => {
 });
 
 // Get user orders
-router.get('/orders', async (req, res) => {
+router.get('/orders', verifyToken, async (req, res) => {
     try {
-        const userId = req.headers['x-user-id'];
-        if (!userId) {
-            return res.status(401).json({ message: 'Non autorizzato' });
-        }
+        const userId = req.userId;
 
         const orders = await Order.find({ userId })
             .sort({ createdAt: -1 });
@@ -792,9 +819,9 @@ router.get('/orders', async (req, res) => {
 });
 
 // Get single order
-router.get('/orders/:id', async (req, res) => {
+router.get('/orders/:id', verifyToken, async (req, res) => {
     try {
-        const userId = req.headers['x-user-id'];
+        const userId = req.userId;
         const order = await Order.findById(req.params.id)
             .populate('userId', 'name email');
 
@@ -803,7 +830,7 @@ router.get('/orders/:id', async (req, res) => {
         }
 
         // Check if user owns order or is admin
-        if (order.userId && order.userId._id.toString() !== userId) {
+        if (!order.userId || order.userId._id.toString() !== String(userId)) {
             // Check if user is admin
             const user = await User.findById(userId);
             if (!user || !user.isAdmin) {
@@ -819,15 +846,9 @@ router.get('/orders/:id', async (req, res) => {
 });
 
 // Update order status (admin)
-router.patch('/orders/:id/status', async (req, res) => {
+router.patch('/orders/:id/status', verifyToken, isAdmin, async (req, res) => {
     try {
         const { status } = req.body;
-        const userId = req.headers['x-user-id'];
-
-        const user = await User.findById(userId);
-        if (!user || !user.isAdmin) {
-            return res.status(403).json({ message: 'Solo admin può modificare gli ordini' });
-        }
 
         const order = await Order.findByIdAndUpdate(
             req.params.id,
@@ -847,15 +868,9 @@ router.patch('/orders/:id/status', async (req, res) => {
 // (evento + invitato + link Google Meet) e registrata qui dall'admin.
 // Il link Meet si trova nell'evento Calendly (location.join_url) e
 // nell'email di conferma Calendly; nome/email invitato da /invitees.
-router.patch('/orders/:id/booking', async (req, res) => {
+router.patch('/orders/:id/booking', verifyToken, isAdmin, async (req, res) => {
     try {
         const { calendlyUrl, calendlyEventUri, meetUrl, inviteeName, inviteeEmail, startTime, endTime, status, slotsBooked } = req.body || {};
-        const userId = req.headers['x-user-id'];
-
-        const user = await User.findById(userId);
-        if (!user || !user.isAdmin) {
-            return res.status(403).json({ message: 'Solo admin può modificare gli ordini' });
-        }
 
         const existingOrder = await Order.findById(req.params.id);
         if (!existingOrder) return res.status(404).json({ message: 'Ordine non trovato' });

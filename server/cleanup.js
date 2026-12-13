@@ -4,7 +4,8 @@
 require('dotenv').config();
 const mongoose = require('mongoose');
 
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb+srv://matty47ghigo:Matty47ghigo231747@studios.ionqjua.mongodb.net/';
+const MONGODB_URI = process.env.MONGODB_URI;
+if (!MONGODB_URI) { console.error('MONGODB_URI non impostata: definiscila nelle variabili ambiente.'); process.exit(1); }
 
 async function cleanup() {
     try {

@@ -1872,10 +1872,18 @@ const Home = () => {
                 </Link>
                 <Link
                   to="/terms"
-                  style={{ color: "var(--text-dim)", textDecoration: "none" }}
+                  style={{ color: "var(--text-dim)", textDecoration: "none", marginRight: "1rem" }}
                 >
                   Termini
                 </Link>
+                <a
+                  href="https://matty47ghigo-studios.betteruptime.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: "var(--text-dim)", textDecoration: "none" }}
+                >
+                  Stato servizi
+                </a>
               </div>
             </div>
             <div

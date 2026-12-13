@@ -5,7 +5,8 @@ require('dotenv').config();
 const mongoose = require('mongoose');
 
 // Stringa di connessione MongoDB Atlas
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb+srv://matty47ghigo:Matty47ghigo231747@studios.ionqjua.mongodb.net/';
+const MONGODB_URI = process.env.MONGODB_URI;
+if (!MONGODB_URI) { console.error('MONGODB_URI non impostata: definiscila nelle variabili ambiente.'); process.exit(1); }
 
 // Schema Product inline per evitare problemi di import
 const ProductSchema = new mongoose.Schema({
