@@ -13,6 +13,8 @@ import {
   Layout,
   Settings,
   Github,
+  Instagram,
+  Facebook,
   Cpu,
   Globe,
   Database,
@@ -1150,6 +1152,67 @@ const Home = () => {
                 >
                   {tech}
                 </span>
+              ))}
+            </div>
+
+            <div
+              style={{
+                marginTop: "2rem",
+                display: "flex",
+                gap: "0.75rem",
+                flexWrap: "wrap",
+              }}
+            >
+              {[
+                {
+                  name: "Instagram",
+                  href: "https://www.instagram.com/matty47ghigo",
+                  icon: <Instagram size={18} />,
+                },
+                {
+                  name: "Facebook",
+                  href: "https://www.facebook.com/profile.php?id=61597322199167",
+                  icon: <Facebook size={18} />,
+                },
+                {
+                  name: "TikTok",
+                  href: "https://www.tiktok.com/@matty47ghigo",
+                  icon: (
+                    <svg
+                      width="18"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z" />
+                    </svg>
+                  ),
+                },
+              ].map((social) => (
+                <a
+                  key={social.name}
+                  href={social.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`${social.name} di Matty47ghigo Studios`}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "0.5rem",
+                    padding: "0.65rem 1rem",
+                    background: "rgba(255,255,255,0.03)",
+                    border: "1px solid var(--border-subtle)",
+                    borderRadius: "50px",
+                    fontSize: "0.85rem",
+                    fontWeight: 600,
+                    color: "var(--text-dim)",
+                    textDecoration: "none",
+                  }}
+                >
+                  {social.icon}
+                  {social.name}
+                </a>
               ))}
             </div>
           </motion.div>
