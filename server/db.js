@@ -176,6 +176,15 @@ const ProductSchema = new mongoose.Schema({
     updatedAt: { type: Date, default: Date.now }
 });
 
+const CategorySchema = new mongoose.Schema({
+    id: { type: String, required: true, unique: true },
+    label: { type: String, required: true },
+    isActive: { type: Boolean, default: true },
+    sortOrder: { type: Number, default: 100 },
+    createdAt: { type: Date, default: Date.now },
+    updatedAt: { type: Date, default: Date.now }
+});
+
 const NewsletterSchema = new mongoose.Schema({
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     isVerified: { type: Boolean, default: false },
@@ -208,6 +217,7 @@ const Order = mongoose.model('Order', OrderSchema);
 const Stats = mongoose.model('Stats', StatsSchema);
 const AdminConfig = mongoose.model('AdminConfig', AdminConfigSchema);
 const Product = mongoose.model('Product', ProductSchema);
+const Category = mongoose.model('Category', CategorySchema);
 const Newsletter = mongoose.model('Newsletter', NewsletterSchema);
 const NewsletterPost = mongoose.model('NewsletterPost', NewsletterPostSchema);
 
@@ -283,6 +293,7 @@ module.exports = {
     Stats,
     AdminConfig,
     Product,
+    Category,
     Newsletter,
     NewsletterPost,
     getAdminStatus,

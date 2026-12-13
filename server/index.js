@@ -6,7 +6,7 @@ const axios = require('axios');
 const crypto = require('crypto');
 const cookieParser = require('cookie-parser');
 const { OAuth2Client } = require('google-auth-library');
-const { User, Ticket, Order, Stats, AdminConfig, Product, getAdminStatus, incrementVisitors } = require('./db');
+const { User, Ticket, Order, Stats, AdminConfig, Product, Category, getAdminStatus, incrementVisitors } = require('./db');
 const { sendVerificationEmail, sendTicketClosedEmail, sendAdminNotification, send2FACodeEmail } = require('./email');
 const shopRoutes = require('./shopRoutes');
 const newsletterRoutes = require('./newsletterRoutes');
@@ -1303,7 +1303,17 @@ async function syncProductToStripe(product) {
     await product.save();
     return { stripeProductId, stripePriceId: price.id };
 }
+async function ensureCategory(product) {
+    try {
+        await Category.findOneAndUpdate(
+            { id: product.category },
+            { id: product.category, label: product.categoryLabel || product.category, isActive: true, updatedAt: new Date() },
+            { upsert: true, new: true }
+        );
+    } catch (e) { console.warn('Categoria non salvata:', e.message); }
+}
 async function saveProductWithStripe(res, product, status = 200) {
+    await ensureCategory(product);
     try {
         const stripe = await syncProductToStripe(product);
         return res.status(status).json({ product, stripe });
@@ -1338,22 +1348,186 @@ const adminUpdateProduct = async (req, res) => {
         return saveProductWithStripe(res, product);
     } catch (e) { console.error('Update product:', e); return res.status(500).json({ message: 'Errore aggiornamento prodotto: ' + e.message }); }
 };
-const adminArchiveProduct = async (req, res) => {
+// --- Categorie / sezioni shop ---
+const BASE_CATEGORIES = [
+    { id: 'web-editing', label: 'Web Editing', sortOrder: 10 },
+    { id: 'bot', label: 'Bot', sortOrder: 20 },
+    { id: 'settaggi', label: 'Settaggi', sortOrder: 30 },
+    { id: 'server', label: 'Server', sortOrder: 40 },
+    { id: 'consulenze', label: 'Consulenze Tecniche', sortOrder: 50 }
+];
+async function mergedCategories(includeArchived = false) {
+    const map = new Map(BASE_CATEGORIES.map(c => [c.id, { ...c, isActive: true, productCount: 0 }]));
+    try {
+        const stored = await Category.find().sort({ sortOrder: 1, label: 1 });
+        stored.forEach(c => map.set(c.id, { id: c.id, label: c.label, isActive: c.isActive !== false, sortOrder: c.sortOrder ?? 100, productCount: 0 }));
+    } catch (e) { console.warn('Categorie DB:', e.message); }
+    const products = await Product.find().select('category categoryLabel isActive');
+    products.forEach(p => {
+        if (!p.category) return;
+        if (!map.has(p.category)) map.set(p.category, { id: p.category, label: p.categoryLabel || p.category, isActive: true, sortOrder: 100, productCount: 0 });
+        if (p.isActive !== false) map.get(p.category).productCount += 1;
+    });
+    return [...map.values()]
+        .filter(c => includeArchived || c.isActive !== false)
+        .sort((a, b) => (a.sortOrder - b.sortOrder) || a.label.localeCompare(b.label));
+}
+app.get('/api/categories', async (req, res) => {
+    try { res.json(await mergedCategories(false)); }
+    catch (e) { res.status(500).json({ message: 'Errore caricamento categorie' }); }
+});
+const adminListCategories = async (req, res) => {
+    try { res.json(await mergedCategories(true)); }
+    catch (e) { res.status(500).json({ message: 'Errore caricamento categorie: ' + e.message }); }
+};
+const adminCreateCategory = async (req, res) => {
+    try {
+        const label = String(req.body?.label || req.body?.name || '').trim();
+        const id = slugifyProduct(req.body?.id || label);
+        if (!label || !id) return res.status(400).json({ message: 'Nome categoria obbligatorio' });
+        const existing = (await mergedCategories(true)).find(c => c.id === id);
+        if (existing && existing.isActive !== false) return res.status(409).json({ message: `La categoria "${existing.label}" esiste gia` });
+        const category = await Category.findOneAndUpdate(
+            { id }, { id, label, isActive: true, sortOrder: Number(req.body?.sortOrder) || 100, updatedAt: new Date() },
+            { upsert: true, new: true }
+        );
+        return res.status(201).json({ category, message: `Categoria "${label}" creata: ora puoi crearci dentro nuovi prodotti.` });
+    } catch (e) { return res.status(500).json({ message: 'Errore creazione categoria: ' + e.message }); }
+};
+const adminUpdateCategory = async (req, res) => {
+    try {
+        const id = slugifyProduct(req.params.id);
+        const label = String(req.body?.label || req.body?.name || '').trim();
+        if (!label) return res.status(400).json({ message: 'Nuovo nome categoria obbligatorio' });
+        // id immutabile: i prodotti assegnati restano collegati, cambia solo il nome mostrato.
+        const category = await Category.findOneAndUpdate(
+            { id }, { id, label, isActive: req.body?.isActive !== undefined ? !!req.body.isActive : true, updatedAt: new Date() },
+            { upsert: true, new: true }
+        );
+        await Product.updateMany({ category: id }, { categoryLabel: label, updatedAt: new Date() });
+        return res.json({ category, message: `Categoria rinominata in "${label}".` });
+    } catch (e) { return res.status(500).json({ message: 'Errore rinomina categoria: ' + e.message }); }
+};
+const adminArchiveCategory = async (req, res) => {
+    try {
+        const id = slugifyProduct(req.params.id);
+        const activeProducts = await Product.countDocuments({ category: id, isActive: true });
+        if (activeProducts > 0) return res.status(400).json({ message: `Non posso archiviare la categoria: contiene ${activeProducts} prodotti attivi. Spostali in un'altra categoria o archiviali prima.` });
+        const current = (await mergedCategories(true)).find(c => c.id === id);
+        if (!current) return res.status(404).json({ message: 'Categoria non trovata' });
+        const category = await Category.findOneAndUpdate(
+            { id }, { id, label: current.label, isActive: false, sortOrder: current.sortOrder ?? 100, updatedAt: new Date() },
+            { upsert: true, new: true }
+        );
+        return res.json({ category, message: `Categoria "${current.label}" archiviata.` });
+    } catch (e) { return res.status(500).json({ message: 'Errore archiviazione categoria: ' + e.message }); }
+};
+
+// --- Eliminazione vs archiviazione prodotto ---
+// Regola: mai acquistato = eliminato dal sito e da Stripe se Stripe lo
+// consente; acquistato almeno una volta = solo archiviato (active=false),
+// ordini storici intatti. Stripe API: un Product con Price associati NON
+// e cancellabile via API e i Price non sono cancellabili via API, quindi
+// in quel caso archiviamo prezzi+prodotto Stripe e rimuoviamo dal sito,
+// dicendolo chiaramente (cancellazione definitiva possibile solo da
+// Dashboard Stripe eliminando prima i Price mai usati).
+function getStripeClient() {
+    const key = process.env.STRIPE_SECRET_KEY;
+    if (!key || key.includes('placeholder')) return null;
+    return new (require('stripe'))(key);
+}
+async function productWasPurchased(product, stripe, stripeProductId) {
+    // 1) Ordini sito completati/in lavorazione (pending/cancelled = non acquistato)
+    const dbCount = await Order.countDocuments({
+        status: { $in: ['completed', 'processing'] },
+        'items.productId': product.id
+    });
+    if (dbCount > 0) return { purchased: true, source: 'ordini sito', count: dbCount };
+    if (!stripe || !stripeProductId) return { purchased: false };
+    // 2) Stripe: abbonamenti, checkout pagati, fatture pagate con questo prodotto/prezzo
+    const priceIds = new Set([product.stripePriceId].filter(Boolean));
+    try {
+        const prices = await stripe.prices.list({ product: stripeProductId, limit: 100 });
+        prices.data.forEach(p => priceIds.add(p.id));
+    } catch (e) { if (e.code === 'resource_missing') return { purchased: false, stripeMissing: true }; throw e; }
+    const lineMatches = (line) => {
+        const price = line?.price || line?.pricing?.price_details?.price || line?.price_details?.price;
+        const priceId = typeof price === 'string' ? price : price?.id;
+        const prod = typeof price === 'object' ? price?.product : null;
+        const prodId = typeof prod === 'string' ? prod : prod?.id;
+        return (priceId && priceIds.has(priceId)) || prodId === stripeProductId;
+    };
+    const subs = await stripe.subscriptions.list({ status: 'all', limit: 100 });
+    if (subs.data.some(s => (s.items?.data || []).some(lineMatches))) return { purchased: true, source: 'abbonamenti Stripe' };
+    const sessions = await stripe.checkout.sessions.list({ limit: 100, expand: ['data.line_items'] });
+    if (sessions.data.some(s => s.payment_status === 'paid' && (s.line_items?.data || []).some(lineMatches))) return { purchased: true, source: 'checkout Stripe pagati' };
+    const invoices = await stripe.invoices.list({ status: 'paid', limit: 100 });
+    if (invoices.data.some(inv => (inv.lines?.data || []).some(lineMatches))) return { purchased: true, source: 'fatture Stripe pagate' };
+    return { purchased: false };
+}
+async function archiveStripeProductAndPrices(stripe, stripeProductId) {
+    const prices = await stripe.prices.list({ product: stripeProductId, limit: 100 });
+    for (const price of prices.data) {
+        if (price.active) { try { await stripe.prices.update(price.id, { active: false }); } catch (e) { console.warn('Price Stripe non archiviato:', e.message); } }
+    }
+    await stripe.products.update(stripeProductId, { active: false });
+}
+const adminDeleteOrArchiveProduct = async (req, res) => {
     try {
         const product = await Product.findOne({ id: req.params.id });
         if (!product) return res.status(404).json({ message: 'Prodotto non trovato' });
-        product.isActive = false; product.updatedAt = new Date(); await product.save();
-        return saveProductWithStripe(res, product);
-    } catch (e) { return res.status(500).json({ message: 'Errore archiviazione prodotto: ' + e.message }); }
+        const stripe = getStripeClient();
+        const stripeProductId = product.stripeProductId || KNOWN_STRIPE_PRODUCT_IDS[product.id] || '';
+        let check;
+        try {
+            check = await productWasPurchased(product, stripe, stripeProductId);
+        } catch (e) {
+            // Fail-safe: se non posso verificare gli acquisti, NON elimino.
+            product.isActive = false; product.updatedAt = new Date(); await product.save();
+            if (stripe && stripeProductId) { try { await archiveStripeProductAndPrices(stripe, stripeProductId); } catch (_) {} }
+            return res.json({ action: 'archived', purchased: null, product, message: `"${product.title}" archiviato (non eliminato): non sono riuscito a verificare gli acquisti su Stripe (${e.message}).` });
+        }
+        if (check.purchased) {
+            product.isActive = false; product.updatedAt = new Date(); await product.save();
+            let stripeNote = '';
+            if (stripe && stripeProductId && !check.stripeMissing) {
+                try { await archiveStripeProductAndPrices(stripe, stripeProductId); }
+                catch (e) { stripeNote = ` Attenzione: archiviazione Stripe fallita: ${e.message}`; }
+            }
+            return res.json({ action: 'archived', purchased: true, product, message: `"${product.title}" archiviato perche e stato acquistato (${check.source}): nascosto dallo shop, disattivato su Stripe, ordini storici intatti.${stripeNote}` });
+        }
+        // Mai acquistato: elimina davvero dove possibile.
+        let stripeDeleted = false, stripeArchivedOnly = false, stripeNote = '';
+        if (stripe && stripeProductId && !check.stripeMissing) {
+            try {
+                await archiveStripeProductAndPrices(stripe, stripeProductId);
+                await stripe.products.del(stripeProductId);
+                stripeDeleted = true;
+            } catch (e) {
+                if (e.code === 'resource_missing') stripeDeleted = true;
+                else { stripeArchivedOnly = true; stripeNote = e.message; }
+            }
+        }
+        await Product.deleteOne({ id: product.id });
+        if (stripeDeleted || !stripeProductId) {
+            return res.json({ action: 'deleted', purchased: false, stripeDeleted: !!stripeProductId, message: `"${product.title}" eliminato dal sito${stripeProductId ? ' e da Stripe' : ''}: non era mai stato acquistato.` });
+        }
+        return res.json({ action: 'deleted_site_stripe_archived', purchased: false, stripeDeleted: false, message: `"${product.title}" eliminato dal sito: non era mai stato acquistato. Su Stripe e archiviato ma non cancellabile via API perche ha prezzi associati (limite Stripe: i Price si cancellano solo dalla Dashboard). Dettaglio: ${stripeNote}` });
+    } catch (e) { return res.status(500).json({ message: 'Errore eliminazione/archiviazione prodotto: ' + e.message }); }
 };
+const adminArchiveProduct = adminDeleteOrArchiveProduct;
 app.get('/api/admin/products', verifyToken, isAdmin, adminListProducts);
 app.post('/api/admin/products', verifyToken, isAdmin, adminCreateProduct);
 app.put('/api/admin/products/:id', verifyToken, isAdmin, adminUpdateProduct);
-app.delete('/api/admin/products/:id', verifyToken, isAdmin, adminArchiveProduct);
-// Vecchie rotte CRUD: ora protette admin, stesso comportamento (delete = archivia)
+app.delete('/api/admin/products/:id', verifyToken, isAdmin, adminDeleteOrArchiveProduct);
+app.get('/api/admin/categories', verifyToken, isAdmin, adminListCategories);
+app.post('/api/admin/categories', verifyToken, isAdmin, adminCreateCategory);
+app.put('/api/admin/categories/:id', verifyToken, isAdmin, adminUpdateCategory);
+app.delete('/api/admin/categories/:id', verifyToken, isAdmin, adminArchiveCategory);
+// Vecchie rotte CRUD: ora protette admin, stesso comportamento
 app.post('/api/products', verifyToken, isAdmin, adminCreateProduct);
 app.put('/api/products/:id', verifyToken, isAdmin, adminUpdateProduct);
-app.delete('/api/products/:id', verifyToken, isAdmin, adminArchiveProduct);
+app.delete('/api/products/:id', verifyToken, isAdmin, adminDeleteOrArchiveProduct);
 
 // Reset Products (delete all and re-seed)
 app.post('/api/admin/reset-products', verifyToken, isAdmin, async (req, res) => {

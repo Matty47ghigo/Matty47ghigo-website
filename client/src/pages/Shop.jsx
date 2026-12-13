@@ -280,9 +280,12 @@ const Shop = () => {
                     plans: base.plans || (p.plans?.length ? p.plans.map(pl => ({ name: pl.name, slots: pl.slots, price: parseFloat(String(pl.price).replace(/[^0-9.,]/g, '').replace(',', '.')) || p.priceValue })) : undefined),
                 };
                 (merged[p.category] = merged[p.category] || []).push(mapped);
-                if (!cats.find(c => c.id === p.category)) cats.push({ id: p.category, name: p.categoryLabel || p.category, icon: <Globe size={24} />, color: '#00e5ff' });
+                const existingCat = cats.find(c => c.id === p.category);
+                if (!existingCat) cats.push({ id: p.category, name: p.categoryLabel || p.category, icon: <Globe size={24} />, color: '#00e5ff' });
+                else if (p.categoryLabel) existingCat.name = p.categoryLabel; // rinomina categoria da admin
             });
-            setProducts(merged); setCategories(cats);
+            // Nuove categorie create in admin compaiono da sole appena hanno prodotti
+            setProducts(merged); setCategories(cats.filter(c => merged[c.id]?.length));
         }).catch(() => { /* resta il fallback */ });
     }, []);
 

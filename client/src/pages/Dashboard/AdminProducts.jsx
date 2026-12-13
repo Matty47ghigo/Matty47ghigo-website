@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { Package, Plus, Pencil, Archive, RefreshCw, X, Check } from "lucide-react";
+import { Package, Plus, Pencil, Archive, RefreshCw, X, Check, Trash2, FolderPlus } from "lucide-react";
 import api from "../../utils/api";
 
 const KNOWN_CATEGORIES = [
@@ -30,12 +30,20 @@ const AdminProducts = () => {
   const [form, setForm] = useState(emptyForm);
   const [message, setMessage] = useState({ type: "", text: "" });
   const [filter, setFilter] = useState("all");
+  const [serverCategories, setServerCategories] = useState([]);
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [renamingCategory, setRenamingCategory] = useState(null);
+  const [renameCategoryName, setRenameCategoryName] = useState("");
 
   const fetchProducts = async () => {
     setLoading(true);
     try {
-      const res = await api.get("/api/admin/products");
+      const [res, catRes] = await Promise.all([
+        api.get("/api/admin/products"),
+        api.get("/api/admin/categories").catch(() => ({ data: [] })),
+      ]);
       setProducts(Array.isArray(res.data) ? res.data : []);
+      setServerCategories(Array.isArray(catRes.data) ? catRes.data : []);
     } catch (e) {
       setMessage({ type: "error", text: "Errore caricamento prodotti: " + (e.response?.data?.message || e.message) });
     } finally { setLoading(false); }
@@ -43,10 +51,12 @@ const AdminProducts = () => {
   useEffect(() => { fetchProducts(); }, []);
 
   const categories = useMemo(() => {
-    const map = new Map(KNOWN_CATEGORIES.map(c => [c.id, c.label]));
-    products.forEach(p => { if (p.category && !map.has(p.category)) map.set(p.category, p.categoryLabel || p.category); });
-    return [...map.entries()].map(([id, label]) => ({ id, label }));
-  }, [products]);
+    const map = new Map(KNOWN_CATEGORIES.map(c => [c.id, { id: c.id, label: c.label, isActive: true, productCount: 0 }]));
+    serverCategories.forEach(c => map.set(c.id, c));
+    products.forEach(p => { if (p.category && !map.has(p.category)) map.set(p.category, { id: p.category, label: p.categoryLabel || p.category, isActive: true, productCount: 0 }); });
+    return [...map.values()];
+  }, [products, serverCategories]);
+  const activeCategories = categories.filter(c => c.isActive !== false);
 
   const visible = filter === "all" ? products : products.filter(p => p.category === filter);
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
@@ -95,10 +105,43 @@ const AdminProducts = () => {
   };
 
   const archive = async (p) => {
-    if (!confirm(`Archiviare "${p.title}"? Sparisce dallo shop e viene disattivato su Stripe. Gli ordini vecchi restano.`)) return;
+    if (!confirm(`Eliminare "${p.title}"?\n\nSe NON e mai stato acquistato: viene eliminato dal sito e da Stripe (se Stripe lo consente).\nSe e stato acquistato almeno una volta: viene solo archiviato, ordini storici intatti.`)) return;
     try {
       const res = await api.delete(`/api/admin/products/${p.id}`);
-      setMessage({ type: res.data?.stripeError ? "error" : "success", text: res.data?.stripeError || `"${p.title}" archiviato.` });
+      setMessage({ type: "success", text: res.data?.message || `"${p.title}" rimosso.` });
+      await fetchProducts();
+    } catch (err) { setMessage({ type: "error", text: err.response?.data?.message || err.message }); }
+  };
+
+  const createCategory = async () => {
+    const label = newCategoryName.trim();
+    if (!label) return;
+    try {
+      const res = await api.post("/api/admin/categories", { label });
+      setMessage({ type: "success", text: res.data?.message || `Categoria "${label}" creata.` });
+      setNewCategoryName("");
+      await fetchProducts();
+      // Apre subito il form nuovo prodotto gia dentro la categoria creata
+      const created = res.data?.category;
+      if (created?.id) { setForm({ ...emptyForm, category: created.id, categoryLabel: created.label }); setEditing("new"); }
+    } catch (err) { setMessage({ type: "error", text: err.response?.data?.message || err.message }); }
+  };
+  const renameCategory = async (c) => {
+    const label = renameCategoryName.trim();
+    if (!label) return;
+    try {
+      const res = await api.put(`/api/admin/categories/${c.id}`, { label });
+      setMessage({ type: "success", text: res.data?.message || "Categoria rinominata." });
+      setRenamingCategory(null);
+      await fetchProducts();
+    } catch (err) { setMessage({ type: "error", text: err.response?.data?.message || err.message }); }
+  };
+  const archiveCategory = async (c) => {
+    if (!confirm(`Archiviare la categoria "${c.label}"? I prodotti attivi dentro vanno prima spostati o archiviati.`)) return;
+    try {
+      const res = await api.delete(`/api/admin/categories/${c.id}`);
+      setMessage({ type: "success", text: res.data?.message || "Categoria archiviata." });
+      if (filter === c.id) setFilter("all");
       await fetchProducts();
     } catch (err) { setMessage({ type: "error", text: err.response?.data?.message || err.message }); }
   };
@@ -111,7 +154,7 @@ const AdminProducts = () => {
             <h2 className="text-3xl font-bold mb-2" style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
               <Package size={28} /> Prodotti Shop
             </h2>
-            <p className="text-muted text-sm">Crea e modifica prodotti, sezioni e prezzi. Al salvataggio si crea/aggiorna automaticamente il prodotto su Stripe.</p>
+            <p className="text-muted text-sm">Crea categorie/sezioni (es. Siti Web) e dentro creaci nuovi prodotti. Al salvataggio si crea/aggiorna automaticamente il prodotto su Stripe. Eliminazione: mai acquistato = eliminato, acquistato = archiviato.</p>
           </div>
           <div style={{ display: "flex", gap: "0.75rem" }}>
             <button className="btn-primary" onClick={fetchProducts} style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}><RefreshCw size={16} /> Aggiorna</button>
@@ -125,9 +168,38 @@ const AdminProducts = () => {
           </div>
         )}
 
+        <div className="card" style={{ margin: "1.5rem 0" }}>
+          <h3 style={{ fontWeight: 800, marginBottom: "0.75rem", display: "flex", gap: "0.5rem", alignItems: "center" }}><FolderPlus size={18} /> Categorie / sezioni del sito</h3>
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "1rem" }}>
+            <input style={{ ...inputStyle, maxWidth: "320px" }} value={newCategoryName} onChange={e => setNewCategoryName(e.target.value)} placeholder="Nuova categoria, es. Siti Web" />
+            <button className="btn-primary" onClick={createCategory} style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}><Plus size={14} /> Crea categoria</button>
+          </div>
+          <div style={{ display: "grid", gap: "0.5rem" }}>
+            {categories.map(c => (
+              <div key={c.id} style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap", opacity: c.isActive === false ? 0.5 : 1 }}>
+                <strong>{c.label}</strong>
+                <span className="text-muted text-sm">({c.productCount ?? products.filter(p => p.category === c.id && p.isActive !== false).length} prodotti attivi{c.isActive === false ? " · ARCHIVIATA" : ""})</span>
+                {renamingCategory === c.id ? (
+                  <>
+                    <input style={{ ...inputStyle, maxWidth: "240px" }} value={renameCategoryName} onChange={e => setRenameCategoryName(e.target.value)} />
+                    <button className="btn-primary" onClick={() => renameCategory(c)}>Salva nome</button>
+                    <button className="btn-primary" onClick={() => setRenamingCategory(null)} style={{ opacity: 0.6 }}>Annulla</button>
+                  </>
+                ) : (
+                  <>
+                    <button className="btn-primary" onClick={() => { setForm({ ...emptyForm, category: c.id, categoryLabel: c.label }); setEditing("new"); }} style={{ opacity: 0.85 }}>+ Prodotto qui</button>
+                    <button className="btn-primary" onClick={() => { setRenamingCategory(c.id); setRenameCategoryName(c.label); }} style={{ opacity: 0.7 }}>Rinomina</button>
+                    {c.isActive !== false && <button className="btn-primary" onClick={() => archiveCategory(c)} style={{ opacity: 0.7 }}>Archivia categoria</button>}
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+
         <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", margin: "1.5rem 0" }}>
           <button className="btn-primary" onClick={() => setFilter("all")} style={{ opacity: filter === "all" ? 1 : 0.55 }}>Tutte le sezioni</button>
-          {categories.map(c => (
+          {activeCategories.map(c => (
             <button key={c.id} className="btn-primary" onClick={() => setFilter(c.id)} style={{ opacity: filter === c.id ? 1 : 0.55 }}>{c.label}</button>
           ))}
         </div>
@@ -143,7 +215,7 @@ const AdminProducts = () => {
             <div>
               <label style={labelStyle}>Sezione / categoria *</label>
               <select style={inputStyle} value={form.category} onChange={e => set("category", e.target.value)}>
-                {categories.map(c => <option key={c.id} value={c.id} style={{ color: "black" }}>{c.label}</option>)}
+                {activeCategories.map(c => <option key={c.id} value={c.id} style={{ color: "black" }}>{c.label}</option>)}
                 <option value="__new__" style={{ color: "black" }}>+ Nuova sezione…</option>
               </select>
             </div>
@@ -190,9 +262,7 @@ const AdminProducts = () => {
                 </p>
                 <div style={{ display: "flex", gap: "0.5rem", marginTop: "1rem" }}>
                   <button className="btn-primary" onClick={() => openEdit(p)} style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}><Pencil size={14} /> Modifica</button>
-                  {p.isActive !== false && (
-                    <button className="btn-primary" onClick={() => archive(p)} style={{ display: "flex", gap: "0.4rem", alignItems: "center", opacity: 0.75 }}><Archive size={14} /> Archivia</button>
-                  )}
+                  <button className="btn-primary" onClick={() => archive(p)} style={{ display: "flex", gap: "0.4rem", alignItems: "center", opacity: 0.75 }}><Trash2 size={14} /> Elimina / Archivia</button>
                 </div>
               </div>
             ))}
