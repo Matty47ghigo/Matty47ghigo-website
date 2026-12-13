@@ -36,6 +36,8 @@ const AdminProducts = () => {
   const [renameCategoryColor, setRenameCategoryColor] = useState("#3b82f6");
   const [renamingCategory, setRenamingCategory] = useState(null);
   const [renameCategoryName, setRenameCategoryName] = useState("");
+  const [confirmAction, setConfirmAction] = useState(null); // { type: "product"|"category", item }
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
   const fetchProducts = async () => {
     setLoading(true);
@@ -106,14 +108,7 @@ const AdminProducts = () => {
     } finally { setSaving(false); }
   };
 
-  const archive = async (p) => {
-    if (!confirm(`Eliminare "${p.title}"?\n\nSe NON e mai stato acquistato: viene eliminato dal sito e da Stripe (se Stripe lo consente).\nSe e stato acquistato almeno una volta: viene solo archiviato, ordini storici intatti.`)) return;
-    try {
-      const res = await api.delete(`/api/admin/products/${p.id}`);
-      setMessage({ type: "success", text: res.data?.message || `"${p.title}" rimosso.` });
-      await fetchProducts();
-    } catch (err) { setMessage({ type: "error", text: err.response?.data?.message || err.message }); }
-  };
+  const archive = (p) => setConfirmAction({ type: "product", item: p });
 
   const createCategory = async () => {
     const label = newCategoryName.trim();
@@ -138,14 +133,27 @@ const AdminProducts = () => {
       await fetchProducts();
     } catch (err) { setMessage({ type: "error", text: err.response?.data?.message || err.message }); }
   };
-  const archiveCategory = async (c) => {
-    if (!confirm(`Archiviare la categoria "${c.label}"? I prodotti attivi dentro vanno prima spostati o archiviati.`)) return;
+  const archiveCategory = (c) => setConfirmAction({ type: "category", item: c });
+
+  const runConfirmedAction = async () => {
+    if (!confirmAction || confirmBusy) return;
+    const { type, item } = confirmAction;
+    setConfirmBusy(true);
     try {
-      const res = await api.delete(`/api/admin/categories/${c.id}`);
-      setMessage({ type: "success", text: res.data?.message || "Categoria archiviata." });
-      if (filter === c.id) setFilter("all");
+      if (type === "product") {
+        const res = await api.delete(`/api/admin/products/${item.id}`);
+        setMessage({ type: "success", text: res.data?.message || `"${item.title}" rimosso.` });
+      } else {
+        const res = await api.delete(`/api/admin/categories/${item.id}`);
+        setMessage({ type: "success", text: res.data?.message || "Categoria archiviata." });
+        if (filter === item.id) setFilter("all");
+      }
+      setConfirmAction(null);
       await fetchProducts();
-    } catch (err) { setMessage({ type: "error", text: err.response?.data?.message || err.message }); }
+    } catch (err) {
+      setMessage({ type: "error", text: err.response?.data?.message || err.message });
+      setConfirmAction(null);
+    } finally { setConfirmBusy(false); }
   };
 
   return (
@@ -274,6 +282,31 @@ const AdminProducts = () => {
               </div>
             ))}
             {!visible.length && <p className="text-muted">Nessun prodotto in questa sezione.</p>}
+          </div>
+        )}
+
+        {confirmAction && (
+          <div role="dialog" aria-modal="true" aria-label="Conferma eliminazione" onClick={() => !confirmBusy && setConfirmAction(null)}
+            style={{ position: "fixed", inset: 0, zIndex: 9999, background: "rgba(0,0,0,0.75)", display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem" }}>
+            <div className="card" onClick={e => e.stopPropagation()} style={{ maxWidth: "440px", width: "100%", background: "#111827", border: "1px solid rgba(239,68,68,.5)", padding: "1.5rem" }}>
+              <h3 style={{ fontWeight: 800, fontSize: "1.15rem", marginBottom: "0.75rem" }}>
+                {confirmAction.type === "product" ? `Eliminare / archiviare "${confirmAction.item.title}"?` : `Archiviare la categoria "${confirmAction.item.label}"?`}
+              </h3>
+              {confirmAction.type === "product" ? (
+                <div className="text-muted text-sm" style={{ display: "grid", gap: "0.5rem" }}>
+                  <p><strong style={{ color: "#4ade80" }}>Mai acquistato:</strong> viene eliminato dal sito e da Stripe (se Stripe lo consente).</p>
+                  <p><strong style={{ color: "#fbbf24" }}>Acquistato almeno una volta:</strong> viene solo archiviato, sparisce dallo shop, gli ordini storici restano intatti.</p>
+                </div>
+              ) : (
+                <p className="text-muted text-sm">La categoria sparisce dallo shop. I prodotti attivi dentro vanno prima spostati o archiviati, altrimenti l'operazione viene bloccata.</p>
+              )}
+              <div style={{ display: "flex", gap: "0.75rem", marginTop: "1.25rem", flexWrap: "wrap" }}>
+                <button type="button" className="btn-primary" disabled={confirmBusy} onClick={runConfirmedAction} style={{ background: "#dc2626", display: "flex", gap: "0.4rem", alignItems: "center" }}>
+                  <Trash2 size={14} /> {confirmBusy ? "Attendi…" : "Sì, conferma"}
+                </button>
+                <button type="button" className="btn-primary" disabled={confirmBusy} onClick={() => setConfirmAction(null)} style={{ opacity: 0.7 }}>Annulla</button>
+              </div>
+            </div>
           </div>
         )}
       </motion.div>
