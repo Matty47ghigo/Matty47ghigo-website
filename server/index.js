@@ -1198,8 +1198,10 @@ app.get('/api/products', async (req, res) => {
         if (category) {
             filter.category = category;
         }
-        const products = await Product.find(filter).sort({ category: 1, priceValue: 1 });
-        res.json(products);
+        const products = await Product.find(filter).sort({ category: 1, priceValue: 1 }).lean();
+        const cats = await mergedCategories(false).catch(() => []);
+        const colorByCategory = Object.fromEntries(cats.map(c => [c.id, c.color || DEFAULT_BRAND_COLOR]));
+        res.json(products.map(p => ({ ...p, color: sanitizeColor(p.color, ''), categoryColor: colorByCategory[p.category] || DEFAULT_BRAND_COLOR })));
     } catch (error) {
         res.status(500).json({ message: "Errore caricamento prodotti" });
     }
@@ -1233,6 +1235,8 @@ const KNOWN_STRIPE_PRODUCT_IDS = {
     'consulenza-gaming': 'prod_VmTGsp4Ty7j3ZQ'
 };
 const slugifyProduct = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+const DEFAULT_BRAND_COLOR = '#3b82f6';
+const sanitizeColor = (v, fallback = '') => /^#[0-9a-fA-F]{6}$/.test(String(v || '').trim()) ? String(v).trim().toLowerCase() : fallback;
 const formatEuro = (v) => '€' + (Number.isInteger(v) ? String(v) : Number(v).toFixed(2).replace('.', ','));
 function sanitizeProductInput(body, existing) {
     const type = ['product', 'hourly', 'subscription'].includes(body.type) ? body.type : (existing?.type || 'product');
@@ -1250,6 +1254,7 @@ function sanitizeProductInput(body, existing) {
         category, categoryLabel: categoryLabel || category,
         price, priceValue, type, unitLabel,
         image: String(body.image || '').trim(),
+        color: sanitizeColor(body.color, existing?.color || ''),
         features: features.map(s => String(s).trim()).filter(Boolean).slice(0, 20),
         isActive: body.isActive !== undefined ? !!body.isActive : (existing ? existing.isActive : true),
         updatedAt: new Date()
@@ -1259,12 +1264,19 @@ async function syncProductToStripe(product) {
     const key = process.env.STRIPE_SECRET_KEY;
     if (!key || key.includes('placeholder')) return { skipped: true, reason: 'STRIPE_SECRET_KEY non configurata' };
     const stripe = new (require('stripe'))(key);
+    let categoryColor = DEFAULT_BRAND_COLOR;
+    try { const cat = await Category.findOne({ id: product.category }); if (cat) categoryColor = sanitizeColor(cat.color, DEFAULT_BRAND_COLOR); } catch (e) {}
     const payload = {
         name: product.title,
-        description: product.description || undefined,
+        description: product.description || '',
         active: !!product.isActive,
-        metadata: { siteProductId: product.id, category: product.category, type: product.type || 'product' },
-        ...(product.image && /^https?:\/\//.test(product.image) ? { images: [product.image] } : {}),
+        metadata: {
+            siteProductId: product.id, category: product.category,
+            categoryLabel: product.categoryLabel || product.category,
+            color: sanitizeColor(product.color, categoryColor), categoryColor,
+            type: product.type || 'product'
+        },
+        images: product.image && /^https?:\/\//.test(product.image) ? [product.image] : [],
         ...(product.type === 'hourly' ? { unit_label: product.unitLabel || 'ora' } : {})
     };
     let stripeProductId = product.stripeProductId || KNOWN_STRIPE_PRODUCT_IDS[product.id] || '';
@@ -1293,7 +1305,7 @@ async function syncProductToStripe(product) {
         price = list.data.find(matches) || null;
     }
     if (!price) {
-        price = await stripe.prices.create({ product: stripeProductId, currency: 'eur', unit_amount: unitAmount, ...(recurring ? { recurring } : {}) });
+        price = await stripe.prices.create({ product: stripeProductId, currency: 'eur', unit_amount: unitAmount, metadata: { siteProductId: product.id, category: product.category, color: sanitizeColor(product.color, categoryColor) }, ...(recurring ? { recurring } : {}) });
         if (product.stripePriceId && product.stripePriceId !== price.id) {
             try { await stripe.prices.update(product.stripePriceId, { active: false }); } catch (e) { console.warn('Vecchio Price Stripe non disattivato:', e.message); }
         }
@@ -1350,22 +1362,22 @@ const adminUpdateProduct = async (req, res) => {
 };
 // --- Categorie / sezioni shop ---
 const BASE_CATEGORIES = [
-    { id: 'web-editing', label: 'Web Editing', sortOrder: 10 },
-    { id: 'bot', label: 'Bot', sortOrder: 20 },
-    { id: 'settaggi', label: 'Settaggi', sortOrder: 30 },
-    { id: 'server', label: 'Server', sortOrder: 40 },
-    { id: 'consulenze', label: 'Consulenze Tecniche', sortOrder: 50 }
+    { id: 'web-editing', label: 'Web Editing', sortOrder: 10, color: '#00e5ff' },
+    { id: 'bot', label: 'Bot', sortOrder: 20, color: '#7289da' },
+    { id: 'settaggi', label: 'Settaggi', sortOrder: 30, color: '#00ff88' },
+    { id: 'server', label: 'Server', sortOrder: 40, color: '#ff6b35' },
+    { id: 'consulenze', label: 'Consulenze Tecniche', sortOrder: 50, color: '#ffd700' }
 ];
 async function mergedCategories(includeArchived = false) {
     const map = new Map(BASE_CATEGORIES.map(c => [c.id, { ...c, isActive: true, productCount: 0 }]));
     try {
         const stored = await Category.find().sort({ sortOrder: 1, label: 1 });
-        stored.forEach(c => map.set(c.id, { id: c.id, label: c.label, isActive: c.isActive !== false, sortOrder: c.sortOrder ?? 100, productCount: 0 }));
+        stored.forEach(c => map.set(c.id, { id: c.id, label: c.label, color: sanitizeColor(c.color, DEFAULT_BRAND_COLOR), isActive: c.isActive !== false, sortOrder: c.sortOrder ?? 100, productCount: 0 }));
     } catch (e) { console.warn('Categorie DB:', e.message); }
     const products = await Product.find().select('category categoryLabel isActive');
     products.forEach(p => {
         if (!p.category) return;
-        if (!map.has(p.category)) map.set(p.category, { id: p.category, label: p.categoryLabel || p.category, isActive: true, sortOrder: 100, productCount: 0 });
+        if (!map.has(p.category)) map.set(p.category, { id: p.category, label: p.categoryLabel || p.category, color: DEFAULT_BRAND_COLOR, isActive: true, sortOrder: 100, productCount: 0 });
         if (p.isActive !== false) map.get(p.category).productCount += 1;
     });
     return [...map.values()]
@@ -1388,7 +1400,7 @@ const adminCreateCategory = async (req, res) => {
         const existing = (await mergedCategories(true)).find(c => c.id === id);
         if (existing && existing.isActive !== false) return res.status(409).json({ message: `La categoria "${existing.label}" esiste gia` });
         const category = await Category.findOneAndUpdate(
-            { id }, { id, label, isActive: true, sortOrder: Number(req.body?.sortOrder) || 100, updatedAt: new Date() },
+            { id }, { id, label, color: sanitizeColor(req.body?.color, DEFAULT_BRAND_COLOR), isActive: true, sortOrder: Number(req.body?.sortOrder) || 100, updatedAt: new Date() },
             { upsert: true, new: true }
         );
         return res.status(201).json({ category, message: `Categoria "${label}" creata: ora puoi crearci dentro nuovi prodotti.` });
@@ -1401,11 +1413,22 @@ const adminUpdateCategory = async (req, res) => {
         if (!label) return res.status(400).json({ message: 'Nuovo nome categoria obbligatorio' });
         // id immutabile: i prodotti assegnati restano collegati, cambia solo il nome mostrato.
         const category = await Category.findOneAndUpdate(
-            { id }, { id, label, isActive: req.body?.isActive !== undefined ? !!req.body.isActive : true, updatedAt: new Date() },
+            { id }, { id, label, ...(req.body?.color !== undefined ? { color: sanitizeColor(req.body.color, DEFAULT_BRAND_COLOR) } : {}), isActive: req.body?.isActive !== undefined ? !!req.body.isActive : true, updatedAt: new Date() },
             { upsert: true, new: true }
         );
         await Product.updateMany({ category: id }, { categoryLabel: label, updatedAt: new Date() });
-        return res.json({ category, message: `Categoria rinominata in "${label}".` });
+        // Sync metadata categoria/colore sui prodotti Stripe della categoria (best effort)
+        const stripe = getStripeClient();
+        if (stripe) {
+            const inCategory = await Product.find({ category: id });
+            for (const prod of inCategory) {
+                const sid = prod.stripeProductId || KNOWN_STRIPE_PRODUCT_IDS[prod.id];
+                if (!sid) continue;
+                try { await stripe.products.update(sid, { metadata: { siteProductId: prod.id, category: id, categoryLabel: label, color: sanitizeColor(prod.color, sanitizeColor(category.color, DEFAULT_BRAND_COLOR)), categoryColor: sanitizeColor(category.color, DEFAULT_BRAND_COLOR), type: prod.type || 'product' } }); }
+                catch (e) { console.warn('Metadata Stripe categoria:', e.message); }
+            }
+        }
+        return res.json({ category, message: `Categoria aggiornata: "${label}" (${category.color || DEFAULT_BRAND_COLOR}), metadata sincronizzati su Stripe.` });
     } catch (e) { return res.status(500).json({ message: 'Errore rinomina categoria: ' + e.message }); }
 };
 const adminArchiveCategory = async (req, res) => {
@@ -1416,7 +1439,7 @@ const adminArchiveCategory = async (req, res) => {
         const current = (await mergedCategories(true)).find(c => c.id === id);
         if (!current) return res.status(404).json({ message: 'Categoria non trovata' });
         const category = await Category.findOneAndUpdate(
-            { id }, { id, label: current.label, isActive: false, sortOrder: current.sortOrder ?? 100, updatedAt: new Date() },
+            { id }, { id, label: current.label, color: sanitizeColor(current.color, DEFAULT_BRAND_COLOR), isActive: false, sortOrder: current.sortOrder ?? 100, updatedAt: new Date() },
             { upsert: true, new: true }
         );
         return res.json({ category, message: `Categoria "${current.label}" archiviata.` });

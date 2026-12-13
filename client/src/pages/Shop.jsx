@@ -274,6 +274,7 @@ const Shop = () => {
                     features: edited && p.features?.length ? p.features : (base.features || p.features || []),
                     image: p.image || base.image,
                     stripeId: p.stripeProductId || base.stripeId,
+                    color: p.color || '', categoryColor: p.categoryColor || '', categoryLabel: p.categoryLabel || p.category,
                     isHourly: p.type === 'hourly' || base.isHourly,
                     unitLabel: p.unitLabel || base.unitLabel,
                     isSubscription: p.type === 'subscription' || base.isSubscription,
@@ -281,8 +282,8 @@ const Shop = () => {
                 };
                 (merged[p.category] = merged[p.category] || []).push(mapped);
                 const existingCat = cats.find(c => c.id === p.category);
-                if (!existingCat) cats.push({ id: p.category, name: p.categoryLabel || p.category, icon: <Globe size={24} />, color: '#00e5ff' });
-                else if (p.categoryLabel) existingCat.name = p.categoryLabel; // rinomina categoria da admin
+                if (!existingCat) cats.push({ id: p.category, name: p.categoryLabel || p.category, icon: <Globe size={24} />, color: p.categoryColor || '#3b82f6' });
+                else { if (p.categoryLabel) existingCat.name = p.categoryLabel; if (p.categoryColor) existingCat.color = p.categoryColor; }
             });
             // Nuove categorie create in admin compaiono da sole appena hanno prodotti
             setProducts(merged); setCategories(cats.filter(c => merged[c.id]?.length));
@@ -748,7 +749,7 @@ const Shop = () => {
                                 className="card"
                                 style={{
                                     background: 'rgba(255,255,255,0.02)',
-                                    border: '1px solid var(--border-subtle)',
+                                    border: `1px solid ${product.color || categories.find(c => c.id === activeCategory)?.color || 'var(--border-subtle)'}`,
                                     borderRadius: '1.5rem',
                                     padding: '2rem',
                                     position: 'relative',
@@ -762,7 +763,7 @@ const Shop = () => {
                                     left: 0,
                                     right: 0,
                                     height: '3px',
-                                    background: categories.find(c => c.id === activeCategory)?.color || '#00e5ff'
+                                    background: product.color || categories.find(c => c.id === activeCategory)?.color || '#3b82f6'
                                 }} />
 
                                 {/* Product Image if available */}

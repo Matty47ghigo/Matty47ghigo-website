@@ -13,7 +13,7 @@ const KNOWN_CATEGORIES = [
 const emptyForm = {
   id: "", title: "", description: "", category: "web-editing", categoryLabel: "Web Editing",
   newCategory: "", priceValue: "", price: "", type: "product", unitLabel: "ora",
-  image: "", features: "", isActive: true,
+  image: "", color: "#3b82f6", features: "", isActive: true,
 };
 const inputStyle = {
   width: "100%", padding: "0.75rem", borderRadius: "0.75rem",
@@ -32,6 +32,8 @@ const AdminProducts = () => {
   const [filter, setFilter] = useState("all");
   const [serverCategories, setServerCategories] = useState([]);
   const [newCategoryName, setNewCategoryName] = useState("");
+  const [newCategoryColor, setNewCategoryColor] = useState("#3b82f6");
+  const [renameCategoryColor, setRenameCategoryColor] = useState("#3b82f6");
   const [renamingCategory, setRenamingCategory] = useState(null);
   const [renameCategoryName, setRenameCategoryName] = useState("");
 
@@ -69,7 +71,7 @@ const AdminProducts = () => {
       newCategory: "", priceValue: p.priceValue ?? "", price: p.price || "",
       type: p.type || (String(p.id).startsWith("consulenza-") ? "hourly" : "product"),
       unitLabel: p.unitLabel || "ora", image: p.image || "",
-      features: (p.features || []).join("\n"), isActive: p.isActive !== false,
+      color: p.color || "#3b82f6", features: (p.features || []).join("\n"), isActive: p.isActive !== false,
     });
     setEditing(p.id); setMessage({ type: "", text: "" });
   };
@@ -83,7 +85,7 @@ const AdminProducts = () => {
       category: isNewCat ? form.newCategory.trim() : form.category,
       categoryLabel: isNewCat ? form.newCategory.trim() : (categories.find(c => c.id === form.category)?.label || form.categoryLabel),
       priceValue: Number(form.priceValue), price: form.price.trim(),
-      type: form.type, unitLabel: form.unitLabel, image: form.image.trim(),
+      type: form.type, unitLabel: form.unitLabel, image: form.image.trim(), color: form.color,
       features: form.features, isActive: form.isActive,
     };
     try {
@@ -117,7 +119,7 @@ const AdminProducts = () => {
     const label = newCategoryName.trim();
     if (!label) return;
     try {
-      const res = await api.post("/api/admin/categories", { label });
+      const res = await api.post("/api/admin/categories", { label, color: newCategoryColor });
       setMessage({ type: "success", text: res.data?.message || `Categoria "${label}" creata.` });
       setNewCategoryName("");
       await fetchProducts();
@@ -130,7 +132,7 @@ const AdminProducts = () => {
     const label = renameCategoryName.trim();
     if (!label) return;
     try {
-      const res = await api.put(`/api/admin/categories/${c.id}`, { label });
+      const res = await api.put(`/api/admin/categories/${c.id}`, { label, color: renameCategoryColor });
       setMessage({ type: "success", text: res.data?.message || "Categoria rinominata." });
       setRenamingCategory(null);
       await fetchProducts();
@@ -172,23 +174,27 @@ const AdminProducts = () => {
           <h3 style={{ fontWeight: 800, marginBottom: "0.75rem", display: "flex", gap: "0.5rem", alignItems: "center" }}><FolderPlus size={18} /> Categorie / sezioni del sito</h3>
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "1rem" }}>
             <input style={{ ...inputStyle, maxWidth: "320px" }} value={newCategoryName} onChange={e => setNewCategoryName(e.target.value)} placeholder="Nuova categoria, es. Siti Web" />
+            <input type="color" value={newCategoryColor} onChange={e => setNewCategoryColor(e.target.value)} title="Colore categoria" style={{ width: "48px", height: "42px", background: "none", border: "none", cursor: "pointer" }} />
+            <input style={{ ...inputStyle, maxWidth: "110px" }} value={newCategoryColor} onChange={e => setNewCategoryColor(e.target.value)} placeholder="#3b82f6" />
             <button className="btn-primary" onClick={createCategory} style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}><Plus size={14} /> Crea categoria</button>
           </div>
           <div style={{ display: "grid", gap: "0.5rem" }}>
             {categories.map(c => (
               <div key={c.id} style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap", opacity: c.isActive === false ? 0.5 : 1 }}>
-                <strong>{c.label}</strong>
+                <span style={{ width: "16px", height: "16px", borderRadius: "50%", background: c.color || "#3b82f6", display: "inline-block", border: "1px solid rgba(255,255,255,.35)" }} /><strong>{c.label}</strong><span className="text-muted text-sm">{c.color || "#3b82f6"}</span>
                 <span className="text-muted text-sm">({c.productCount ?? products.filter(p => p.category === c.id && p.isActive !== false).length} prodotti attivi{c.isActive === false ? " · ARCHIVIATA" : ""})</span>
                 {renamingCategory === c.id ? (
                   <>
                     <input style={{ ...inputStyle, maxWidth: "240px" }} value={renameCategoryName} onChange={e => setRenameCategoryName(e.target.value)} />
+                    <input type="color" value={renameCategoryColor} onChange={e => setRenameCategoryColor(e.target.value)} title="Colore categoria" style={{ width: "44px", height: "40px", background: "none", border: "none", cursor: "pointer" }} />
+                    <input style={{ ...inputStyle, maxWidth: "110px" }} value={renameCategoryColor} onChange={e => setRenameCategoryColor(e.target.value)} />
                     <button className="btn-primary" onClick={() => renameCategory(c)}>Salva nome</button>
                     <button className="btn-primary" onClick={() => setRenamingCategory(null)} style={{ opacity: 0.6 }}>Annulla</button>
                   </>
                 ) : (
                   <>
                     <button className="btn-primary" onClick={() => { setForm({ ...emptyForm, category: c.id, categoryLabel: c.label }); setEditing("new"); }} style={{ opacity: 0.85 }}>+ Prodotto qui</button>
-                    <button className="btn-primary" onClick={() => { setRenamingCategory(c.id); setRenameCategoryName(c.label); }} style={{ opacity: 0.7 }}>Rinomina</button>
+                    <button className="btn-primary" onClick={() => { setRenamingCategory(c.id); setRenameCategoryName(c.label); setRenameCategoryColor(c.color || "#3b82f6"); }} style={{ opacity: 0.7 }}>Rinomina</button>
                     {c.isActive !== false && <button className="btn-primary" onClick={() => archiveCategory(c)} style={{ opacity: 0.7 }}>Archivia categoria</button>}
                   </>
                 )}
@@ -232,6 +238,7 @@ const AdminProducts = () => {
             </div>
             {form.type === "hourly" && <div><label style={labelStyle}>Unità</label><input style={inputStyle} value={form.unitLabel} onChange={e => set("unitLabel", e.target.value)} /></div>}
             <div><label style={labelStyle}>Immagine (URL, facoltativo)</label><input style={inputStyle} value={form.image} onChange={e => set("image", e.target.value)} placeholder="https://…" /></div>
+            <div><label style={labelStyle}>Colore prodotto</label><div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}><input type="color" value={form.color || "#3b82f6"} onChange={e => set("color", e.target.value)} style={{ width: "52px", height: "42px", background: "none", border: "none", cursor: "pointer" }} /><input style={inputStyle} value={form.color} onChange={e => set("color", e.target.value)} placeholder="#3b82f6" /></div></div>
             <div style={{ gridColumn: "1/-1" }}><label style={labelStyle}>Descrizione *</label><textarea style={{ ...inputStyle, minHeight: "90px" }} value={form.description} onChange={e => set("description", e.target.value)} required /></div>
             <div style={{ gridColumn: "1/-1" }}><label style={labelStyle}>Caratteristiche (una per riga)</label><textarea style={{ ...inputStyle, minHeight: "90px" }} value={form.features} onChange={e => set("features", e.target.value)} /></div>
             <label style={{ display: "flex", gap: "0.5rem", alignItems: "center", fontSize: "0.9rem" }}>
@@ -249,7 +256,7 @@ const AdminProducts = () => {
         {loading ? <p className="text-muted">Caricamento…</p> : (
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(280px,1fr))", gap: "1rem" }}>
             {visible.map(p => (
-              <div key={p.id} className="card" style={{ opacity: p.isActive === false ? 0.55 : 1 }}>
+              <div key={p.id} className="card" style={{ opacity: p.isActive === false ? 0.55 : 1, borderTop: `4px solid ${p.color || categories.find(c => c.id === p.category)?.color || "#3b82f6"}` }}>
                 <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem" }}>
                   <strong>{p.title}</strong>
                   <span style={{ fontWeight: 800 }}>{p.price}</span>
@@ -258,7 +265,7 @@ const AdminProducts = () => {
                 <p className="text-muted text-sm">
                   Sezione: {p.categoryLabel || p.category} · {p.type === "hourly" ? "a ore" : p.type === "subscription" ? "mensile" : "una tantum"}
                   {p.isActive === false ? " · ARCHIVIATO" : ""}
-                  <br />Stripe: {p.stripeProductId || "non ancora sincronizzato (salva per sincronizzare)"}
+                  <br />Colore: <span style={{ color: p.color || categories.find(c => c.id === p.category)?.color || "#3b82f6", fontWeight: 800 }}>●</span> {p.color || categories.find(c => c.id === p.category)?.color || "#3b82f6"}<br />Stripe: {p.stripeProductId || "non ancora sincronizzato (salva per sincronizzare)"}
                 </p>
                 <div style={{ display: "flex", gap: "0.5rem", marginTop: "1rem" }}>
                   <button className="btn-primary" onClick={() => openEdit(p)} style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}><Pencil size={14} /> Modifica</button>

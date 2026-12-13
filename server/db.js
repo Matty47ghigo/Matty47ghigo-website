@@ -163,6 +163,7 @@ const ProductSchema = new mongoose.Schema({
     // product = una tantum, hourly = consulenza a ore (1-2h), subscription = mensile
     type: { type: String, enum: ['product', 'hourly', 'subscription'], default: 'product' },
     unitLabel: { type: String, default: '' },
+    color: { type: String, default: '' }, // hex #RRGGBB, vuoto = colore categoria/brand
     stripeProductId: { type: String, default: '' },
     stripePriceId: { type: String, default: '' },
     features: [String],
@@ -179,6 +180,7 @@ const ProductSchema = new mongoose.Schema({
 const CategorySchema = new mongoose.Schema({
     id: { type: String, required: true, unique: true },
     label: { type: String, required: true },
+    color: { type: String, default: '#3b82f6' },
     isActive: { type: Boolean, default: true },
     sortOrder: { type: Number, default: 100 },
     createdAt: { type: Date, default: Date.now },
