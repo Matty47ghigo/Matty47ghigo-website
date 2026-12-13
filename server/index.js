@@ -1247,9 +1247,11 @@ const KNOWN_STRIPE_PRODUCT_IDS = {
     'server-discord': 'prod_TxZ7CKfYILe668',
     'consulenza-sviluppo': 'prod_VmTG2WY7SYUDQQ', 'consulenza-infra': 'prod_VmTGYD40JtJo4t',
     'consulenza-gaming': 'prod_VmTGsp4Ty7j3ZQ',
-    'consulenza-social-media-manager': 'prod_Vnw6wcBWkrP6Bj'
+    'consulenza-social-media-manager': 'prod_Vnw6wcBWkrP6Bj',
+    'consulenza-strategia-contenuti-tendenze': 'prod_Vnw8X6IXKgKWH9',
+    'consulenza-gestione-profilo-instagram-tiktok': 'prod_Vnw8p3BEF4dLTZ'
 };
-const KNOWN_PRODUCT_TYPES = { 'consulenza-sviluppo': 'hourly', 'consulenza-infra': 'hourly', 'consulenza-gaming': 'hourly', 'server-minecraft': 'subscription', 'consulenza-social-media-manager': 'hourly' };
+const KNOWN_PRODUCT_TYPES = { 'consulenza-sviluppo': 'hourly', 'consulenza-infra': 'hourly', 'consulenza-gaming': 'hourly', 'server-minecraft': 'subscription', 'consulenza-social-media-manager': 'hourly', 'consulenza-strategia-contenuti-tendenze': 'hourly', 'consulenza-gestione-profilo-instagram-tiktok': 'hourly' };
 const KNOWN_CATEGORY_LABELS = { 'web-editing': 'Web Editing', bot: 'Bot', settaggi: 'Settaggi', server: 'Server', consulenze: 'Consulenze Tecniche', 'consulenze-social': 'Consulenze Social Media Manager' };
 function normalizeProductForSync(product) {
     if (!product.type || product.type === 'product') product.type = KNOWN_PRODUCT_TYPES[product.id] || product.type || 'product';
@@ -1377,20 +1379,20 @@ async function saveProductWithStripe(res, product, status = 200) {
     }
 }
 let socialConsultationEnsured = false;
+const SOCIAL_CONSULTATION_PRODUCTS = [
+    { id: 'consulenza-social-media-manager', title: 'Consulenza Social Media Manager', description: 'Consulenza social media: spiegazioni su Instagram, TikTok e altri social, tendenze, contenuti, crescita e strategia. Dopo l\'acquisto puoi prendere appuntamento su Calendly per 1 o 2 ore.', price: '€30/ora', priceValue: 30, features: ['Spiegazioni social', 'Tendenze e contenuti', 'Strategia di crescita', 'Appuntamento Calendly 1-2 ore'], stripeProductId: 'prod_Vnw6wcBWkrP6Bj', stripePriceId: 'price_1UmKEdRJIplcd0nKJYOu6elY' },
+    { id: 'consulenza-strategia-contenuti-tendenze', title: 'Consulenza Strategia Contenuti e Tendenze', description: 'Consulenza social media su strategia contenuti, tendenze Instagram/TikTok, idee video, calendario editoriale e crescita. Dopo l\'acquisto puoi prendere appuntamento su Calendly per 1 o 2 ore.', price: '€35/ora', priceValue: 35, features: ['Strategia contenuti', 'Tendenze Instagram/TikTok', 'Idee video e calendario editoriale', 'Appuntamento Calendly 1-2 ore'], stripeProductId: 'prod_Vnw8X6IXKgKWH9', stripePriceId: 'price_1UmKFlRJIplcd0nKJmxzTm1l' },
+    { id: 'consulenza-gestione-profilo-instagram-tiktok', title: 'Consulenza Gestione Profilo Instagram/TikTok', description: 'Consulenza social media per gestione e ottimizzazione profilo Instagram/TikTok: bio, contenuti, tendenze, pubblicazione e crescita. Dopo l\'acquisto puoi prendere appuntamento su Calendly per 1 o 2 ore.', price: '€40/ora', priceValue: 40, features: ['Gestione profilo Instagram/TikTok', 'Bio e ottimizzazione profilo', 'Contenuti, tendenze e pubblicazione', 'Appuntamento Calendly 1-2 ore'], stripeProductId: 'prod_Vnw8p3BEF4dLTZ', stripePriceId: 'price_1UmKFpRJIplcd0nK9eJfoFBS' }
+];
 async function ensureSocialConsultation() {
     if (socialConsultationEnsured) return;
     await Category.findOneAndUpdate({ id: 'consulenze-social' }, { id: 'consulenze-social', label: 'Consulenze Social Media Manager', color: '#ec4899', sortOrder: 60, isActive: true, updatedAt: new Date() }, { upsert: true, new: true });
-    const existing = await Product.findOne({ id: 'consulenza-social-media-manager' });
-    if (!existing) {
-        const product = await Product.create({
-            id: 'consulenza-social-media-manager', category: 'consulenze-social', categoryLabel: 'Consulenze Social Media Manager',
-            title: 'Consulenza Social Media Manager',
-            description: 'Consulenza social media: spiegazioni su Instagram, TikTok e altri social, tendenze, contenuti, crescita e strategia. Prezzo per ora.',
-            price: '€30/ora', priceValue: 30, type: 'hourly', unitLabel: 'ora', color: '#ec4899',
-            features: ['Spiegazioni social', 'Tendenze e contenuti', 'Strategia di crescita'],
-            stripeProductId: 'prod_Vnw6wcBWkrP6Bj', stripePriceId: 'price_1UmKEdRJIplcd0nKJYOu6elY', isActive: true
-        });
-        try { await syncProductToStripe(product); } catch (e) { console.warn('Sync consulenza social:', e.message); }
+    for (const item of SOCIAL_CONSULTATION_PRODUCTS) {
+        const existing = await Product.findOne({ id: item.id });
+        if (!existing) {
+            const product = await Product.create({ ...item, category: 'consulenze-social', categoryLabel: 'Consulenze Social Media Manager', type: 'hourly', unitLabel: 'ora', color: '#ec4899', isActive: true });
+            try { await syncProductToStripe(product); } catch (e) { console.warn('Sync consulenza social:', e.message); }
+        }
     }
     socialConsultationEnsured = true;
 }
