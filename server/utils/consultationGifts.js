@@ -33,6 +33,9 @@ const CONSULTATION_GIFTS = {
     'consulenza-sviluppo': { codePrefix: 'CONSULENZA-SVILUPPO', pricePerHour: 30, name: 'Sviluppo Software' },
     'consulenza-infra': { codePrefix: 'CONSULENZA-INFRA', pricePerHour: 40, name: 'Infrastruttura IT' },
     'consulenza-gaming': { codePrefix: 'CONSULENZA-GAMING', pricePerHour: 25, name: 'Gaming Community' },
+    'consulenza-social-media-manager': { codePrefix: 'CONSULENZA-SOCIAL', pricePerHour: 20, name: 'Social Media Manager' },
+    'consulenza-strategia-contenuti-tendenze': { codePrefix: 'CONSULENZA-STRATEGIA', pricePerHour: 25, name: 'Strategia Contenuti e Tendenze' },
+    'consulenza-gestione-profilo-instagram-tiktok': { codePrefix: 'CONSULENZA-GESTIONE', pricePerHour: 20, name: 'Gestione Profilo Instagram/TikTok' },
 };
 
 // Codice Stripe per la consulenza gratuita scelta (prodotto + ore),
@@ -65,7 +68,7 @@ function isIssuableGiftCode(code) {
 // Riconosce ancora anche i vecchi codici 3-8H (per poterli rifiutare con
 // messaggio chiaro invece di trattarli come codici sconosciuti).
 function parseConsultationGiftCode(code) {
-    const m = /^CONSULENZA-(SVILUPPO|INFRA|GAMING)-([1-8])H$/.exec(String(code || '').toUpperCase());
+    const m = /^CONSULENZA-(SVILUPPO|INFRA|GAMING|SOCIAL|STRATEGIA|GESTIONE)-([1-8])H$/.exec(String(code || '').toUpperCase());
     if (!m) return null;
     const product = Object.keys(CONSULTATION_GIFTS).find(
         (p) => CONSULTATION_GIFTS[p].codePrefix === `CONSULENZA-${m[1]}`
