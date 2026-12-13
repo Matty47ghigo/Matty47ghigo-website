@@ -9,6 +9,7 @@ const KNOWN_CATEGORIES = [
   { id: "settaggi", label: "Settaggi" },
   { id: "server", label: "Server" },
   { id: "consulenze", label: "Consulenze Tecniche" },
+  { id: "consulenze-social", label: "Consulenze Social Media Manager" },
 ];
 const emptyForm = {
   id: "", title: "", description: "", category: "web-editing", categoryLabel: "Web Editing",

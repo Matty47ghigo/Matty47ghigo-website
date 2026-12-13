@@ -28,7 +28,8 @@ const categoryColors = {
     'bot': { bg: '#7289da', text: '#ffffff' }, // Blu for bots
     'settaggi': { bg: '#00ff88', text: '#000000' }, // Green for settings
     'server': { bg: '#ff6b35', text: '#ffffff' }, // Orange for servers
-    'consulenze': { bg: '#ffd700', text: '#000000' } // Yellow for consultations
+    'consulenze': { bg: '#ffd700', text: '#000000' },
+    'consulenze-social': { bg: '#ec4899', text: '#ffffff' }
 };
 
 // Product images based on keywords
@@ -69,7 +70,8 @@ const baseCategories = [
     { id: 'bot', name: 'Bot', icon: <Bot size={24} />, color: '#7289da' },
     { id: 'settaggi', name: 'Settaggi', icon: <Settings size={24} />, color: '#00ff88' },
     { id: 'server', name: 'Server', icon: <Server size={24} />, color: '#ff6b35' },
-    { id: 'consulenze', name: 'Consulenze Tecniche', icon: <UserCheck size={24} />, color: '#ffd700' }
+    { id: 'consulenze', name: 'Consulenze Tecniche', icon: <UserCheck size={24} />, color: '#ffd700' },
+    { id: 'consulenze-social', name: 'Consulenze Social Media Manager', icon: <UserCheck size={24} />, color: '#ec4899' }
 ];
 
 const fallbackProducts = {
@@ -275,7 +277,7 @@ const Shop = () => {
                     image: p.image || base.image,
                     stripeId: p.stripeProductId || base.stripeId,
                     color: p.color || '', categoryColor: p.categoryColor || '', categoryLabel: p.categoryLabel || p.category,
-                    isHourly: p.type === 'hourly' || base.isHourly,
+                    isHourly: p.type === 'hourly' || String(p.id).startsWith('consulenza-') || base.isHourly,
                     unitLabel: p.unitLabel || base.unitLabel,
                     isSubscription: p.type === 'subscription' || base.isSubscription,
                     plans: base.plans || (p.plans?.length ? p.plans.map(pl => ({ name: pl.name, slots: pl.slots, price: parseFloat(String(pl.price).replace(/[^0-9.,]/g, '').replace(',', '.')) || p.priceValue })) : undefined),
