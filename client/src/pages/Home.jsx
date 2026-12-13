@@ -2067,6 +2067,9 @@ const Home = () => {
                         ["consulenza-sviluppo", "Sviluppo Software — €30/ora"],
                         ["consulenza-infra", "Infrastruttura IT — €40/ora"],
                         ["consulenza-gaming", "Gaming Community — €25/ora"],
+                        ["consulenza-social-media-manager", "Social Media Manager — €20/ora"],
+                        ["consulenza-strategia-contenuti-tendenze", "Strategia Contenuti/Tendenze — €25/ora"],
+                        ["consulenza-gestione-profilo-instagram-tiktok", "Gestione Profilo Instagram/TikTok — €20/ora"],
                       ].map(([value, label]) => (
                         <button
                           key={value}
