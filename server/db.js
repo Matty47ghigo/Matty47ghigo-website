@@ -20,6 +20,7 @@ const UserSchema = new mongoose.Schema({
         lastName: String,
         fullName: String,
         email: String,
+        receiptEmail: String,
         phone: String,
         company: String,
         address: String,
@@ -88,6 +89,7 @@ const OrderSchema = new mongoose.Schema({
         lastName: String,
         fullName: String,
         email: String,
+        receiptEmail: String,
         phone: String,
         company: String,
         address: String,
@@ -96,6 +98,7 @@ const OrderSchema = new mongoose.Schema({
         country: String,
         vatNumber: String
     },
+    receiptEmail: String,
     paymentMethod: { type: String, enum: ['stripe', 'paypal', 'bank_transfer', 'pending'], default: 'pending' },
     subtotal: Number,
     discount: { type: Number, default: 0 },

@@ -1206,6 +1206,7 @@ app.listen(PORT, () => {
 // Get all products
 app.get('/api/products', async (req, res) => {
     try {
+        await ensureSocialConsultation().catch(e => console.warn('Consulenza social:', e.message));
         const { category } = req.query;
         const filter = { isActive: true };
         if (category) {
@@ -1245,10 +1246,11 @@ const KNOWN_STRIPE_PRODUCT_IDS = {
     'setup-web-server': 'prod_TxZ0ryWZ8wBljO', 'setup-minecraft-server': 'prod_TxZ3WeqEVB7ckO',
     'server-discord': 'prod_TxZ7CKfYILe668',
     'consulenza-sviluppo': 'prod_VmTG2WY7SYUDQQ', 'consulenza-infra': 'prod_VmTGYD40JtJo4t',
-    'consulenza-gaming': 'prod_VmTGsp4Ty7j3ZQ'
+    'consulenza-gaming': 'prod_VmTGsp4Ty7j3ZQ',
+    'consulenza-social-media-manager': 'prod_Vnw6wcBWkrP6Bj'
 };
-const KNOWN_PRODUCT_TYPES = { 'consulenza-sviluppo': 'hourly', 'consulenza-infra': 'hourly', 'consulenza-gaming': 'hourly', 'server-minecraft': 'subscription' };
-const KNOWN_CATEGORY_LABELS = { 'web-editing': 'Web Editing', bot: 'Bot', settaggi: 'Settaggi', server: 'Server', consulenze: 'Consulenze Tecniche' };
+const KNOWN_PRODUCT_TYPES = { 'consulenza-sviluppo': 'hourly', 'consulenza-infra': 'hourly', 'consulenza-gaming': 'hourly', 'server-minecraft': 'subscription', 'consulenza-social-media-manager': 'hourly' };
+const KNOWN_CATEGORY_LABELS = { 'web-editing': 'Web Editing', bot: 'Bot', settaggi: 'Settaggi', server: 'Server', consulenze: 'Consulenze Tecniche', 'consulenze-social': 'Consulenze Social Media Manager' };
 function normalizeProductForSync(product) {
     if (!product.type || product.type === 'product') product.type = KNOWN_PRODUCT_TYPES[product.id] || product.type || 'product';
     if (product.type === 'hourly' && !product.unitLabel) product.unitLabel = 'ora';
@@ -1374,7 +1376,26 @@ async function saveProductWithStripe(res, product, status = 200) {
         return res.status(status).json({ product, stripeError: 'Prodotto salvato sul sito, ma sync Stripe fallita: ' + error.message });
     }
 }
+let socialConsultationEnsured = false;
+async function ensureSocialConsultation() {
+    if (socialConsultationEnsured) return;
+    await Category.findOneAndUpdate({ id: 'consulenze-social' }, { id: 'consulenze-social', label: 'Consulenze Social Media Manager', color: '#ec4899', sortOrder: 60, isActive: true, updatedAt: new Date() }, { upsert: true, new: true });
+    const existing = await Product.findOne({ id: 'consulenza-social-media-manager' });
+    if (!existing) {
+        const product = await Product.create({
+            id: 'consulenza-social-media-manager', category: 'consulenze-social', categoryLabel: 'Consulenze Social Media Manager',
+            title: 'Consulenza Social Media Manager',
+            description: 'Consulenza social media: spiegazioni su Instagram, TikTok e altri social, tendenze, contenuti, crescita e strategia. Prezzo per ora.',
+            price: '€30/ora', priceValue: 30, type: 'hourly', unitLabel: 'ora', color: '#ec4899',
+            features: ['Spiegazioni social', 'Tendenze e contenuti', 'Strategia di crescita'],
+            stripeProductId: 'prod_Vnw6wcBWkrP6Bj', stripePriceId: 'price_1UmKEdRJIplcd0nKJYOu6elY', isActive: true
+        });
+        try { await syncProductToStripe(product); } catch (e) { console.warn('Sync consulenza social:', e.message); }
+    }
+    socialConsultationEnsured = true;
+}
 async function syncAllProductsToStripe() {
+    await ensureSocialConsultation();
     const products = await Product.find().sort({ category: 1, priceValue: 1, title: 1, id: 1 });
     const results = [];
     for (const product of products) {
@@ -1430,7 +1451,8 @@ const BASE_CATEGORIES = [
     { id: 'bot', label: 'Bot', sortOrder: 20, color: '#7289da' },
     { id: 'settaggi', label: 'Settaggi', sortOrder: 30, color: '#00ff88' },
     { id: 'server', label: 'Server', sortOrder: 40, color: '#ff6b35' },
-    { id: 'consulenze', label: 'Consulenze Tecniche', sortOrder: 50, color: '#ffd700' }
+    { id: 'consulenze', label: 'Consulenze Tecniche', sortOrder: 50, color: '#ffd700' },
+    { id: 'consulenze-social', label: 'Consulenze Social Media Manager', sortOrder: 60, color: '#ec4899' }
 ];
 async function mergedCategories(includeArchived = false) {
     const map = new Map(BASE_CATEGORIES.map(c => [c.id, { ...c, isActive: true, productCount: 0 }]));
