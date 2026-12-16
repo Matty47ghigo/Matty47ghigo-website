@@ -17,9 +17,11 @@ import {
   X,
   Copy,
   CreditCard,
+  Send,
 } from "lucide-react";
 import api from "../../utils/api";
 import CreditCardForm from "../../components/CreditCard";
+import TelegramBotLogin from "../../components/TelegramBotLogin";
 
 const Profile = () => {
   const [user, setUser] = useState(
@@ -216,7 +218,7 @@ const Profile = () => {
       });
       alert(res.data.message);
       setShowPasswordModal(false);
-      const updatedUser = { ...user, passwordHash: "PRESENT" };
+      const updatedUser = { ...user, hasPassword: true, authMethods: { ...(user.authMethods || {}), password: true } };
       localStorage.setItem("user", JSON.stringify(updatedUser));
       setUser(updatedUser);
     } catch (err) {
@@ -233,7 +235,49 @@ const Profile = () => {
     // Store linking state to handle in callback
     localStorage.setItem("linking", "true");
     localStorage.setItem("linking_provider", provider);
+    localStorage.setItem("auth_provider", provider);
     window.location.href = authUrls[provider];
+  };
+
+  // Metodi di accesso aggiornati dal server (password, social collegati).
+  useEffect(() => {
+    api.get("/api/auth/me")
+      .then((res) => {
+        if (res.data?.user) {
+          setUser(res.data.user);
+          localStorage.setItem("user", JSON.stringify(res.data.user));
+          setIs2FAEnabled(res.data.user.isTwoFactorEnabled);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const authMethods = user.authMethods || {
+    password: !!user.hasPassword || !!user.passwordHash,
+    google: !!user.linkedAccounts?.google || user.provider === "google",
+    github: !!user.linkedAccounts?.github || user.provider === "github",
+    discord: !!user.linkedAccounts?.discord || user.provider === "discord",
+    telegram: !!user.linkedAccounts?.telegram || user.provider === "telegram",
+  };
+
+  const handleUnlink = async (provider) => {
+    if (!confirm(`Scollegare l'account ${provider} da questo account?`)) return;
+    try {
+      const res = await api.post(`/api/auth/unlink/${provider}`);
+      setUser(res.data.user);
+      localStorage.setItem("user", JSON.stringify(res.data.user));
+      alert(res.data.message);
+    } catch (err) {
+      alert(err.response?.data?.message || "Errore durante lo scollegamento");
+    }
+  };
+
+  const handleTelegramLinked = (data) => {
+    if (data.user) {
+      setUser(data.user);
+      localStorage.setItem("user", JSON.stringify(data.user));
+    }
+    alert("Account Telegram collegato a questo account.");
   };
 
   const handleDeleteAccount = async () => {
@@ -482,211 +526,74 @@ const Profile = () => {
                 className="text-lg font-bold mb-4 flex-center"
                 style={{ justifyContent: "flex-start", gap: "0.75rem" }}
               >
-                <ShieldCheck
-                  size={20}
-                  style={{
-                    color: is2FAEnabled ? "#4ade80" : "white",
-                    opacity: 0.8,
-                  }}
-                />{" "}
-                Two-Factor Auth
+                <Globe size={20} style={{ color: "#00e5ff" }} /> Metodi di
+                accesso
               </h3>
-              <p
-                className="text-muted"
-                style={{ fontSize: "0.75rem", lineHeight: 1.5 }}
-              >
-                Aggiungi un ulteriore livello di sicurezza al tuo account
-                utilizzando un'app di autenticazione (Google o Microsoft
-                Authenticator).
+              <p className="text-muted" style={{ fontSize: "0.75rem" }}>
+                Tutti i metodi collegati entrano nello stesso account, con
+                gli stessi ordini, download e ticket.
               </p>
-
-              {is2FAEnabled ? (
-                <div
-                  style={{
-                    background: "rgba(74, 222, 128, 0.05)",
-                    border: "1px solid rgba(74, 222, 128, 0.2)",
-                    padding: "1.25rem",
-                    borderRadius: "1rem",
-                  }}
-                >
-                  <div
-                    className="flex-center"
-                    style={{ justifyContent: "space-between" }}
-                  >
-                    <span
-                      style={{
-                        fontSize: "0.8rem",
-                        fontWeight: 800,
-                        color: "#4ade80",
-                      }}
-                    >
-                      STATUS: ATTIVO
-                    </span>
-                    <button
-                      onClick={disable2FA}
-                      style={{
-                        background: "none",
-                        border: "none",
-                        color: "#f87171",
-                        fontSize: "0.75rem",
-                        fontWeight: 700,
-                        cursor: "pointer",
-                      }}
-                    >
-                      Disabilita
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  onClick={setup2FA}
-                  className="btn-primary"
-                  style={{
-                    background: "rgba(255,255,255,0.05)",
-                    color: "white",
-                    border: "1px solid var(--border-subtle)",
-                  }}
-                >
-                  Configura 2FA
-                </button>
-              )}
-            </div>
-
-            <div className="card flex-col gap-4">
-              <h3
-                className="text-lg font-bold mb-4 flex-center"
-                style={{ justifyContent: "flex-start", gap: "0.75rem" }}
-              >
-                <Globe size={20} style={{ color: "#00e5ff" }} /> Account
-                Collegati
-              </h3>
               <div className="flex-col gap-3">
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    background: "rgba(255,255,255,0.02)",
-                    padding: "0.75rem",
-                    borderRadius: "0.75rem",
-                  }}
-                >
+                {[
+                  { id: "password", label: "Email e password", icon: <Mail size={16} /> },
+                  { id: "google", label: "Google", icon: <Chrome size={16} /> },
+                  { id: "github", label: "GitHub", icon: <Github size={16} /> },
+                  { id: "discord", label: "Discord", icon: <MessageSquare size={16} /> },
+                  { id: "telegram", label: "Telegram", icon: <Send size={16} style={{ color: "#0088cc" }} /> },
+                ].map((method) => (
                   <div
+                    key={method.id}
                     style={{
                       display: "flex",
+                      justifyContent: "space-between",
                       alignItems: "center",
+                      background: "rgba(255,255,255,0.02)",
+                      padding: "0.75rem",
+                      borderRadius: "0.75rem",
                       gap: "0.75rem",
                     }}
                   >
-                    <Chrome size={16} />{" "}
-                    <span style={{ fontSize: "0.8rem" }}>Google</span>
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+                      {method.icon}
+                      <span style={{ fontSize: "0.8rem" }}>{method.label}</span>
+                      {authMethods[method.id] && (
+                        <Shield size={14} style={{ color: "#00e5ff" }} />
+                      )}
+                    </div>
+                    {method.id === "password" ? (
+                      <button
+                        onClick={() => setShowPasswordModal(true)}
+                        style={{ fontSize: "0.65rem", background: "none", border: "none", color: "var(--text-dim)", textDecoration: "underline", cursor: "pointer" }}
+                      >
+                        {authMethods.password ? "Cambia password" : "Imposta password"}
+                      </button>
+                    ) : authMethods[method.id] ? (
+                      <button
+                        onClick={() => handleUnlink(method.id)}
+                        style={{ fontSize: "0.65rem", background: "none", border: "none", color: "#f87171", textDecoration: "underline", cursor: "pointer" }}
+                      >
+                        Scollega
+                      </button>
+                    ) : method.id === "telegram" ? null : (
+                      <button
+                        onClick={() => handleLink(method.id)}
+                        style={{ fontSize: "0.65rem", background: "none", border: "none", color: "var(--text-dim)", textDecoration: "underline", cursor: "pointer" }}
+                      >
+                        Collega
+                      </button>
+                    )}
                   </div>
-                  {user.linkedAccounts?.google || user.provider === "google" ? (
-                    <Shield size={14} style={{ color: "#00e5ff" }} />
-                  ) : (
-                    <button
-                      onClick={() => handleLink("google")}
-                      style={{
-                        fontSize: "0.65rem",
-                        background: "none",
-                        border: "none",
-                        color: "var(--text-dim)",
-                        textDecoration: "underline",
-                      }}
-                    >
-                      Collega
-                    </button>
-                  )}
-                </div>
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    background: "rgba(255,255,255,0.02)",
-                    padding: "0.75rem",
-                    borderRadius: "0.75rem",
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "0.75rem",
-                    }}
-                  >
-                    <Github size={16} />{" "}
-                    <span style={{ fontSize: "0.8rem" }}>GitHub</span>
-                  </div>
-                  {user.linkedAccounts?.github || user.provider === "github" ? (
-                    <Shield size={14} style={{ color: "#00e5ff" }} />
-                  ) : (
-                    <button
-                      onClick={() => handleLink("github")}
-                      style={{
-                        fontSize: "0.65rem",
-                        background: "none",
-                        border: "none",
-                        color: "var(--text-dim)",
-                        textDecoration: "underline",
-                      }}
-                    >
-                      Collega
-                    </button>
-                  )}
-                </div>
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    background: "rgba(255,255,255,0.02)",
-                    padding: "0.75rem",
-                    borderRadius: "0.75rem",
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "0.75rem",
-                    }}
-                  >
-                    <MessageSquare size={16} />{" "}
-                    <span style={{ fontSize: "0.8rem" }}>Discord</span>
-                  </div>
-                  {user.linkedAccounts?.discord ||
-                  user.provider === "discord" ? (
-                    <Shield size={14} style={{ color: "#00e5ff" }} />
-                  ) : (
-                    <button
-                      onClick={() => handleLink("discord")}
-                      style={{
-                        fontSize: "0.65rem",
-                        background: "none",
-                        border: "none",
-                        color: "var(--text-dim)",
-                        textDecoration: "underline",
-                      }}
-                    >
-                      Collega
-                    </button>
-                  )}
-                </div>
+                ))}
+                {!authMethods.telegram && (
+                  <TelegramBotLogin
+                    linkMode
+                    label="Collega Telegram"
+                    fullWidth
+                    onResult={handleTelegramLinked}
+                    onError={(msg) => msg && alert(msg)}
+                  />
+                )}
               </div>
-              {user.provider !== "standard" && !user.passwordHash && (
-                <button
-                  onClick={() => setShowPasswordModal(true)}
-                  className="btn-secondary"
-                  style={{
-                    marginTop: "0.5rem",
-                    width: "100%",
-                    fontSize: "0.75rem",
-                  }}
-                >
-                  Imposta Password Accesso
-                </button>
-              )}
             </div>
 
             <div className="card flex-col gap-4">

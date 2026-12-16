@@ -8,7 +8,7 @@ import { openTelegramLogin } from "../utils/googleAuth";
 // polling aspettiamo la conferma e completiamo l'accesso.
 // onResult(data) riceve la stessa risposta del login widget:
 // { message: "2FA_REQUIRED", userId, tempId } oppure { user }.
-const TelegramBotLogin = ({ onResult, onError, label = "Telegram", fullWidth = false }) => {
+const TelegramBotLogin = ({ onResult, onError, label = "Telegram", fullWidth = false, linkMode = false }) => {
   const [waiting, setWaiting] = useState(null); // { token, deepLink, expiresAt }
   const [starting, setStarting] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
@@ -46,7 +46,7 @@ const TelegramBotLogin = ({ onResult, onError, label = "Telegram", fullWidth = f
       try {
         const res = await axios.post(
           "/api/auth/telegram/bot/poll",
-          { token },
+          { token, ...(linkMode ? { link: true } : {}) },
           { withCredentials: true },
         );
         if (res.data.status === "confirmed") {

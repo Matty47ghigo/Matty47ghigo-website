@@ -44,7 +44,7 @@ const Callback = () => {
           }
 
           const payload = ["google","github","discord"].includes(provider)
-            ? { code, redirect_uri: `${window.location.origin}/callback` }
+            ? { code, redirect_uri: `${window.location.origin}/callback`, ...(isLinking ? { link: true } : {}) }
             : { code };
           const res = await axios.post(`/api/auth/${provider}`, payload);
 
@@ -61,6 +61,7 @@ const Callback = () => {
           
           localStorage.setItem("user", JSON.stringify(user));
           localStorage.removeItem("linking");
+          localStorage.removeItem("linking_provider");
           localStorage.removeItem("auth_provider");
           const returnTo = localStorage.getItem("auth_return_to");
           localStorage.removeItem("auth_return_to");

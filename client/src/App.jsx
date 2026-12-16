@@ -13,6 +13,7 @@ import Login from "./pages/Login";
 import DashboardLayout from "./pages/Dashboard/Layout";
 import ProtectedRoute from "./components/ProtectedRoute";
 import CookieConsent from "./components/CookieConsent";
+import MaintenanceGate from "./components/MaintenanceGate";
 import axios from "axios";
 import "./index.css";
 
@@ -68,6 +69,7 @@ function App() {
     <CartProvider>
       <Router>
         <CookieConsent />
+        <MaintenanceGate>
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/shop" element={<Shop />} />
@@ -105,6 +107,7 @@ function App() {
           />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </MaintenanceGate>
         {analyticsEnabled && <Analytics />}
       </Router>
     </CartProvider>

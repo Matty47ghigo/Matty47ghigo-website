@@ -121,6 +121,17 @@ const sanitizeUser = (user, access = null) => {
     userObj.isOwner = isOwner;
     userObj.permissions = access ? access.permissions : (isOwner ? [...PERMISSIONS] : (userObj.permissions || []));
     userObj.staffRole = access ? access.role : (userObj.staffRole || null);
+    // Metodi di accesso collegati allo stesso account (per il Profilo):
+    // password mai esposta, solo se e' impostata.
+    userObj.hasPassword = !!userObj.passwordHash;
+    const linked = userObj.linkedAccounts || {};
+    userObj.authMethods = {
+        password: !!userObj.passwordHash,
+        google: !!linked.google || userObj.provider === 'google',
+        github: !!linked.github || userObj.provider === 'github',
+        discord: !!linked.discord || userObj.provider === 'discord',
+        telegram: !!linked.telegram || userObj.provider === 'telegram',
+    };
     delete userObj.passwordHash;
     delete userObj.twoFactorSecret;
     delete userObj.twoFactorBackupCodes;

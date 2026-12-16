@@ -20,6 +20,7 @@ const PERMISSIONS = [
     'users.view',
     'newsletter.view', 'newsletter.manage',
     'analytics.view',
+    'maintenance.manage',
 ];
 
 // --- Schemas ---
@@ -194,7 +195,22 @@ const StatsSchema = new mongoose.Schema({
 const AdminConfigSchema = new mongoose.Schema({
     isSetup: { type: Boolean, default: false },
     passwordHash: String,
-    email: { type: String, default: "mattiaghigo60@gmail.com" }
+    email: { type: String, default: "mattiaghigo60@gmail.com" },
+    // Modalita' manutenzione: persistente su MongoDB, codice solo
+    // hashata (bcrypt), mai in chiaro.
+    maintenance: {
+        enabled: { type: Boolean, default: false },
+        message: { type: String, default: '' },
+        codeHash: { type: String, default: '' },
+        updatedAt: Date,
+        updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
+    }
+});
+
+// Tentativi codice manutenzione falliti (rate limit per IP hashata).
+const MaintenanceAttemptSchema = new mongoose.Schema({
+    ipHash: { type: String, required: true, index: true },
+    createdAt: { type: Date, default: Date.now, expires: 3600 }
 });
 
 const ProductSchema = new mongoose.Schema({
@@ -370,6 +386,7 @@ const Delivery = mongoose.model('Delivery', DeliverySchema);
 const DeliveryChunk = mongoose.model('DeliveryChunk', DeliveryChunkSchema);
 const StaffRole = mongoose.model('StaffRole', StaffRoleSchema);
 const TelegramLoginToken = mongoose.model('TelegramLoginToken', TelegramLoginTokenSchema);
+const MaintenanceAttempt = mongoose.model('MaintenanceAttempt', MaintenanceAttemptSchema);
 
 // --- Helpers ---
 
@@ -456,10 +473,38 @@ async function fixAdminRolesOnce() {
     }
 }
 
+// Controllo duplicati account multi-metodo: solo conteggi nei log,
+// nessun dato personale. Email duplicate esatte sono gia' impedite
+// dall'indice unique; qui cerchiamo varianti maiuscole/minuscole e
+// identita' social collegate a piu' account.
+async function logAccountDuplicates() {
+    try {
+        const emailGroups = await User.aggregate([
+            { $group: { _id: { $toLower: '$email' }, count: { $sum: 1 } } },
+            { $match: { count: { $gt: 1 } } },
+            { $count: 'groups' },
+        ]);
+        let linkedDuplicates = 0;
+        for (const provider of ['google', 'github', 'discord', 'telegram']) {
+            const groups = await User.aggregate([
+                { $match: { [`linkedAccounts.${provider}`]: { $nin: [null, ''] } } },
+                { $group: { _id: `$linkedAccounts.${provider}`, count: { $sum: 1 } } },
+                { $match: { count: { $gt: 1 } } },
+                { $count: 'groups' },
+            ]);
+            linkedDuplicates += groups[0]?.groups || 0;
+        }
+        console.log(`Account duplicati: email=${emailGroups[0]?.groups || 0} identitaSocial=${linkedDuplicates}`);
+    } catch (error) {
+        console.error('Account duplicates check error:', error.message);
+    }
+}
+
 mongoose.connect(MONGODB_URI)
     .then(async () => {
         console.log('Connected to MongoDB');
         await fixAdminRoles();
+        await logAccountDuplicates();
         await seedProducts();
     })
     .catch(err => console.error('MongoDB connection error:', err));
@@ -479,6 +524,7 @@ module.exports = {
     DeliveryChunk,
     StaffRole,
     TelegramLoginToken,
+    MaintenanceAttempt,
     PERMISSIONS,
     getAdminStatus,
     incrementVisitors,

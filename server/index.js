@@ -5,6 +5,7 @@ const bcrypt = require('bcryptjs');
 const axios = require('axios');
 const crypto = require('crypto');
 const cookieParser = require('cookie-parser');
+const jwt = require('jsonwebtoken');
 const { OAuth2Client } = require('google-auth-library');
 const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, TelegramLoginToken, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles } = require('./db');
 const { sendVerificationEmail, sendTicketClosedEmail, sendAdminNotification, send2FACodeEmail } = require('./email');
@@ -12,6 +13,7 @@ const shopRoutes = require('./shopRoutes');
 const downloadRoutes = require('./downloadRoutes');
 const newsletterRoutes = require('./newsletterRoutes');
 const roleRoutes = require('./roleRoutes');
+const { router: maintenanceRoutes, maintenanceMiddleware } = require('./maintenanceRoutes');
 const { authenticator } = require('otplib');
 const { generateToken, sanitizeUser, verifyToken, isAdmin, requirePermission, getAccess, setTokenCookie } = require('./authMiddleware');
 
@@ -52,6 +54,11 @@ app.use(cookieParser());  // Parse cookies from requests
 // Stripe webhook needs raw body - must be before bodyParser.json()
 // Unico endpoint attivo su Stripe: /api/shop/webhook/stripe
 app.use('/api/shop/webhook/stripe', express.raw({ type: 'application/json' }));
+
+// Manutenzione: blocca le API non essenziali quando attiva
+// (auth, webhook Stripe e endpoint manutenzione restano aperti).
+app.use(maintenanceMiddleware);
+app.use('/api', maintenanceRoutes);
 
 // Area Download: montata prima del parser JSON globale perche'
 // l'upload a pezzi e' binario grezzo con parser proprio (3MB/pezzo).
@@ -107,7 +114,9 @@ app.post('/api/auth/register', async (req, res) => {
     if (password.length < 8) return res.status(400).json({ message: 'La password deve avere almeno 8 caratteri.' });
     try {
         const existingUser = await User.findOne({ email });
-        if (existingUser) return res.status(400).json({ message: "Email già registrata" });
+        if (existingUser) return res.status(400).json({ message: existingUser.passwordHash
+            ? "Esiste gia' un account con questa email: accedi con email e password, oppure con Google/GitHub/Discord se l'hai collegato. E' lo stesso account."
+            : "Esiste gia' un account con questa email creato con login social: accedi con Google/GitHub/Discord, poi dal Profilo puoi impostare anche una password per la stessa email." });
 
         const salt = await bcrypt.genSalt(10);
         const passwordHash = await bcrypt.hash(password, salt);
@@ -173,7 +182,7 @@ app.post('/api/auth/login', async (req, res) => {
         const isMatch = await bcrypt.compare(password || '', user.passwordHash);
             if (!isMatch) return res.status(401).json({ message: "Credenziali non valide" });
         } else {
-            return res.status(400).json({ message: `Questo account è collegato tramite ${user.provider}. Usa il login social.` });
+            return res.status(400).json({ message: `Questo account non ha ancora una password: accedi con ${user.provider}, poi dal Profilo imposta una password, oppure usa 'Password dimenticata' per crearla via email.` });
         }
 
         const result = await handleTwoFactorCheck(user);
@@ -248,44 +257,121 @@ const handleTwoFactorCheck = async (user) => {
     return { requires2FA: false, user: sanitizeUser(user) };
 };
 
-// Social Auth Upsert Helper
+// --- Account multi-metodo ---
+// Stesso account con piu' metodi di accesso: email+password, Google,
+// GitHub, Discord, Telegram. Collegamento automatico SOLO per email
+// verificata dal provider o per identita' social gia' collegata;
+// mai per nome/username. Telegram senza email si collega per id.
+const socialConflict = (provider) => {
+    const err = new Error(`Questo account ${provider} e' gia' collegato a un altro account del sito. Accedi con quel account oppure scollegalo prima dal suo Profilo.`);
+    err.status = 409;
+    return err;
+};
+
+const findByLinkedIdentity = (provider, externalId) => (
+    externalId ? User.findOne({ [`linkedAccounts.${provider}`]: String(externalId) }) : null
+);
+
 const upsertSocialUser = async (profile) => {
-    const isAdmin = isAdminEmail(profile.email);
+    const email = normalizeEmail(profile.email);
+    const externalId = profile.externalId ? String(profile.externalId) : null;
+    const syntheticEmail = email.endsWith('@telegram.user');
 
-    // Find user by email
-    let user = await User.findOne({ email: profile.email });
+    // 1) Identita' social gia' collegata: entra in quell'account,
+    // anche se l'email del provider e' diversa o sintetica (Telegram).
+    const byIdentity = await findByLinkedIdentity(profile.provider, externalId);
+    // 2) Stessa email verificata: stesso account email+password/social.
+    const byEmail = (!syntheticEmail && profile.emailVerified)
+        ? await User.findOne({ email })
+        : (syntheticEmail ? await User.findOne({ email }) : null);
 
+    if (byIdentity && byEmail && String(byIdentity._id) !== String(byEmail._id)) {
+        throw socialConflict(profile.provider);
+    }
+
+    let user = byIdentity || byEmail;
     if (user) {
-        // If user exists, ensure they are verified and update their profile picture/last login
         user.isVerified = true;
         user.lastLogin = new Date();
-        user.isAdmin = isAdmin; // Update admin status based on email
+        // Admin solo proprietario, in base all'email dell'account:
+        // entrare via Telegram collegato non declassa/promuove nessuno.
+        user.isAdmin = isAdminEmail(user.email);
         user.picture = profile.picture || user.picture;
-
-        // Add to linked accounts if not already there
         if (!user.linkedAccounts) user.linkedAccounts = {};
-        user.linkedAccounts[profile.provider] = profile.externalId || 'linked';
-
-        // If this is a primary login (not a linking action), we might update the default provider
-        // but normally we keep the first one or the most recent.
+        if (externalId) user.linkedAccounts[profile.provider] = externalId;
         await user.save();
         return user;
     }
 
-    // New user
-    const newUser = await User.create({
+    if (!syntheticEmail && !profile.emailVerified) {
+        const err = new Error(`L'email fornita da ${profile.provider} non risulta verificata: verifica l'email sul provider o accedi con email e password.`);
+        err.status = 401;
+        throw err;
+    }
+
+    return User.create({
         name: profile.name,
         surname: profile.surname || '',
-        email: profile.email,
+        email,
         picture: profile.picture,
         provider: profile.provider,
-        linkedAccounts: { [profile.provider]: profile.externalId || 'linked' },
-        isAdmin: isAdmin,
+        linkedAccounts: { [profile.provider]: externalId || 'linked' },
+        isAdmin: isAdminEmail(email),
         isVerified: true,
         lastLogin: new Date()
     });
-    return newUser;
 };
+
+// Collegamento da Profilo (utente gia' loggato): aggancia l'identita'
+// social all'account corrente senza cambiare account/sessioni.
+const linkSocialToCurrentUser = async (req, profile) => {
+    const token = req.cookies?.token;
+    if (!token) {
+        const err = new Error('Sessione scaduta: accedi di nuovo e riprova a collegare l\'account.');
+        err.status = 401;
+        throw err;
+    }
+    let decoded;
+    try {
+        decoded = jwt.verify(token, process.env.JWT_SECRET);
+    } catch {
+        const err = new Error('Sessione scaduta: accedi di nuovo e riprova a collegare l\'account.');
+        err.status = 401;
+        throw err;
+    }
+    const user = await User.findById(decoded.userId);
+    if (!user) {
+        const err = new Error('Utente non trovato');
+        err.status = 404;
+        throw err;
+    }
+    const externalId = profile.externalId ? String(profile.externalId) : null;
+    const other = await findByLinkedIdentity(profile.provider, externalId);
+    if (other && String(other._id) !== String(user._id)) {
+        throw socialConflict(profile.provider);
+    }
+    // Email verificata del provider gia' usata da un altro account:
+    // conflitto, non unione silenziosa di due account con dati propri.
+    const email = normalizeEmail(profile.email);
+    if (email && profile.emailVerified && !email.endsWith('@telegram.user') && email !== normalizeEmail(user.email)) {
+        const emailOwner = await User.findOne({ email });
+        if (emailOwner && String(emailOwner._id) !== String(user._id)) {
+            const err = new Error(`L'email verificata di questo account ${profile.provider} appartiene gia' a un altro account del sito: accedi con quel metodo, entrerai nello stesso account di quell'email.`);
+            err.status = 409;
+            throw err;
+        }
+    }
+    if (!user.linkedAccounts) user.linkedAccounts = {};
+    user.linkedAccounts[profile.provider] = externalId || 'linked';
+    user.isVerified = true;
+    await user.save();
+    return user;
+};
+
+// Risolve login social o collegamento, secondo req.body.link.
+const resolveSocialUser = async (req, profile) => (
+    req.body?.link ? linkSocialToCurrentUser(req, profile) : upsertSocialUser(profile)
+);
 
 // Set Password for Social Users
 app.post('/api/auth/set-password', verifyToken, async (req, res) => {
@@ -316,8 +402,8 @@ app.post('/api/auth/forgot-password', async (req, res) => {
             return res.json({ message: "Se l'email esiste, riceverai un link per il reset." });
         }
 
-        if (user.provider !== 'standard' && !user.passwordHash) {
-            return res.json({ message: "Questo account utilizza il login social. Accedi con Google/Discord/GitHub." });
+        if (email.endsWith('@telegram.user')) {
+            return res.json({ message: "Se l'email esiste, riceverai un link per il reset." });
         }
 
         const token = crypto.randomBytes(32).toString('hex');
@@ -351,6 +437,7 @@ app.post('/api/auth/reset-password', async (req, res) => {
 
         const salt = await bcrypt.genSalt(10);
         user.passwordHash = await bcrypt.hash(newPassword, salt);
+        user.isVerified = true;
         user.resetPasswordToken = undefined;
         user.resetPasswordExpires = undefined;
         await user.save();
@@ -362,22 +449,46 @@ app.post('/api/auth/reset-password', async (req, res) => {
     }
 });
 
-// Link Social Account
+// Collegamento social: si fa dal Profilo con il flusso provider
+// (link:true sugli endpoint /api/auth/<provider>), mai dichiarando
+// un id a mano. Questo vecchio endpoint resta solo come errore chiaro.
 app.post('/api/auth/link/:provider', verifyToken, async (req, res) => {
-    const { externalId } = req.body; const userId = req.userId;
+    return res.status(400).json({ message: 'Collega l\'account dal Profilo con il pulsante Collega del provider.' });
+});
+
+// Scollega un metodo social: solo se resta almeno un altro accesso.
+app.post('/api/auth/unlink/:provider', verifyToken, async (req, res) => {
     const { provider } = req.params;
-    if (!['google','github','discord','telegram'].includes(provider) || !externalId) return res.status(400).json({ message: 'Provider o account da collegare non valido.' });
+    if (!['google', 'github', 'discord', 'telegram'].includes(provider)) {
+        return res.status(400).json({ message: 'Provider non valido.' });
+    }
     try {
-        const user = await User.findById(userId);
-        if (!user) return res.status(404).json({ message: "Utente non trovato" });
-
+        const user = await User.findById(req.userId);
+        if (!user) return res.status(404).json({ message: 'Utente non trovato' });
+        const linked = user.linkedAccounts || {};
+        const methods = [
+            ...(user.passwordHash ? ['password'] : []),
+            ...['google', 'github', 'discord', 'telegram'].filter(
+                (p) => linked[p] || user.provider === p,
+            ),
+        ];
+        if (!methods.includes(provider)) {
+            return res.status(400).json({ message: `Account ${provider} non collegato.` });
+        }
+        if (methods.length <= 1) {
+            return res.status(400).json({ message: 'Non puoi scollegare l\'unico metodo di accesso: imposta prima una password o collega un altro account.' });
+        }
         if (!user.linkedAccounts) user.linkedAccounts = {};
-        user.linkedAccounts[provider] = externalId;
+        user.linkedAccounts[provider] = null;
+        if (user.provider === provider) {
+            const remaining = methods.filter((m) => m !== provider);
+            user.provider = remaining.includes('password') ? 'standard' : remaining[0];
+        }
         await user.save();
-
-        res.json({ message: `Account ${provider} collegato con successo!` });
+        return res.json({ message: `Account ${provider} scollegato`, user: sanitizeUser(user) });
     } catch (error) {
-        res.status(500).json({ message: "Errore durante il collegamento account" });
+        console.error('Unlink error:', error.message);
+        return res.status(500).json({ message: 'Errore durante lo scollegamento' });
     }
 });
 
@@ -410,14 +521,17 @@ app.post('/api/auth/google', async (req, res) => {
         const ticket = await client.verifyIdToken({ idToken, audience: process.env.GOOGLE_CLIENT_ID });
         const payload = ticket.getPayload();
         if (!payload?.email) return res.status(400).json({ message: "Google non ha fornito un'email." });
-        const user = await upsertSocialUser({
+        if (payload.email_verified !== true) return res.status(401).json({ message: "L'email Google non risulta verificata: verificala su Google o accedi con email e password." });
+        const user = await resolveSocialUser(req, {
             name: payload.given_name || payload.name,
             surname: payload.family_name || '',
             email: payload.email,
+            emailVerified: true,
             picture: payload.picture,
             provider: 'google',
             externalId: payload.sub
         });
+        if (req.body?.link) return res.json({ message: 'Account Google collegato', linked: true, user: sanitizeUser(user) });
         const result = await handleTwoFactorCheck(user);
         if (result.requires2FA) {
             return res.json({ message: "2FA_REQUIRED", userId: result.userId, tempId: result.tempId });
@@ -433,7 +547,7 @@ app.post('/api/auth/google', async (req, res) => {
             invalid_grant: "Codice Google scaduto o già usato. Riprova l'accesso.",
             invalid_client: "Configurazione Google server non valida.",
         };
-        res.status(401).json({ message: messages[googleError] || "Accesso Google non riuscito. Riprova." });
+        res.status(error.status || 401).json({ message: error.status ? error.message : (messages[googleError] || "Accesso Google non riuscito. Riprova.") });
     }
 });
 
@@ -462,14 +576,15 @@ app.post('/api/auth/github', async (req, res) => {
         }
         if (!email) return res.status(400).json({ message: "GitHub non ha fornito un'email verificata. Rendila disponibile o usa un altro accesso." });
         const nameParts = (userRes.data.name || userRes.data.login).split(' ');
-        const user = await upsertSocialUser({ name: nameParts[0], surname: nameParts.slice(1).join(' '), email: normalizeEmail(email), picture: userRes.data.avatar_url, provider: 'github', externalId: userRes.data.id.toString() });
+        const user = await resolveSocialUser(req, { name: nameParts[0], surname: nameParts.slice(1).join(' '), email: normalizeEmail(email), emailVerified: true, picture: userRes.data.avatar_url, provider: 'github', externalId: userRes.data.id.toString() });
+        if (req.body?.link) return res.json({ message: 'Account GitHub collegato', linked: true, user: sanitizeUser(user) });
         const result = await handleTwoFactorCheck(user);
         if (result.requires2FA) return res.json({ message: "2FA_REQUIRED", userId: result.userId, tempId: result.tempId });
         setTokenCookie(res, generateToken(result.user._id, result.user.email));
         res.json({ message: "Accesso GitHub effettuato", user: result.user });
     } catch (error) {
         console.error("GitHub Auth Error:", error.response?.data?.error || error.message);
-        res.status(401).json({ message: "Accesso GitHub non riuscito. Riprova." });
+        res.status(error.status || 401).json({ message: error.status ? error.message : "Accesso GitHub non riuscito. Riprova." });
     }
 });
 
@@ -499,22 +614,24 @@ app.post('/api/auth/discord', async (req, res) => {
             headers: { Authorization: `Bearer ${tokenRes.data.access_token}` }
         });
 
-        if (!userRes.data.email) {
-            return res.status(400).json({ message: "Impossibile ottenere l'email da Discord. Assicurati di aver verificato l'email sul tuo account Discord." });
+        if (!userRes.data.email || userRes.data.verified !== true) {
+            return res.status(400).json({ message: "Impossibile ottenere un'email verificata da Discord. Verifica l'email sul tuo account Discord o accedi con email e password." });
         }
 
         const picture = userRes.data.avatar
             ? `https://cdn.discordapp.com/avatars/${userRes.data.id}/${userRes.data.avatar}.png`
             : `https://cdn.discordapp.com/embed/avatars/${parseInt(userRes.data.id) % 5}.png`;
 
-        const user = await upsertSocialUser({
+        const user = await resolveSocialUser(req, {
             name: userRes.data.global_name || userRes.data.username,
             surname: '',
             email: userRes.data.email,
+            emailVerified: true,
             picture: picture,
             provider: 'discord',
             externalId: userRes.data.id
         });
+        if (req.body?.link) return res.json({ message: 'Account Discord collegato', linked: true, user: sanitizeUser(user) });
 
         const result = await handleTwoFactorCheck(user);
         if (result.requires2FA) {
@@ -530,7 +647,7 @@ app.post('/api/auth/discord', async (req, res) => {
         res.json({ message: "Discord login successful", user: result.user });
     } catch (error) {
         console.error("Discord Auth Error:", error.response?.data || error.message);
-        res.status(401).json({ message: "Accesso Discord non riuscito: codice scaduto o redirect non autorizzato nel Discord Developer Portal." });
+        res.status(error.status || 401).json({ message: error.status ? error.message : "Accesso Discord non riuscito: codice scaduto o redirect non autorizzato nel Discord Developer Portal." });
     }
 });
 
@@ -584,7 +701,7 @@ app.post('/api/auth/telegram', async (req, res) => {
         const telegramEmail = `telegram_${id}@telegram.user`;
         const picture = photo_url || `https://ui-avatars.com/api/?name=${encodeURIComponent(first_name)}&background=0088cc&color=fff`;
 
-        const user = await upsertSocialUser({
+        const user = await resolveSocialUser(req, {
             name: first_name || username || 'Telegram',
             surname: last_name || '',
             email: telegramEmail,
@@ -592,6 +709,7 @@ app.post('/api/auth/telegram', async (req, res) => {
             provider: 'telegram',
             externalId: id.toString()
         });
+        if (req.body?.link) return res.json({ message: 'Account Telegram collegato', linked: true, user: sanitizeUser(user) });
 
         const result = await handleTwoFactorCheck(user);
         if (result.requires2FA) {
@@ -607,7 +725,7 @@ app.post('/api/auth/telegram', async (req, res) => {
         res.json({ message: "Telegram login successful", user: result.user });
     } catch (error) {
         console.error("Telegram Auth Error:", error.message);
-        res.status(500).json({ message: `Errore Telegram: ${error.message}` });
+        res.status(error.status || 500).json({ message: error.status ? error.message : `Errore Telegram: ${error.message}` });
     }
 });
 
@@ -808,7 +926,7 @@ app.post('/api/auth/telegram/bot/poll', async (req, res) => {
 
         const telegramEmail = `telegram_${consumed.telegramId}@telegram.user`;
         const displayName = consumed.telegramFirstName || consumed.telegramUsername || 'Telegram';
-        const user = await upsertSocialUser({
+        const user = await resolveSocialUser(req, {
             name: displayName,
             surname: consumed.telegramLastName || '',
             email: telegramEmail,
@@ -816,6 +934,9 @@ app.post('/api/auth/telegram/bot/poll', async (req, res) => {
             provider: 'telegram',
             externalId: consumed.telegramId,
         });
+        if (req.body?.link) {
+            return res.json({ status: 'confirmed', message: 'Account Telegram collegato', linked: true, user: sanitizeUser(user) });
+        }
         const result = await handleTwoFactorCheck(user);
         if (result.requires2FA) {
             return res.json({ status: 'confirmed', message: '2FA_REQUIRED', userId: result.userId, tempId: result.tempId });
@@ -824,7 +945,7 @@ app.post('/api/auth/telegram/bot/poll', async (req, res) => {
         return res.json({ status: 'confirmed', message: 'Telegram login successful', user: result.user });
     } catch (error) {
         console.error('Telegram bot login poll error:', error.message);
-        return res.status(500).json({ message: 'Accesso Telegram non riuscito. Riprova.' });
+        return res.status(error.status || 500).json({ message: error.status ? error.message : 'Accesso Telegram non riuscito. Riprova.' });
     }
 });
 

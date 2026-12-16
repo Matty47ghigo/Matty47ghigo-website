@@ -19,6 +19,7 @@ import {
   Bell,
   BarChart3,
   ShieldAlert,
+  Wrench,
   Tag,
   Mail,
   Package,
@@ -46,6 +47,7 @@ import AdminProducts from "./AdminProducts";
 import AdminSync from "./AdminSync";
 import AdminDownloads from "./AdminDownloads";
 import AdminRoles from "./AdminRoles";
+import AdminMaintenance from "./AdminMaintenance";
 import api from "../../utils/api";
 
 const DashboardLayout = () => {
@@ -118,6 +120,7 @@ const DashboardLayout = () => {
     { name: "Utenti", path: "/dashboard/users", icon: User, perm: "users.view" },
     { name: "Area Download Utenti", path: "/dashboard/admin-downloads", icon: Download, perm: "downloads.view" },
     { name: "Newsletter", path: "/dashboard/newsletter", icon: Mail, perm: "newsletter.view" },
+    { name: "Manutenzione", path: "/dashboard/admin-maintenance", icon: Wrench, perm: "maintenance.manage" },
   ];
   for (const item of staffItems) {
     if (can(item.perm)) navItems.push({ ...item, adminOnly: true });
@@ -304,6 +307,7 @@ const DashboardLayout = () => {
             {can("downloads.view") && <Route path="/admin-downloads" element={<AdminDownloads />} />}
             {can("analytics.view") && <Route path="/stats" element={<AdminStats />} />}
             {can("newsletter.view") && <Route path="/newsletter" element={<NewsletterAdmin />} />}
+            {can("maintenance.manage") && <Route path="/admin-maintenance" element={<AdminMaintenance />} />}
             {isOwner && (
               <>
                 <Route path="/admin-roles" element={<AdminRoles />} />

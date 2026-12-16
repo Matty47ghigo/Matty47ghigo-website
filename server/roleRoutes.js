@@ -25,6 +25,7 @@ const PERMISSION_LABELS = {
     'newsletter.view': 'Newsletter: vedere gli iscritti',
     'newsletter.manage': 'Newsletter: creare e inviare post',
     'analytics.view': 'Analytics: vedere le statistiche',
+    'maintenance.manage': 'Manutenzione: attivare/disattivare la manutenzione del sito',
 };
 
 const cleanPermissions = (value) => {
