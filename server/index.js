@@ -891,6 +891,33 @@ app.patch('/api/tickets/:id', async (req, res) => {
     });
 });
 
+// Collega un ticket a un ordine (admin): utile quando il cliente ha
+// scritto il codice ordine/transazione nel ticket senza collegamento
+// automatico. Ordine e ticket devono essere dello stesso utente.
+app.patch('/api/tickets/:id/link-order', verifyToken, isAdmin, async (req, res) => {
+    try {
+        const ticket = await Ticket.findById(req.params.id);
+        if (!ticket) return res.status(404).json({ message: 'Ticket non trovato' });
+        if (!req.body.orderId) {
+            ticket.orderId = null;
+            ticket.orderNumber = null;
+        } else {
+            const order = await Order.findById(req.body.orderId).select('userId orderNumber');
+            if (!order) return res.status(404).json({ message: 'Ordine non trovato' });
+            if (String(order.userId) !== String(ticket.userId)) {
+                return res.status(400).json({ message: 'Ordine e ticket sono di utenti diversi' });
+            }
+            ticket.orderId = order._id;
+            ticket.orderNumber = order.orderNumber || null;
+        }
+        await ticket.save();
+        res.json(ticket);
+    } catch (error) {
+        console.error('Ticket link-order error:', error);
+        res.status(500).json({ message: 'Errore collegamento ticket-ordine' });
+    }
+});
+
 // Get Recent Feedback (for admin dashboard)
 app.get('/api/feedback/recent', async (req, res) => {
     try {

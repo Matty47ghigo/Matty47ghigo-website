@@ -17,8 +17,12 @@ import {
   RefreshCw,
   CreditCard,
   ExternalLink,
+  LifeBuoy,
+  Download,
 } from "lucide-react";
 import api from "../../utils/api";
+import { Link } from "react-router-dom";
+import DeliveryManager from "../../components/DeliveryManager";
 import { STRIPE_DASHBOARD_URL } from "../../utils/links";
 
 // Calendly: un tipo di evento "Consulenza 1 o 2 ore" con
@@ -57,6 +61,9 @@ const AdminOrders = () => {
   const [bookingForm, setBookingForm] = useState(null);
   const [savingBooking, setSavingBooking] = useState(false);
   const [filter, setFilter] = useState("all");
+  // Ticket + consegne sincronizzati con l'ordine selezionato
+  const [orderContext, setOrderContext] = useState(null);
+  const [contextLoading, setContextLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [stats, setStats] = useState({
     total: 0,
@@ -103,6 +110,30 @@ const AdminOrders = () => {
       slotsBooked: b.slotsBooked || "",
     });
   }, [selectedOrder]);
+
+  // Quando apri un ordine, carica ticket collegati e ticket del
+  // cliente (per collegarli) dalla stessa fonte dell'Area Download.
+  useEffect(() => {
+    if (!selectedOrder?._id) { setOrderContext(null); return; }
+    let cancelled = false;
+    setContextLoading(true);
+    api.get(`/api/admin/orders/${selectedOrder._id}/context`)
+      .then((res) => { if (!cancelled) setOrderContext(res.data); })
+      .catch((err) => { console.error("Errore contesto ordine:", err); if (!cancelled) setOrderContext(null); })
+      .finally(() => { if (!cancelled) setContextLoading(false); });
+    return () => { cancelled = true; };
+  }, [selectedOrder?._id]);
+
+  const linkTicketToOrder = async (ticketId) => {
+    if (!selectedOrder) return;
+    try {
+      await api.patch(`/api/tickets/${ticketId}/link-order`, { orderId: selectedOrder._id });
+      const res = await api.get(`/api/admin/orders/${selectedOrder._id}/context`);
+      setOrderContext(res.data);
+    } catch (err) {
+      alert(err.response?.data?.message || "Errore collegamento ticket");
+    }
+  };
 
   const fetchOrders = async () => {
     try {
@@ -1468,6 +1499,69 @@ const AdminOrders = () => {
                     </div>
                   </div>
                 )}
+
+                {/* Ticket + Area Download sincronizzati con questo ordine */}
+                <div className="card" style={{ padding: "1rem", marginBottom: "1.5rem" }}>
+                  <h4 style={{ fontSize: "0.95rem", fontWeight: 800, marginBottom: "0.75rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                    <LifeBuoy size={18} /> Ticket collegati a questo ordine
+                  </h4>
+                  {contextLoading ? (
+                    <p className="text-muted text-sm">Caricamento ticket...</p>
+                  ) : !orderContext ? (
+                    <p className="text-muted text-sm">Ticket non caricati. Riapri l'ordine per riprovare.</p>
+                  ) : (
+                    <>
+                      {(orderContext.linkedTickets || []).length === 0 ? (
+                        <p className="text-muted text-sm" style={{ marginBottom: "0.75rem" }}>
+                          Nessun ticket collegato a questo ordine. Se il cliente
+                          ha aperto un ticket scrivendo il codice ordine, collegalo qui sotto.
+                        </p>
+                      ) : (orderContext.linkedTickets || []).map((ticket) => (
+                        <p key={ticket._id} style={{ margin: "0.35rem 0", fontSize: "0.875rem" }}>
+                          <Link to={`/dashboard/support?ticket=${ticket._id}`} style={{ color: "#00e5ff", fontWeight: 700 }}>
+                            {ticket.subject}
+                          </Link>
+                          <span className="text-muted"> [{ticket.status}] · {ticket.userId?.name || ""} {ticket.userId?.email || ""}</span>
+                        </p>
+                      ))}
+                      {(orderContext.userTickets || []).filter((t) => !(orderContext.linkedTickets || []).some((lt) => lt._id === t._id)).length > 0 && (
+                        <div style={{ marginTop: "0.75rem" }}>
+                          <p className="text-muted text-sm" style={{ marginBottom: "0.4rem" }}>Altri ticket di questo cliente (collegabili a questo ordine):</p>
+                          {(orderContext.userTickets || [])
+                            .filter((t) => !(orderContext.linkedTickets || []).some((lt) => lt._id === t._id))
+                            .map((ticket) => (
+                              <p key={ticket._id} style={{ margin: "0.35rem 0", fontSize: "0.875rem", display: "flex", gap: "0.6rem", alignItems: "center", flexWrap: "wrap" }}>
+                                <Link to={`/dashboard/support?ticket=${ticket._id}`} style={{ color: "#00e5ff", fontWeight: 600 }}>
+                                  {ticket.subject}
+                                </Link>
+                                <span className="text-muted">[{ticket.status}]</span>
+                                <button onClick={() => linkTicketToOrder(ticket._id)} className="btn-secondary" style={{ padding: "0.3rem 0.7rem", fontSize: "0.7rem" }}>
+                                  Collega a questo ordine
+                                </button>
+                              </p>
+                            ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  <h4 style={{ fontSize: "0.95rem", fontWeight: 800, margin: "1.5rem 0 0.75rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                    <Download size={18} /> Area Download del cliente
+                  </h4>
+                  <p className="text-muted text-sm" style={{ marginBottom: "1rem", lineHeight: 1.6 }}>
+                    Aggiungi qui file zip, link GitHub, link del sito sul
+                    dominio del cliente, note/accessi: tutto sincronizzato
+                    con questo ordine e con il ticket selezionato, visibile
+                    solo al cliente in Dashboard -&gt; Download.
+                  </p>
+                  <DeliveryManager
+                    userId={orderContext?.order?.userId || selectedOrder.userId?._id || selectedOrder.userId || null}
+                    tickets={orderContext?.userTickets || []}
+                    orders={[selectedOrder]}
+                    presetOrderId={selectedOrder._id}
+                    presetTicketId={(orderContext?.linkedTickets || [])[0]?._id || ""}
+                  />
+                </div>
 
                 {/* Totals */}
                 <div className="card" style={{ padding: "1rem" }}>

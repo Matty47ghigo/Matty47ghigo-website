@@ -2,30 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../utils/api';
 import { motion, AnimatePresence } from 'framer-motion';
-import { User, Shield, Globe, Calendar, CheckCircle, Clock, LifeBuoy, Upload, Download, Trash2, X } from 'lucide-react';
-
-const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB, come lato server
-const CHUNK_SIZE = 3 * 1024 * 1024; // pezzi da 3 MB (limite Vercel ~4.5MB/richiesta)
-
-const formatSize = (bytes) => {
-    if (!bytes && bytes !== 0) return '';
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-};
+import { User, Shield, Globe, Calendar, CheckCircle, Clock, LifeBuoy, Upload, Download, X } from 'lucide-react';
+import DeliveryManager from '../../components/DeliveryManager';
 
 const Users = () => {
     const [users, setUsers] = useState([]);
-    // Pannello consegne: carica file sul cliente selezionato
+    // Pannello consegne: file/link/note sul cliente selezionato
     const [panelUser, setPanelUser] = useState(null);
-    const [deliveries, setDeliveries] = useState([]);
     const [panelOrders, setPanelOrders] = useState([]);
-    const [form, setForm] = useState({ title: '', notes: '', ticketId: '', orderId: '' });
-    const [file, setFile] = useState(null);
-    const [uploading, setUploading] = useState(false);
-    const [progress, setProgress] = useState(0);
-    const [panelMsg, setPanelMsg] = useState('');
-    const [panelError, setPanelError] = useState('');
 
     useEffect(() => {
         fetchUsers();
@@ -58,94 +42,11 @@ const Users = () => {
 
     const openPanel = async (user) => {
         setPanelUser(user);
-        setForm({ title: '', notes: '', ticketId: '', orderId: '' });
-        setFile(null);
-        setProgress(0);
-        setPanelMsg('');
-        setPanelError('');
-        setDeliveries([]);
         setPanelOrders([]);
         try {
-            const [delRes, ordRes] = await Promise.all([
-                api.get(`/api/admin/users/${user._id}/downloads`),
-                api.get(`/api/users/${user._id}/orders`).catch(() => ({ data: [] })),
-            ]);
-            setDeliveries(Array.isArray(delRes.data) ? delRes.data : []);
+            const ordRes = await api.get(`/api/users/${user._id}/orders`).catch(() => ({ data: [] }));
             setPanelOrders(Array.isArray(ordRes.data) ? ordRes.data : []);
-        } catch (err) {
-            console.error(err);
-            setPanelError('Errore caricamento consegne del cliente.');
-        }
-    };
-
-    const refreshPanel = async (user) => {
-        try {
-            const res = await api.get(`/api/admin/users/${user._id}/downloads`);
-            setDeliveries(Array.isArray(res.data) ? res.data : []);
         } catch (err) { console.error(err); }
-        fetchUsers();
-    };
-
-    const handleUpload = async () => {
-        if (!panelUser || uploading) return;
-        setPanelError('');
-        setPanelMsg('');
-        if (!file) { setPanelError('Scegli un file da caricare (zip, cartella zippata, qualsiasi file).'); return; }
-        if (!form.title.trim()) { setPanelError('Inserisci un titolo per la consegna.'); return; }
-        if (file.size > MAX_FILE_SIZE) {
-            setPanelError(`File troppo grande (${formatSize(file.size)}): massimo 50 MB. Comprimilo in zip o dividilo.`);
-            return;
-        }
-        setUploading(true);
-        setProgress(0);
-        try {
-            const initRes = await api.post(`/api/admin/users/${panelUser._id}/downloads/init`, {
-                title: form.title.trim(),
-                notes: form.notes.trim(),
-                fileName: file.name,
-                mimeType: file.type || 'application/octet-stream',
-                size: file.size,
-                ticketId: form.ticketId || undefined,
-                orderId: form.orderId || undefined,
-            });
-            const deliveryId = initRes.data.delivery._id;
-            const chunkSize = initRes.data.chunkSize || CHUNK_SIZE;
-            const totalChunks = Math.ceil(file.size / chunkSize);
-            for (let i = 0; i < totalChunks; i += 1) {
-                const chunk = file.slice(i * chunkSize, Math.min(file.size, (i + 1) * chunkSize));
-                // eslint-disable-next-line no-await-in-loop
-                await api.post(`/api/admin/downloads/${deliveryId}/chunks/${i}`, chunk, {
-                    headers: { 'Content-Type': 'application/octet-stream' },
-                });
-                setProgress(Math.round(((i + 1) / totalChunks) * 100));
-            }
-            await api.post(`/api/admin/downloads/${deliveryId}/complete`, {});
-            setPanelMsg(`Fatto: "${form.title.trim()}" caricato per ${panelUser.name || panelUser.email}. Lo trova in Dashboard -> Download${form.ticketId ? ' e gli ho scritto nel ticket' : ''}.`);
-            setForm({ title: '', notes: '', ticketId: '', orderId: '' });
-            setFile(null);
-            await refreshPanel(panelUser);
-        } catch (err) {
-            console.error(err);
-            setPanelError(err.response?.data?.message || 'Caricamento non riuscito. Riprova.');
-        } finally {
-            setUploading(false);
-        }
-    };
-
-    const handleDeleteDelivery = async (delivery) => {
-        if (!confirm(`Eliminare la consegna "${delivery.title}" (${delivery.fileName})? Il cliente non potra' piu' scaricarla.`)) return;
-        try {
-            await api.delete(`/api/admin/downloads/${delivery._id}`);
-            if (panelUser) await refreshPanel(panelUser);
-        } catch (err) {
-            alert(err.response?.data?.message || 'Errore eliminazione consegna');
-        }
-    };
-
-    const inputStyle = {
-        width: '100%', padding: '0.75rem', background: 'rgba(255,255,255,0.02)',
-        border: '1px solid var(--border-subtle)', borderRadius: '0.75rem',
-        color: 'white', fontSize: '0.875rem',
     };
 
     return (
@@ -264,7 +165,7 @@ const Users = () => {
                                                     className="btn-primary"
                                                     style={{ padding: '0.375rem 0.75rem', fontSize: '0.65rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                                                 >
-                                                    <Upload size={12} /> Carica file
+                                                    <Upload size={12} /> Consegne
                                                 </button>
                                                 <button
                                                     onClick={() => toggleRole(user._id, user.isAdmin)}
@@ -296,7 +197,7 @@ const Users = () => {
                     <motion.div
                         initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
                         style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 1000, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', overflowY: 'auto', padding: '1rem' }}
-                        onClick={() => !uploading && setPanelUser(null)}
+                        onClick={() => setPanelUser(null)}
                     >
                         <motion.div
                             initial={{ y: 24, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 24, opacity: 0 }}
@@ -306,10 +207,10 @@ const Users = () => {
                         >
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', marginBottom: '1rem' }}>
                                 <div>
-                                    <h3 className="text-xl font-bold">Carica file per {panelUser.name} {panelUser.surname}</h3>
-                                    <p className="text-muted text-sm">{panelUser.email} · il file apparira' nella sua Dashboard -&gt; Download, solo per lui.</p>
+                                    <h3 className="text-xl font-bold">Area Download di {panelUser.name} {panelUser.surname}</h3>
+                                    <p className="text-muted text-sm">{panelUser.email} · file, link e note appariranno nella sua Dashboard -&gt; Download, solo per lui.</p>
                                 </div>
-                                <button onClick={() => !uploading && setPanelUser(null)} className="btn-secondary" style={{ padding: '0.5rem' }} aria-label="Chiudi">
+                                <button onClick={() => setPanelUser(null)} className="btn-secondary" style={{ padding: '0.5rem' }} aria-label="Chiudi">
                                     <X size={16} />
                                 </button>
                             </div>
@@ -328,81 +229,12 @@ const Users = () => {
                                 </div>
                             )}
 
-                            <div className="flex-col gap-4" style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                                <input
-                                    type="text" placeholder="Titolo consegna (es. Il tuo bot Discord pronto)"
-                                    value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })}
-                                    style={inputStyle}
-                                />
-                                <textarea
-                                    placeholder="Note per il cliente (opzionale): come attivarlo/installarlo, ecc."
-                                    value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                                    rows={3} style={{ ...inputStyle, resize: 'vertical' }}
-                                />
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                                    <select value={form.ticketId} onChange={(e) => setForm({ ...form, ticketId: e.target.value })} style={inputStyle}>
-                                        <option value="">Ticket collegato (opzionale)</option>
-                                        {(panelUser.tickets || []).map((ticket) => (
-                                            <option key={ticket._id} value={ticket._id}>{ticket.subject} [{ticket.status}]</option>
-                                        ))}
-                                    </select>
-                                    <select value={form.orderId} onChange={(e) => setForm({ ...form, orderId: e.target.value })} style={inputStyle}>
-                                        <option value="">Ordine collegato (opzionale)</option>
-                                        {panelOrders.map((order) => (
-                                            <option key={order._id} value={order._id}>
-                                                {order.orderNumber || order._id} · {(order.items || []).map((it) => it.name).join(', ')} [{order.status}]
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                                <div>
-                                    <input
-                                        type="file"
-                                        onChange={(e) => setFile(e.target.files?.[0] || null)}
-                                        style={{ color: 'white', fontSize: '0.85rem', width: '100%' }}
-                                    />
-                                    <p className="text-muted text-sm" style={{ marginTop: '0.35rem' }}>
-                                        Zip, cartella zippata o qualsiasi file, massimo 50 MB.
-                                        {file ? ` Selezionato: ${file.name} (${formatSize(file.size)})` : ' Per una cartella: comprimila prima in .zip.'}
-                                    </p>
-                                </div>
-
-                                {uploading && (
-                                    <div>
-                                        <div style={{ height: '8px', background: 'rgba(255,255,255,0.08)', borderRadius: '100px', overflow: 'hidden' }}>
-                                            <div style={{ height: '100%', width: `${progress}%`, background: '#00e5ff', transition: 'width 0.2s' }} />
-                                        </div>
-                                        <p className="text-muted text-sm" style={{ marginTop: '0.35rem' }}>Caricamento... {progress}%</p>
-                                    </div>
-                                )}
-                                {panelError && <p className="text-sm" style={{ color: '#f87171' }}>{panelError}</p>}
-                                {panelMsg && <p className="text-sm" style={{ color: '#4ade80' }}>{panelMsg}</p>}
-
-                                <button onClick={handleUpload} disabled={uploading} className="btn-primary" style={{ opacity: uploading ? 0.6 : 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
-                                    <Upload size={16} /> {uploading ? `Caricamento ${progress}%` : 'Carica sul cliente'}
-                                </button>
-                            </div>
-
-                            <div style={{ marginTop: '1.75rem' }}>
-                                <h4 style={{ fontWeight: 800, marginBottom: '0.75rem' }}>File gia' consegnati a questo cliente</h4>
-                                {deliveries.length === 0 ? (
-                                    <p className="text-muted text-sm">Nessuna consegna ancora.</p>
-                                ) : deliveries.map((delivery) => (
-                                    <div key={delivery._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', padding: '0.75rem 0', borderTop: '1px solid var(--border-subtle)' }}>
-                                        <div>
-                                            <p style={{ fontWeight: 700, color: 'white', fontSize: '0.875rem' }}>{delivery.title}</p>
-                                            <p className="text-muted" style={{ fontSize: '0.75rem' }}>
-                                                {delivery.fileName} · {formatSize(delivery.size)} · {new Date(delivery.createdAt).toLocaleDateString('it-IT')}
-                                                {delivery.status !== 'ready' ? ' · caricamento incompleto' : ` · scaricato ${delivery.downloadCount || 0} volte`}
-                                                {delivery.orderNumber ? ` · Ordine ${delivery.orderNumber}` : ''}
-                                            </p>
-                                        </div>
-                                        <button onClick={() => handleDeleteDelivery(delivery)} className="btn-secondary" style={{ padding: '0.5rem', color: '#f87171' }} title="Elimina consegna">
-                                            <Trash2 size={15} />
-                                        </button>
-                                    </div>
-                                ))}
-                            </div>
+                            <DeliveryManager
+                                userId={panelUser._id}
+                                tickets={panelUser.tickets || []}
+                                orders={panelOrders}
+                                onChanged={fetchUsers}
+                            />
                         </motion.div>
                     </motion.div>
                 )}

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Download, FileArchive, LifeBuoy, PackageOpen } from "lucide-react";
+import { Download, FileArchive, LifeBuoy, PackageOpen, Link2, StickyNote, ExternalLink, Copy, Check } from "lucide-react";
 import api from "../../utils/api";
 
 const formatSize = (bytes) => {
@@ -16,6 +16,7 @@ const Downloads = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [downloadingId, setDownloadingId] = useState(null);
+  const [copiedId, setCopiedId] = useState(null);
 
   useEffect(() => {
     api
@@ -50,6 +51,26 @@ const Downloads = () => {
     }
   };
 
+  const copyContent = async (item) => {
+    try {
+      await navigator.clipboard.writeText(item.content || "");
+      setCopiedId(item._id);
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch (err) { console.error(err); }
+  };
+
+  // Raggruppa per ordine/prodotto: consegne dello stesso ordine insieme.
+  const groups = [];
+  const groupByKey = {};
+  for (const item of downloads) {
+    const key = item.orderNumber || item.orderId || "generale";
+    if (!groupByKey[key]) {
+      groupByKey[key] = { key, label: item.orderNumber ? `Ordine ${item.orderNumber}` : "Le tue consegne", items: [] };
+      groups.push(groupByKey[key]);
+    }
+    groupByKey[key].items.push(item);
+  }
+
   return (
     <div style={{ maxWidth: "1152px" }}>
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex-col gap-8">
@@ -75,11 +96,12 @@ const Downloads = () => {
         ) : downloads.length === 0 ? (
           <div className="card" style={{ padding: "2rem", textAlign: "center" }}>
             <PackageOpen size={36} style={{ opacity: 0.4, margin: "0 auto 1rem" }} />
-            <h3 className="text-xl font-bold mb-2">Nessun file ancora</h3>
+            <h3 className="text-xl font-bold mb-2">Nessun file caricato</h3>
             <p className="text-muted text-sm" style={{ marginBottom: "1.5rem", lineHeight: 1.6 }}>
-              Hai acquistato un prodotto? Apri un ticket in Assistenza e
-              dicci come lo vuoi: quando il file sara' pronto, lo troverai
-              qui da scaricare.
+              La tua consegna e' in preparazione. Hai acquistato un
+              prodotto? Apri un ticket in Assistenza e dicci come lo vuoi
+              (puoi scrivere il codice ordine): quando sara' pronto,
+              troverai qui file, link e accessi da scaricare.
             </p>
             <Link
               to="/dashboard/support?new=1"
@@ -90,45 +112,60 @@ const Downloads = () => {
             </Link>
           </div>
         ) : (
-          <div style={{ display: "grid", gap: "1rem" }}>
-            {downloads.map((item) => (
-              <div
-                key={item._id}
-                className="card"
-                style={{
-                  padding: "1.5rem",
-                  display: "flex",
-                  flexWrap: "wrap",
-                  gap: "1rem",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                }}
-              >
-                <div style={{ display: "flex", gap: "1rem", alignItems: "flex-start", minWidth: "240px", flex: 1 }}>
-                  <FileArchive size={28} style={{ color: "#00e5ff", flexShrink: 0 }} />
-                  <div>
-                    <p style={{ fontWeight: 800, color: "white" }}>{item.title}</p>
-                    <p className="text-muted text-sm" style={{ marginTop: "0.25rem" }}>
-                      {item.fileName} · {formatSize(item.size)} ·{" "}
-                      {new Date(item.createdAt).toLocaleDateString("it-IT")}
-                      {item.orderNumber ? ` · Ordine ${item.orderNumber}` : ""}
-                    </p>
-                    {item.notes && (
-                      <p className="text-sm" style={{ marginTop: "0.5rem", lineHeight: 1.6, color: "var(--text-dim)" }}>
-                        {item.notes}
-                      </p>
-                    )}
-                  </div>
+          <div style={{ display: "grid", gap: "2rem" }}>
+            {groups.map((group) => (
+              <div key={group.key}>
+                <h3 style={{ fontSize: "0.8rem", fontWeight: 900, textTransform: "uppercase", letterSpacing: "0.1em", opacity: 0.55, marginBottom: "0.75rem" }}>
+                  {group.label}
+                </h3>
+                <div style={{ display: "grid", gap: "1rem" }}>
+                  {group.items.map((item) => {
+                    const type = item.type || "file";
+                    const Icon = type === "link" ? Link2 : type === "note" ? StickyNote : FileArchive;
+                    return (
+                      <div
+                        key={item._id}
+                        className="card"
+                        style={{ padding: "1.5rem", display: "flex", flexWrap: "wrap", gap: "1rem", alignItems: "flex-start", justifyContent: "space-between" }}
+                      >
+                        <div style={{ display: "flex", gap: "1rem", alignItems: "flex-start", minWidth: "240px", flex: 1 }}>
+                          <Icon size={28} style={{ color: "#00e5ff", flexShrink: 0 }} />
+                          <div style={{ minWidth: 0 }}>
+                            <p style={{ fontWeight: 800, color: "white" }}>{item.title}</p>
+                            <p className="text-muted text-sm" style={{ marginTop: "0.25rem", wordBreak: "break-all" }}>
+                              {type === "file" && `${item.fileName} · ${formatSize(item.size)} · `}
+                              {type === "link" && `${item.url} · `}
+                              {new Date(item.createdAt).toLocaleDateString("it-IT")}
+                            </p>
+                            {item.notes && (
+                              <p className="text-sm" style={{ marginTop: "0.5rem", lineHeight: 1.6, color: "var(--text-dim)" }}>{item.notes}</p>
+                            )}
+                            {type === "note" && item.content && (
+                              <pre style={{ marginTop: "0.75rem", padding: "1rem", background: "rgba(255,255,255,0.03)", border: "1px solid var(--border-subtle)", borderRadius: "0.75rem", whiteSpace: "pre-wrap", wordBreak: "break-word", fontSize: "0.85rem", lineHeight: 1.6, color: "white" }}>
+                                {item.content}
+                              </pre>
+                            )}
+                          </div>
+                        </div>
+                        {type === "file" && (
+                          <button onClick={() => handleDownload(item)} disabled={downloadingId === item._id} className="btn-primary" style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", opacity: downloadingId === item._id ? 0.6 : 1 }}>
+                            <Download size={18} /> {downloadingId === item._id ? "Scaricamento..." : "Scarica"}
+                          </button>
+                        )}
+                        {type === "link" && item.url && (
+                          <a href={item.url} target="_blank" rel="noopener noreferrer" className="btn-primary" style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", textDecoration: "none" }}>
+                            <ExternalLink size={18} /> Apri link
+                          </a>
+                        )}
+                        {type === "note" && item.content && (
+                          <button onClick={() => copyContent(item)} className="btn-secondary" style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem" }}>
+                            {copiedId === item._id ? <Check size={18} /> : <Copy size={18} />} {copiedId === item._id ? "Copiato" : "Copia"}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-                <button
-                  onClick={() => handleDownload(item)}
-                  disabled={downloadingId === item._id}
-                  className="btn-primary"
-                  style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", opacity: downloadingId === item._id ? 0.6 : 1 }}
-                >
-                  <Download size={18} />
-                  {downloadingId === item._id ? "Scaricamento..." : "Scarica"}
-                </button>
               </div>
             ))}
           </div>

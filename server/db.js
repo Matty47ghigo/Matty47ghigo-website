@@ -266,12 +266,19 @@ const NewsletterPostSchema = new mongoose.Schema({
 const DeliverySchema = new mongoose.Schema({
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    // Tipo consegna: file caricato, link esterno (GitHub, sito sul
+    // dominio del cliente, zip esterno...) o nota privata/accessi.
+    type: { type: String, enum: ['file', 'link', 'note'], default: 'file' },
     title: { type: String, required: true, trim: true },
     notes: { type: String, default: '' },
-    fileName: { type: String, required: true },
+    // Solo type=link. Solo type=note: testo privato (accessi, appunti),
+    // sensibile: mai in API pubbliche/log, solo proprietario/admin.
+    url: { type: String, default: '' },
+    content: { type: String, default: '' },
+    fileName: { type: String, default: '' },
     mimeType: { type: String, default: 'application/octet-stream' },
-    size: { type: Number, required: true },
-    chunkCount: { type: Number, required: true },
+    size: { type: Number, default: 0 },
+    chunkCount: { type: Number, default: 0 },
     orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', default: null },
     orderNumber: { type: String, default: null },
     ticketId: { type: mongoose.Schema.Types.ObjectId, ref: 'Ticket', default: null },

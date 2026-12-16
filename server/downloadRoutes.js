@@ -32,8 +32,11 @@ const isValidId = (id) => mongoose.Types.ObjectId.isValid(String(id || ''));
 const publicDelivery = (d) => ({
     _id: d._id,
     userId: d.userId,
+    type: d.type || 'file',
     title: d.title,
     notes: d.notes || '',
+    url: d.url || '',
+    content: d.content || '',
     fileName: d.fileName,
     mimeType: d.mimeType,
     size: d.size,
@@ -46,6 +49,49 @@ const publicDelivery = (d) => ({
     createdAt: d.createdAt,
     updatedAt: d.updatedAt,
 });
+
+const cleanHttpUrl = (value) => {
+    try {
+        const u = new URL(String(value || '').trim());
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+        return u.toString();
+    } catch { return null; }
+};
+
+// Valida collegamenti ordine/ticket: devono appartenere al cliente.
+const resolveLinks = async (userId, body) => {
+    let orderId = null; let orderNumber = null; let ticketId = null;
+    if (body?.orderId) {
+        if (!isValidId(body.orderId)) return { error: 'Ordine non valido' };
+        const order = await Order.findById(body.orderId).select('userId orderNumber');
+        if (!order || String(order.userId) !== String(userId)) return { error: 'Ordine non trovato per questo utente' };
+        orderId = order._id; orderNumber = order.orderNumber || null;
+    }
+    if (body?.ticketId) {
+        if (!isValidId(body.ticketId)) return { error: 'Ticket non valido' };
+        const ticket = await Ticket.findById(body.ticketId).select('userId');
+        if (!ticket || String(ticket.userId) !== String(userId)) return { error: 'Ticket non trovato per questo utente' };
+        ticketId = ticket._id;
+    }
+    return { orderId, orderNumber, ticketId };
+};
+
+// Avvisa nel ticket collegato che la consegna e' pronta.
+const notifyTicket = async (delivery, adminId) => {
+    if (!delivery.ticketId) return;
+    try {
+        const ticket = await Ticket.findById(delivery.ticketId);
+        if (!ticket) return;
+        ticket.messages.push({
+            senderId: adminId,
+            role: 'admin',
+            content: `La consegna "${delivery.title}" e' pronta: la trovi nella tua Area Download (Dashboard -> Download).`,
+            date: new Date(),
+        });
+        if (ticket.status !== 'closed') ticket.status = 'answered';
+        await ticket.save();
+    } catch (e) { console.error('Delivery ticket notice error:', e.message); }
+};
 
 // --- Elenco download del cliente loggato ---
 router.get('/downloads', verifyToken, async (req, res) => {
@@ -94,27 +140,9 @@ router.post('/admin/users/:userId/downloads/init', verifyToken, isAdmin, express
             });
         }
 
-        // Collegamenti opzionali: devono appartenere a quel cliente.
-        let orderId = null;
-        let orderNumber = null;
-        if (req.body?.orderId) {
-            if (!isValidId(req.body.orderId)) return res.status(400).json({ message: 'Ordine non valido' });
-            const order = await Order.findById(req.body.orderId).select('userId orderNumber');
-            if (!order || String(order.userId) !== String(userId)) {
-                return res.status(400).json({ message: 'Ordine non trovato per questo utente' });
-            }
-            orderId = order._id;
-            orderNumber = order.orderNumber || null;
-        }
-        let ticketId = null;
-        if (req.body?.ticketId) {
-            if (!isValidId(req.body.ticketId)) return res.status(400).json({ message: 'Ticket non valido' });
-            const ticket = await Ticket.findById(req.body.ticketId).select('userId');
-            if (!ticket || String(ticket.userId) !== String(userId)) {
-                return res.status(400).json({ message: 'Ticket non trovato per questo utente' });
-            }
-            ticketId = ticket._id;
-        }
+        const links = await resolveLinks(userId, req.body);
+        if (links.error) return res.status(400).json({ message: links.error });
+        const { orderId, orderNumber, ticketId } = links;
 
         const delivery = await Delivery.create({
             userId,
@@ -192,29 +220,112 @@ router.post('/admin/downloads/:id/complete', verifyToken, isAdmin, express.json(
         delivery.updatedAt = new Date();
         await delivery.save();
 
-        // Avvisa nel ticket collegato, se c'e': il cliente vede che il
-        // file e' pronto e dove scaricarlo.
-        if (delivery.ticketId) {
-            try {
-                const ticket = await Ticket.findById(delivery.ticketId);
-                if (ticket) {
-                    ticket.messages.push({
-                        senderId: req.userId,
-                        role: 'admin',
-                        content: `Il tuo file "${delivery.title}" (${delivery.fileName}) e' pronto: lo trovi in Dashboard -> Download, da dove puoi scaricarlo.`,
-                        date: new Date(),
-                    });
-                    if (ticket.status !== 'closed') ticket.status = 'answered';
-                    await ticket.save();
-                }
-            } catch (e) {
-                console.error('Delivery ticket notice error:', e.message);
-            }
-        }
+        await notifyTicket(delivery, req.userId);
         res.json({ delivery: publicDelivery(delivery) });
     } catch (error) {
         console.error('Download complete error:', error);
         res.status(500).json({ message: 'Errore completamento caricamento' });
+    }
+});
+
+// --- Crea consegna link/nota (admin, senza file) ---
+router.post('/admin/users/:userId/downloads', verifyToken, isAdmin, express.json(), async (req, res) => {
+    try {
+        const { userId } = req.params;
+        if (!isValidId(userId)) return res.status(400).json({ message: 'Utente non valido' });
+        const targetUser = await User.findById(userId).select('_id');
+        if (!targetUser) return res.status(404).json({ message: 'Utente non trovato' });
+        const type = req.body?.type;
+        if (type !== 'link' && type !== 'note') return res.status(400).json({ message: 'Tipo consegna non valido (link o note)' });
+        const title = String(req.body?.title || '').trim().slice(0, 200);
+        if (!title) return res.status(400).json({ message: 'Inserisci un titolo per la consegna' });
+        const notes = String(req.body?.notes || '').trim().slice(0, 2000);
+        let url = '';
+        let content = '';
+        if (type === 'link') {
+            url = cleanHttpUrl(req.body?.url);
+            if (!url) return res.status(400).json({ message: 'Link non valido: deve iniziare con http:// o https://' });
+        } else {
+            content = String(req.body?.content || '').slice(0, 10000);
+            if (!content.trim()) return res.status(400).json({ message: 'Scrivi la nota/accessi da consegnare' });
+        }
+        const links = await resolveLinks(userId, req.body);
+        if (links.error) return res.status(400).json({ message: links.error });
+        const delivery = await Delivery.create({
+            userId, uploadedBy: req.userId, type, title, notes, url, content,
+            orderId: links.orderId, orderNumber: links.orderNumber, ticketId: links.ticketId,
+            status: 'ready',
+        });
+        await notifyTicket(delivery, req.userId);
+        res.json({ delivery: publicDelivery(delivery) });
+    } catch (error) {
+        console.error('Download create link/note error:', error);
+        res.status(500).json({ message: 'Errore creazione consegna' });
+    }
+});
+
+// --- Modifica consegna (admin) ---
+router.patch('/admin/downloads/:id', verifyToken, isAdmin, express.json(), async (req, res) => {
+    try {
+        if (!isValidId(req.params.id)) return res.status(400).json({ message: 'Consegna non valida' });
+        const delivery = await Delivery.findById(req.params.id);
+        if (!delivery) return res.status(404).json({ message: 'Consegna non trovata' });
+        if (req.body?.title !== undefined) {
+            const title = String(req.body.title).trim().slice(0, 200);
+            if (!title) return res.status(400).json({ message: 'Titolo mancante' });
+            delivery.title = title;
+        }
+        if (req.body?.notes !== undefined) delivery.notes = String(req.body.notes).slice(0, 2000);
+        if ((delivery.type || 'file') === 'link' && req.body?.url !== undefined) {
+            const url = cleanHttpUrl(req.body.url);
+            if (!url) return res.status(400).json({ message: 'Link non valido' });
+            delivery.url = url;
+        }
+        if ((delivery.type || 'file') === 'note' && req.body?.content !== undefined) {
+            const content = String(req.body.content).slice(0, 10000);
+            if (!content.trim()) return res.status(400).json({ message: 'Nota vuota' });
+            delivery.content = content;
+        }
+        if (req.body?.orderId !== undefined || req.body?.ticketId !== undefined) {
+            const links = await resolveLinks(delivery.userId, {
+                orderId: req.body.orderId === undefined ? delivery.orderId : req.body.orderId,
+                ticketId: req.body.ticketId === undefined ? delivery.ticketId : req.body.ticketId,
+            });
+            if (links.error) return res.status(400).json({ message: links.error });
+            delivery.orderId = links.orderId;
+            delivery.orderNumber = links.orderNumber;
+            delivery.ticketId = links.ticketId;
+        }
+        delivery.updatedAt = new Date();
+        await delivery.save();
+        res.json({ delivery: publicDelivery(delivery) });
+    } catch (error) {
+        console.error('Download patch error:', error);
+        res.status(500).json({ message: 'Errore modifica consegna' });
+    }
+});
+
+// --- Contesto ordine per admin: ticket + consegne sincronizzati ---
+router.get('/admin/orders/:orderId/context', verifyToken, isAdmin, async (req, res) => {
+    try {
+        if (!isValidId(req.params.orderId)) return res.status(400).json({ message: 'Ordine non valido' });
+        const order = await Order.findById(req.params.orderId).select('userId orderNumber items status');
+        if (!order) return res.status(404).json({ message: 'Ordine non trovato' });
+        const userId = order.userId || null;
+        const [linkedTickets, userTickets, deliveries] = await Promise.all([
+            Ticket.find({ orderId: order._id }).populate('userId', 'name surname email').sort({ createdAt: -1 }),
+            userId ? Ticket.find({ userId }).populate('userId', 'name surname email').sort({ createdAt: -1 }) : [],
+            userId ? Delivery.find({ userId }).sort({ createdAt: -1 }) : Delivery.find({ orderId: order._id }).sort({ createdAt: -1 }),
+        ]);
+        res.json({
+            order: { _id: order._id, orderNumber: order.orderNumber, userId, status: order.status, items: order.items },
+            linkedTickets,
+            userTickets,
+            deliveries: deliveries.map(publicDelivery),
+        });
+    } catch (error) {
+        console.error('Order context error:', error);
+        res.status(500).json({ message: 'Errore caricamento ticket/consegne ordine' });
     }
 });
 
@@ -238,7 +349,7 @@ router.get('/downloads/:id/file', verifyToken, async (req, res) => {
     try {
         if (!isValidId(req.params.id)) return res.status(400).json({ message: 'Download non valido' });
         const delivery = await Delivery.findById(req.params.id);
-        if (!delivery || delivery.status !== 'ready') {
+        if (!delivery || delivery.status !== 'ready' || (delivery.type && delivery.type !== 'file')) {
             return res.status(404).json({ message: 'File non trovato' });
         }
         const isOwner = String(delivery.userId) === String(req.userId);
