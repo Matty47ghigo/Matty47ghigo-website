@@ -15,6 +15,24 @@ import {
   X,
 } from "lucide-react";
 
+const CONSULTATION_LABELS = {
+  "consulenza-sviluppo": "Sviluppo Software",
+  "consulenza-infra": "Infrastruttura IT",
+  "consulenza-gaming": "Gaming Community",
+  "consulenza-social-media-manager": "Social Media Manager",
+  "consulenza-strategia-contenuti-tendenze": "Strategia Contenuti e Tendenze",
+  "consulenza-gestione-profilo-instagram-tiktok": "Gestione Profilo Instagram/TikTok",
+};
+
+const formatBenefit = (sub) => {
+  if (sub.gift === "gratis") {
+    const type = CONSULTATION_LABELS[sub.giftProduct] || "Consulenza";
+    const hours = Math.min(2, Math.max(1, Number(sub.giftHours) || 1));
+    return `Consulenza gratuita: ${type} (${hours} ${hours === 1 ? "ora" : "ore"})`;
+  }
+  return "SCONTO30 (30€)";
+};
+
 const NewsletterAdmin = () => {
   const [subscribers, setSubscribers] = useState([]);
   const [posts, setPosts] = useState([]);
@@ -277,6 +295,7 @@ const NewsletterAdmin = () => {
                   <tr>
                     <th>Email</th>
                     <th>Stato</th>
+                    <th>Beneficio scelto</th>
                     <th>Data Iscrizione</th>
                     <th>Azione</th>
                   </tr>
@@ -301,6 +320,7 @@ const NewsletterAdmin = () => {
                           {sub.isVerified ? "Verificato" : "In Attesa"}
                         </span>
                       </td>
+                      <td style={{ fontSize: "0.85rem" }}>{formatBenefit(sub)}</td>
                       <td
                         style={{ color: "var(--text-dim)", fontSize: "0.8rem" }}
                       >
@@ -332,7 +352,7 @@ const NewsletterAdmin = () => {
                   {subscribers.length === 0 && (
                     <tr>
                       <td
-                        colSpan="4"
+                        colSpan="5"
                         style={{
                           textAlign: "center",
                           padding: "3rem",
