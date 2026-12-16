@@ -24,6 +24,8 @@ const NewsletterAdmin = () => {
 
   const [newPost, setNewPost] = useState({ title: "", content: "" });
   const [sendingId, setSendingId] = useState(null);
+  const [resendingId, setResendingId] = useState(null);
+  const [resendingAll, setResendingAll] = useState(false);
   const [status, setStatus] = useState({ type: "", message: "" });
 
   useEffect(() => {
@@ -79,6 +81,36 @@ const NewsletterAdmin = () => {
     }
   };
 
+  const unverifiedCount = subscribers.filter((sub) => !sub.isVerified).length;
+
+  const handleResendVerification = async (sub) => {
+    if (sub.isVerified) return;
+    setResendingId(sub._id);
+    try {
+      const res = await api.post(`/api/newsletter/subscribers/${sub._id}/resend-verification`);
+      fetchData();
+      showStatus("success", res.data.message);
+    } catch (err) {
+      showStatus("error", err.response?.data?.message || "Errore invio codice di verifica");
+    } finally {
+      setResendingId(null);
+    }
+  };
+
+  const handleResendAllUnverified = async () => {
+    if (!window.confirm(`Inviare il codice di verifica a tutti gli iscritti non verificati (${unverifiedCount})?`)) return;
+    setResendingAll(true);
+    try {
+      const res = await api.post("/api/newsletter/subscribers/resend-verification-unverified");
+      fetchData();
+      showStatus("success", res.data.message);
+    } catch (err) {
+      showStatus("error", err.response?.data?.message || "Errore invio codici di verifica");
+    } finally {
+      setResendingAll(false);
+    }
+  };
+
   const handleDeletePost = async (id) => {
     if (!window.confirm("Eliminare questo post?")) return;
     try {
@@ -127,6 +159,16 @@ const NewsletterAdmin = () => {
             Gestisci gli iscritti e invia comunicazioni.
           </p>
         </div>
+        {activeTab === "subscribers" && unverifiedCount > 0 && (
+          <button
+            onClick={handleResendAllUnverified}
+            disabled={resendingAll}
+            className="btn-primary"
+            style={{ width: "auto", padding: "0.75rem 1.5rem", borderRadius: "12px" }}
+          >
+            {resendingAll ? <Loader2 size={18} className="animate-spin" /> : <><Mail size={18} style={{ marginRight: "0.5rem" }} /> Invia codice ai non verificati ({unverifiedCount})</>}
+          </button>
+        )}
         {activeTab === "posts" && (
           <button
             onClick={() => setShowCreatePost(true)}
@@ -236,6 +278,7 @@ const NewsletterAdmin = () => {
                     <th>Email</th>
                     <th>Stato</th>
                     <th>Data Iscrizione</th>
+                    <th>Azione</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -266,12 +309,30 @@ const NewsletterAdmin = () => {
                           { day: "numeric", month: "long", year: "numeric" },
                         )}
                       </td>
+                      <td>
+                        {!sub.isVerified ? (
+                          <button
+                            onClick={() => handleResendVerification(sub)}
+                            disabled={resendingId === sub._id}
+                            className="btn-primary"
+                            style={{ width: "auto", padding: "0.55rem 1rem", borderRadius: "10px", fontSize: "0.8rem" }}
+                          >
+                            {resendingId === sub._id ? (
+                              <Loader2 size={14} className="animate-spin" />
+                            ) : (
+                              <><Mail size={14} style={{ marginRight: "0.4rem" }} /> Invia codice di verifica</>
+                            )}
+                          </button>
+                        ) : (
+                          <span style={{ color: "var(--text-dim)", fontSize: "0.8rem" }}>—</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                   {subscribers.length === 0 && (
                     <tr>
                       <td
-                        colSpan="3"
+                        colSpan="4"
                         style={{
                           textAlign: "center",
                           padding: "3rem",

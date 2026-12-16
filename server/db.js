@@ -297,7 +297,18 @@ const CategorySchema = new mongoose.Schema({
 const NewsletterSchema = new mongoose.Schema({
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     isVerified: { type: Boolean, default: false },
+    // Legacy: vecchi token in chiaro, accettati una sola volta e poi rimossi.
     verificationToken: String,
+    // Verifica newsletter sicura: token link e codice email solo hashata,
+    // monouso, con scadenza e limite tentativi/reinvii.
+    verificationTokenHash: String,
+    verificationCodeHash: String,
+    verificationExpiresAt: Date,
+    verificationAttempts: { type: Number, default: 0 },
+    verificationLastSentAt: Date,
+    verificationSendCount: { type: Number, default: 0 },
+    verificationSendWindowStartedAt: Date,
+    verifiedAt: Date,
     // Regalo di benvenuto scelto nel pop-up newsletter:
     // 'sconto30' = 30€ di sconto (SCONTO30),
     // 'gratis' = consulenza gratuita (codice CONSULENZA-<PRODOTTO>-<ORE>H, es. CONSULENZA-SVILUPPO-2H)
