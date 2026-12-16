@@ -6,6 +6,10 @@ import { useLocation } from "react-router-dom";
 // solo questa schermata. Chi lavora sul sito clicca Entra, mette il
 // codice staff e naviga normalmente (cookie bypass temporaneo).
 // Login/callback restano raggiungibili per far entrare lo staff.
+// Finche' la manutenzione resta attiva, chi e' entrato (codice o
+// staff loggato) vede SEMPRE un banner fisso "Sito in manutenzione"
+// su tutte le pagine, anche dopo un nuovo login: sparisce solo
+// quando la manutenzione viene disattivata.
 const MaintenanceGate = ({ children }) => {
   const location = useLocation();
   const [state, setState] = useState(null); // { enabled, message, canBypass }
@@ -13,24 +17,99 @@ const MaintenanceGate = ({ children }) => {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [disabling, setDisabling] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    axios
-      .get("/api/maintenance/status", { withCredentials: true })
-      .then((res) => {
-        if (!cancelled) setState(res.data);
-      })
-      .catch(() => {
-        if (!cancelled) setState({ enabled: false, canBypass: true });
-      });
+    const load = () => {
+      axios
+        .get("/api/maintenance/status", { withCredentials: true })
+        .then((res) => {
+          if (!cancelled) setState(res.data);
+        })
+        .catch(() => {
+          if (!cancelled) setState((prev) => prev || { enabled: false, canBypass: true });
+        });
+    };
+    load();
+    // Ricontrollo periodico: se la manutenzione viene attivata o
+    // disattivata mentre navighi, banner/pagina si aggiornano.
+    const timer = setInterval(load, 30000);
     return () => {
       cancelled = true;
+      clearInterval(timer);
     };
   }, [location.pathname]);
 
-  if (!state || !state.enabled || state.canBypass) return children;
-  if (["/login", "/callback"].includes(location.pathname)) return children;
+  const disableMaintenance = async () => {
+    setDisabling(true);
+    try {
+      await axios.put("/api/admin/maintenance", { enabled: false }, { withCredentials: true });
+      setState((prev) => ({ ...prev, enabled: false }));
+    } catch {
+      // Se non riesce, lo stato si riallinea al prossimo controllo.
+    } finally {
+      setDisabling(false);
+    }
+  };
+
+  // Banner fisso finche' la manutenzione e' attiva.
+  const banner = state?.enabled ? (
+    <div
+      role="alert"
+      style={{
+        position: "fixed",
+        top: 0,
+        left: 0,
+        right: 0,
+        zIndex: 10000,
+        background: "#f59e0b",
+        color: "#111827",
+        fontWeight: 800,
+        fontSize: "0.85rem",
+        textAlign: "center",
+        padding: "0.65rem 1rem",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: "1rem",
+        flexWrap: "wrap",
+        boxShadow: "0 2px 12px rgba(0,0,0,0.35)",
+      }}
+    >
+      <span>🛠️ Sito in manutenzione{state.canBypass ? " — stai navigando con accesso staff, i visitatori vedono la pagina di manutenzione" : ""}</span>
+      {state.canManage && (
+        <button
+          type="button"
+          onClick={disableMaintenance}
+          disabled={disabling}
+          style={{
+            background: "#111827",
+            color: "#fff",
+            border: "none",
+            borderRadius: "0.5rem",
+            padding: "0.35rem 0.8rem",
+            fontWeight: 700,
+            fontSize: "0.75rem",
+            cursor: "pointer",
+          }}
+        >
+          {disabling ? "Disattivazione…" : "Disattiva manutenzione"}
+        </button>
+      )}
+    </div>
+  ) : null;
+
+  const withBanner = (content) => (
+    <>
+      {banner}
+      <div style={{ paddingTop: banner ? "3rem" : 0 }}>{content}</div>
+    </>
+  );
+
+  if (!state || !state.enabled) return children;
+  if (state.canBypass) return withBanner(children);
+  if (["/login", "/callback"].includes(location.pathname)) return withBanner(children);
 
   const verify = async (e) => {
     e.preventDefault();

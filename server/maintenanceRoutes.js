@@ -67,8 +67,12 @@ const publicState = (config, canBypass) => ({
 router.get('/maintenance/status', async (req, res) => {
     try {
         const config = await getMaintenanceConfig();
-        const canBypass = hasBypass(req) || (await isMaintenanceStaff(req));
+        const staff = await isMaintenanceStaff(req);
+        const canBypass = hasBypass(req) || staff;
         const state = publicState(config, canBypass);
+        // Per il banner fisso: solo proprietario/permesso manutenzione
+        // vedono il pulsante Disattiva; col solo codice no.
+        state.canManage = staff;
         delete state.codeSet;
         res.json(state);
     } catch (error) {

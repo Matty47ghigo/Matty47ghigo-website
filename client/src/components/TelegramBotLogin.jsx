@@ -1,15 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { Send } from "lucide-react";
-import { openTelegramLogin } from "../utils/googleAuth";
 
-// Login Telegram tramite bot: il sito genera un token monouso,
-// l'utente apre il bot dal link profondo e preme Avvia, qui in
-// polling aspettiamo la conferma e completiamo l'accesso.
+// Login Telegram tramite bot: token monouso, l'utente apre il bot,
+// preme Avvia e poi condivide il numero (obbligatorio) col pulsante
+// Condividi numero. Qui in polling aspettiamo e completiamo.
 // onResult(data) riceve la stessa risposta del login widget:
 // { message: "2FA_REQUIRED", userId, tempId } oppure { user }.
 const TelegramBotLogin = ({ onResult, onError, label = "Telegram", fullWidth = false, linkMode = false }) => {
   const [waiting, setWaiting] = useState(null); // { token, deepLink, expiresAt }
+  const [step, setStep] = useState("start"); // start | share-contact
   const [starting, setStarting] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const pollRef = useRef(null);
@@ -53,10 +53,12 @@ const TelegramBotLogin = ({ onResult, onError, label = "Telegram", fullWidth = f
           stopPolling();
           setWaiting(null);
           onResult?.(res.data);
+        } else if (res.data.step) {
+          setStep(res.data.step);
         }
       } catch (err) {
         const status = err.response?.status;
-        if (status === 404 || status === 410) {
+        if (status === 404 || status === 410 || status === 409 || status === 403) {
           stopPolling();
           setWaiting(null);
           onError?.(err.response?.data?.message || "Accesso Telegram scaduto. Riprova.");
@@ -71,6 +73,7 @@ const TelegramBotLogin = ({ onResult, onError, label = "Telegram", fullWidth = f
     onError?.("");
     try {
       const res = await axios.post("/api/auth/telegram/bot/start", {}, { withCredentials: true });
+      setStep("start");
       setWaiting(res.data);
       startPolling(res.data.token);
     } catch (err) {
@@ -100,7 +103,11 @@ const TelegramBotLogin = ({ onResult, onError, label = "Telegram", fullWidth = f
         }}
       >
         <p style={{ fontSize: "0.8rem", fontWeight: 600, marginBottom: "0.75rem" }}>
-          Apri Telegram e premi <strong>Avvia</strong> sul bot
+          {step === "share-contact" ? (
+            <>Ora premi <strong>Condividi numero</strong> sul bot: il numero è obbligatorio per entrare con Telegram</>
+          ) : (
+            <>1) Apri Telegram e premi <strong>Avvia</strong> sul bot<br />2) Premi <strong>Condividi numero</strong>: è obbligatorio per entrare con Telegram</>
+          )}
         </p>
         <a
           href={waiting.deepLink}
@@ -117,7 +124,10 @@ const TelegramBotLogin = ({ onResult, onError, label = "Telegram", fullWidth = f
           <Send size={16} style={{ color: "#0088cc" }} /> Apri il bot su Telegram
         </a>
         <p style={{ fontSize: "0.7rem", color: "var(--text-dim)", marginTop: "0.75rem" }}>
-          In attesa della conferma… entri automaticamente. Scade tra {minutes}:{seconds}
+          {step === "share-contact"
+            ? "In attesa del numero… senza condividerlo l'accesso Telegram non si completa. Puoi usare email, telefono e password, o Google."
+            : "In attesa… dopo Avvia il bot ti chiederà il numero."}
+          {" "}Scade tra {minutes}:{seconds}
         </p>
         <button
           type="button"
@@ -154,21 +164,6 @@ const TelegramBotLogin = ({ onResult, onError, label = "Telegram", fullWidth = f
         }}
       >
         <Send size={16} style={{ color: "#0088cc" }} /> {starting ? "Preparazione…" : label}
-      </button>
-      <button
-        type="button"
-        onClick={() => openTelegramLogin(onError)}
-        style={{
-          background: "none",
-          border: "none",
-          color: "var(--text-dim)",
-          fontSize: "0.65rem",
-          cursor: "pointer",
-          textDecoration: "underline",
-          marginTop: "0.4rem",
-        }}
-      >
-        Non funziona? Usa il vecchio metodo Telegram
       </button>
     </div>
   );

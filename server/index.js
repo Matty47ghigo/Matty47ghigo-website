@@ -174,7 +174,9 @@ app.post('/api/auth/register', async (req, res) => {
             name,
             surname,
             email,
+            emailSource: 'email',
             phone,
+            phoneSource: phone ? 'registrazione' : null,
             phoneUpdatedAt: phone ? new Date() : undefined,
             passwordHash,
             address,
@@ -346,6 +348,31 @@ const findByLinkedIdentity = (provider, externalId) => (
     externalId ? User.findOne({ [`linkedAccounts.${provider}`]: String(externalId) }) : null
 );
 
+// Telefono letto da un social (Telegram condiviso col bot, altri
+// provider se lo forniscono): si salva solo se l'account non ne ha
+// gia' uno. Numero di un altro account o diverso da quello salvato:
+// blocco chiaro, nessuna sovrascrittura/unione silenziosa.
+const applySocialPhone = async (user, profile) => {
+    const phone = profile.phone ? normalizePhone(profile.phone) : null;
+    if (!phone) return;
+    const phoneOwner = await User.findOne({ phone });
+    if (phoneOwner && String(phoneOwner._id) !== String(user._id)) {
+        const err = new Error('Questo numero di telefono e\' gia\' collegato a un altro account del sito: accedi con quell\'account oppure rimuovi il numero dal suo Profilo.');
+        err.status = 409;
+        throw err;
+    }
+    if (user.phone && user.phone !== phone) {
+        const err = new Error('Il numero condiviso e\' diverso da quello gia\' salvato sul tuo account: aggiornalo dal Profilo, poi riprova.');
+        err.status = 409;
+        throw err;
+    }
+    if (!user.phone) {
+        user.phone = phone;
+        user.phoneSource = profile.provider;
+        user.phoneUpdatedAt = new Date();
+    }
+};
+
 const upsertSocialUser = async (profile) => {
     const email = normalizeEmail(profile.email);
     const externalId = profile.externalId ? String(profile.externalId) : null;
@@ -363,8 +390,25 @@ const upsertSocialUser = async (profile) => {
         throw socialConflict(profile.provider);
     }
 
-    let user = byIdentity || byEmail;
+    // Numero letto dal social gia' salvato su un account (es.
+    // Telegram: numero condiviso = numero salvato nel Profilo):
+    // e' lo stesso account, ci colleghiamo l'identita' social.
+    // Se invece identita'/email puntano a un altro account, blocco.
+    const socialPhone = profile.phone ? normalizePhone(profile.phone) : null;
+    const byPhone = socialPhone ? await User.findOne({ phone: socialPhone }) : null;
+    const candidate = byIdentity || byEmail;
+    if (byPhone && candidate && String(byPhone._id) !== String(candidate._id)) {
+        const err = new Error('Questo numero di telefono e\' gia\' collegato a un altro account del sito: accedi con quell\'account oppure rimuovi il numero dal suo Profilo.');
+        err.status = 409;
+        throw err;
+    }
+
+    let user = candidate || byPhone;
     if (user) {
+        await applySocialPhone(user, profile);
+        if (profile.emailVerified && !syntheticEmail && email === normalizeEmail(user.email)) {
+            user.emailSource = profile.provider;
+        }
         user.isVerified = true;
         user.lastLogin = new Date();
         // Admin solo proprietario, in base all'email dell'account:
@@ -387,6 +431,10 @@ const upsertSocialUser = async (profile) => {
         name: profile.name,
         surname: profile.surname || '',
         email,
+        emailSource: syntheticEmail ? null : profile.provider,
+        phone: socialPhone,
+        phoneSource: socialPhone ? profile.provider : null,
+        phoneUpdatedAt: socialPhone ? new Date() : undefined,
         picture: profile.picture,
         provider: profile.provider,
         linkedAccounts: { [profile.provider]: externalId || 'linked' },
@@ -434,6 +482,10 @@ const linkSocialToCurrentUser = async (req, profile) => {
             err.status = 409;
             throw err;
         }
+    }
+    await applySocialPhone(user, profile);
+    if (email && profile.emailVerified && email === normalizeEmail(user.email)) {
+        user.emailSource = profile.provider;
     }
     if (!user.linkedAccounts) user.linkedAccounts = {};
     user.linkedAccounts[profile.provider] = externalId || 'linked';
@@ -603,6 +655,9 @@ app.post('/api/auth/google', async (req, res) => {
             surname: payload.family_name || '',
             email: payload.email,
             emailVerified: true,
+            // Google di solito non fornisce il numero con gli scope
+            // attuali: se un giorno arriva phone_number lo salviamo.
+            phone: payload.phone_number || null,
             picture: payload.picture,
             provider: 'google',
             externalId: payload.sub
@@ -645,14 +700,19 @@ app.post('/api/auth/github', async (req, res) => {
         }
         const headers = { Authorization: `Bearer ${tokenRes.data.access_token}`, Accept: 'application/vnd.github+json' };
         const userRes = await axios.get('https://api.github.com/user', { headers });
-        let email = userRes.data.email;
-        if (!email) {
+        // Email associata all'account GitHub, anche privata: scope
+        // user:email gia' chiesto in login. Prendiamo solo email
+        // VERIFICATE (primaria prima); l'email pubblica del profilo
+        // da sola non basta, potrebbe non essere verificata.
+        // GitHub non fornisce il numero di telefono via API.
+        let email = null;
+        try {
             const emails = await axios.get('https://api.github.com/user/emails', { headers });
-            email = (emails.data.find(e => e.primary && e.verified) || emails.data.find(e => e.verified) || {}).email;
-        }
-        if (!email) return res.status(400).json({ message: "GitHub non ha fornito un'email verificata. Rendila disponibile o usa un altro accesso." });
+            email = (emails.data.find(e => e.primary && e.verified) || emails.data.find(e => e.verified) || {}).email || null;
+        } catch { /* scope email non concesso: errore chiaro sotto */ }
+        if (!email) return res.status(400).json({ message: "GitHub non ha fornito un'email verificata. Verifica l'email su GitHub, concedi l'accesso all'email, o usa un altro accesso." });
         const nameParts = (userRes.data.name || userRes.data.login).split(' ');
-        const user = await resolveSocialUser(req, { name: nameParts[0], surname: nameParts.slice(1).join(' '), email: normalizeEmail(email), emailVerified: true, picture: userRes.data.avatar_url, provider: 'github', externalId: userRes.data.id.toString() });
+        const user = await resolveSocialUser(req, { name: nameParts[0], surname: nameParts.slice(1).join(' '), email: normalizeEmail(email), emailVerified: true, phone: userRes.data.phone || null, picture: userRes.data.avatar_url, provider: 'github', externalId: userRes.data.id.toString() });
         if (req.body?.link) return res.json({ message: 'Account GitHub collegato', linked: true, user: sanitizeUser(user) });
         const result = await handleTwoFactorCheck(user);
         if (result.requires2FA) return res.json({ message: "2FA_REQUIRED", userId: result.userId, tempId: result.tempId });
@@ -703,6 +763,8 @@ app.post('/api/auth/discord', async (req, res) => {
             surname: '',
             email: userRes.data.email,
             emailVerified: true,
+            // Discord non fornisce il telefono con scope identify/email.
+            phone: userRes.data.phone || null,
             picture: picture,
             provider: 'discord',
             externalId: userRes.data.id
@@ -771,6 +833,15 @@ app.post('/api/auth/telegram', async (req, res) => {
         const currentTimestamp = Math.floor(Date.now() / 1000);
         if (!authTimestamp || authTimestamp > currentTimestamp + 300 || currentTimestamp - authTimestamp > 86400) {
             return res.status(401).json({ message: "Sessione Telegram scaduta" });
+        }
+
+        // Numero obbligatorio per entrare con Telegram: il vecchio
+        // widget non puo' chiederlo, quindi passa solo chi ha gia'
+        // il numero salvato sull'account collegato. Gli altri usano
+        // il login tramite bot (Avvia + Condividi numero).
+        const telegramAccount = await findByLinkedIdentity('telegram', id.toString());
+        if (!telegramAccount?.phone) {
+            return res.status(403).json({ message: 'Per entrare con Telegram devi condividere il tuo numero: usa il pulsante Telegram e premi Avvia sul bot, poi Condividi numero. Oppure accedi con email, telefono e password, o Google.' });
         }
 
         // Telegram doesn't provide email, so we create a unique one based on Telegram ID
@@ -914,7 +985,9 @@ app.post('/api/auth/telegram/bot/start', async (req, res) => {
     }
 });
 
-// 2) Webhook del bot: /start login_<token> conferma il token.
+// 2) Webhook del bot: /start login_<token> chiede la condivisione
+// OBBLIGATORIA del numero; solo il contatto proprio
+// (contact.user_id == from.id) conferma il token e il login.
 app.post('/api/auth/telegram/bot/webhook', async (req, res) => {
     const secret = String(req.headers['x-telegram-bot-api-secret-token'] || '');
     const expected = telegramWebhookSecret();
@@ -930,14 +1003,79 @@ app.post('/api/auth/telegram/bot/webhook', async (req, res) => {
         const chatId = message?.chat?.id;
         if (!from?.id || !chatId) return res.json({ ok: true });
 
-        const reply = async (replyText) => {
-            try { await telegramApi('sendMessage', { chat_id: chatId, text: replyText }); } catch { /* best effort */ }
+        const reply = async (replyText, extra = {}) => {
+            try { await telegramApi('sendMessage', { chat_id: chatId, text: replyText, ...extra }); } catch { /* best effort */ }
         };
+        const askPhone = () => reply(
+            'Ultimo passo obbligatorio: per entrare con Telegram devi condividere il tuo numero di telefono. Premi il pulsante qui sotto: il numero viene salvato sul tuo account Matty47ghigo Studios. Se non vuoi condividerlo, accedi dal sito con email, telefono e password, o Google.',
+            {
+                reply_markup: {
+                    keyboard: [[{ text: '📱 Condividi numero', request_contact: true }]],
+                    resize_keyboard: true,
+                    one_time_keyboard: true,
+                },
+            },
+        );
+
+        // Contatto condiviso: conferma solo se e' il proprio numero.
+        const contact = message?.contact;
+        if (contact) {
+            const record = await TelegramLoginToken.findOne({
+                telegramId: String(from.id),
+                status: 'awaiting-contact',
+                expiresAt: { $gt: new Date() },
+            }).sort({ createdAt: -1 });
+            if (!record) {
+                await reply('Nessun accesso in attesa: torna sul sito, premi il pulsante Telegram e poi Avvia qui sul bot.', { reply_markup: { remove_keyboard: true } });
+                return res.json({ ok: true });
+            }
+            if (String(contact.user_id || '') !== String(from.id)) {
+                await reply('Devi condividere il TUO numero con il pulsante Condividi numero, non un contatto della rubrica. Riprova:');
+                await askPhone();
+                return res.json({ ok: true });
+            }
+            const phone = normalizePhone(contact.phone_number);
+            if (!phone) {
+                await reply('Numero non valido. Riprova con il pulsante Condividi numero:');
+                await askPhone();
+                return res.json({ ok: true });
+            }
+            // Conflitti evidenti subito: numero su un account diverso
+            // da quello collegato a questo Telegram (o viceversa).
+            const [phoneOwner, telegramOwner] = await Promise.all([
+                User.findOne({ phone }),
+                findByLinkedIdentity('telegram', String(from.id)),
+            ]);
+            const conflict = (phoneOwner && telegramOwner && String(phoneOwner._id) !== String(telegramOwner._id))
+                || (telegramOwner?.phone && telegramOwner.phone !== phone)
+                || (phoneOwner?.linkedAccounts?.telegram && String(phoneOwner.linkedAccounts.telegram) !== String(from.id));
+            if (conflict) {
+                record.status = 'blocked';
+                record.phone = phone;
+                await record.save();
+                await reply('Accesso bloccato: questo numero e\' gia\' collegato a un altro account, oppure il tuo account ha un numero diverso salvato. Accedi con email/telefono e password o Google e controlla il numero nel Profilo.', { reply_markup: { remove_keyboard: true } });
+                return res.json({ ok: true });
+            }
+            record.status = 'confirmed';
+            record.phone = phone;
+            record.confirmedAt = new Date();
+            await record.save();
+            await reply('Numero ricevuto ✅ Accesso confermato: torna sul sito Matty47ghigo Studios, entrerai automaticamente in dashboard.', { reply_markup: { remove_keyboard: true } });
+            return res.json({ ok: true });
+        }
 
         const match = text.match(/^\/start(?:@\w+)?\s+login_([A-Za-z0-9_-]+)$/);
         if (!match) {
-            if (/^\/start(?:@\w+)?$/.test(text)) {
-                await reply('Ciao! Per accedere a Matty47ghigo Studios premi il pulsante Telegram sulla pagina di login del sito, poi torna qui e premi Avvia.');
+            // Messaggio mentre aspettiamo il numero: ricorda il passo.
+            const waiting = await TelegramLoginToken.findOne({
+                telegramId: String(from.id),
+                status: 'awaiting-contact',
+                expiresAt: { $gt: new Date() },
+            });
+            if (waiting) {
+                await askPhone();
+            } else if (/^\/start(?:@\w+)?$/.test(text)) {
+                await reply('Ciao! Per accedere a Matty47ghigo Studios premi il pulsante Telegram sulla pagina di login del sito, poi torna qui e premi Avvia. Ti chiedero\' anche di condividere il numero: e\' obbligatorio per entrare con Telegram.');
             }
             return res.json({ ok: true });
         }
@@ -950,12 +1088,11 @@ app.post('/api/auth/telegram/bot/webhook', async (req, res) => {
             },
             {
                 $set: {
-                    status: 'confirmed',
+                    status: 'awaiting-contact',
                     telegramId: String(from.id),
                     telegramUsername: from.username || '',
                     telegramFirstName: from.first_name || '',
                     telegramLastName: from.last_name || '',
-                    confirmedAt: new Date(),
                 },
             },
             { new: true },
@@ -964,7 +1101,7 @@ app.post('/api/auth/telegram/bot/webhook', async (req, res) => {
             await reply('Questo link di accesso e\' scaduto o gia\' usato. Torna sul sito e premi di nuovo il pulsante Telegram.');
             return res.json({ ok: true });
         }
-        await reply('Accesso confermato ✅ Torna sul sito Matty47ghigo Studios: entrerai automaticamente in dashboard.');
+        await askPhone();
         return res.json({ ok: true });
     } catch (error) {
         console.error('Telegram bot webhook error:', error.message);
@@ -990,7 +1127,11 @@ app.post('/api/auth/telegram/bot/poll', async (req, res) => {
             }
             return res.status(410).json({ message: 'Accesso Telegram scaduto. Premi di nuovo il pulsante Telegram.' });
         }
-        if (record.status === 'pending') return res.json({ status: 'pending' });
+        if (record.status === 'blocked') {
+            return res.status(409).json({ message: 'Accesso Telegram bloccato: questo numero e\' gia\' collegato a un altro account, oppure il tuo account ha un numero diverso salvato. Accedi con email, telefono e password, o Google, e controlla il numero nel Profilo.' });
+        }
+        if (record.status === 'pending') return res.json({ status: 'pending', step: 'start' });
+        if (record.status === 'awaiting-contact') return res.json({ status: 'pending', step: 'share-contact' });
 
         // Confermato: consumo atomico, cosi' il token vale una volta sola.
         const consumed = await TelegramLoginToken.findOneAndUpdate(
@@ -1002,10 +1143,15 @@ app.post('/api/auth/telegram/bot/poll', async (req, res) => {
 
         const telegramEmail = `telegram_${consumed.telegramId}@telegram.user`;
         const displayName = consumed.telegramFirstName || consumed.telegramUsername || 'Telegram';
+        // Numero obbligatorio condiviso col bot: senza, niente login.
+        if (!consumed.phone) {
+            return res.status(403).json({ message: 'Per entrare con Telegram devi condividere il tuo numero sul bot. Oppure accedi con email, telefono e password, o Google.' });
+        }
         const user = await resolveSocialUser(req, {
             name: displayName,
             surname: consumed.telegramLastName || '',
             email: telegramEmail,
+            phone: consumed.phone,
             picture: `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=0088cc&color=fff`,
             provider: 'telegram',
             externalId: consumed.telegramId,
@@ -1337,6 +1483,7 @@ app.patch('/api/users/:id', verifyToken, requireSelfOrOwner, async (req, res) =>
         if (req.body.phone !== undefined) {
             if (!String(req.body.phone || '').trim()) {
                 updateData.phone = null;
+                updateData.phoneSource = null;
                 updateData.phoneUpdatedAt = new Date();
             } else {
                 const phone = normalizePhone(req.body.phone);
@@ -1346,6 +1493,7 @@ app.patch('/api/users/:id', verifyToken, requireSelfOrOwner, async (req, res) =>
                     return res.status(409).json({ message: 'Questo numero di telefono e\' gia\' collegato a un altro account.' });
                 }
                 updateData.phone = phone;
+                updateData.phoneSource = 'profilo';
                 updateData.phoneUpdatedAt = new Date();
             }
         }

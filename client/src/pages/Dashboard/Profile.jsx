@@ -266,6 +266,16 @@ const Profile = () => {
 
   // Salva/rimuovi il numero per accedere anche col telefono
   // (stessa password dell'account).
+  const sourceLabel = {
+    email: "registrazione con email",
+    registrazione: "registrazione",
+    profilo: "inserito da te nel Profilo",
+    google: "Google",
+    github: "GitHub",
+    discord: "Discord",
+    telegram: "Telegram",
+  };
+
   const handleSavePhone = async (value) => {
     try {
       const res = await api.patch(`/api/users/${user._id}`, { phone: value });
@@ -455,7 +465,8 @@ const Profile = () => {
                   <Mail size={18} style={{ color: "var(--text-dim)" }} />
                   <input
                     type="email"
-                    value={user.email}
+                    value={String(user.email || "").endsWith("@telegram.user") ? "" : user.email}
+                    placeholder="Email non fornita da Telegram"
                     readOnly={isSocialUser}
                     style={{
                       background: "transparent",
@@ -467,6 +478,13 @@ const Profile = () => {
                     }}
                   />
                 </div>
+                <p className="text-muted" style={{ fontSize: "0.7rem", marginTop: "0.4rem" }}>
+                  {String(user.email || "").endsWith("@telegram.user")
+                    ? "Telegram non fornisce l'email: collegala con Google o impostala con un altro metodo."
+                    : user.emailSource
+                      ? `Email associata da: ${sourceLabel[user.emailSource] || user.emailSource}`
+                      : "Email associata all'account."}
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-4">
@@ -623,6 +641,9 @@ const Profile = () => {
                   <p className="text-muted" style={{ fontSize: "0.7rem", marginBottom: "0.5rem" }}>
                     Salva il tuo numero per accedere anche col telefono,
                     con la stessa password dell'account.
+                    {user.phone && user.phoneSource
+                      ? ` Numero associato da: ${sourceLabel[user.phoneSource] || user.phoneSource}.`
+                      : ""}
                     {!authMethods.password && " Prima imposta una password qui sopra."}
                   </p>
                   <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>

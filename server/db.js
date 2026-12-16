@@ -35,6 +35,10 @@ const UserSchema = new mongoose.Schema({
     // lo salva l'utente in registrazione o dal Profilo loggato.
     phone: { type: String, default: null },
     phoneUpdatedAt: Date,
+    // Da dove arrivano email/telefono salvati: email, registrazione,
+    // profilo, google, github, discord, telegram.
+    emailSource: { type: String, default: null },
+    phoneSource: { type: String, default: null },
     passwordHash: String,
     picture: String,
     address: String,
@@ -376,7 +380,11 @@ const StaffRoleSchema = new mongoose.Schema({
 // Nel DB sta solo l'hash SHA-256 del token, mai il token in chiaro.
 const TelegramLoginTokenSchema = new mongoose.Schema({
     tokenHash: { type: String, required: true, unique: true, index: true },
-    status: { type: String, enum: ['pending', 'confirmed', 'used', 'expired'], default: 'pending', index: true },
+    // pending = aspetta Avvia; awaiting-contact = aspetta la
+    // condivisione obbligatoria del numero; blocked = conflitto.
+    status: { type: String, enum: ['pending', 'awaiting-contact', 'confirmed', 'used', 'expired', 'blocked'], default: 'pending', index: true },
+    // Numero condiviso col bot (contatto proprio verificato).
+    phone: { type: String, default: null },
     // Hash dell'IP che ha chiesto il token (rate limit, niente IP in chiaro).
     ipHash: { type: String, default: '', index: true },
     telegramId: { type: String, default: null },
