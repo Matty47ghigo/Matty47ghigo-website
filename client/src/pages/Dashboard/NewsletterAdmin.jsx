@@ -91,21 +91,21 @@ const NewsletterAdmin = () => {
       fetchData();
       showStatus("success", res.data.message);
     } catch (err) {
-      showStatus("error", err.response?.data?.message || "Errore invio codice di verifica");
+      showStatus("error", err.response?.data?.message || "Errore invio link di verifica");
     } finally {
       setResendingId(null);
     }
   };
 
   const handleResendAllUnverified = async () => {
-    if (!window.confirm(`Inviare il codice di verifica a tutti gli iscritti non verificati (${unverifiedCount})?`)) return;
+    if (!window.confirm(`Inviare il link di verifica a tutti gli iscritti non verificati (${unverifiedCount})?`)) return;
     setResendingAll(true);
     try {
       const res = await api.post("/api/newsletter/subscribers/resend-verification-unverified");
       fetchData();
       showStatus("success", res.data.message);
     } catch (err) {
-      showStatus("error", err.response?.data?.message || "Errore invio codici di verifica");
+      showStatus("error", err.response?.data?.message || "Errore invio link di verifica");
     } finally {
       setResendingAll(false);
     }
@@ -166,7 +166,7 @@ const NewsletterAdmin = () => {
             className="btn-primary"
             style={{ width: "auto", padding: "0.75rem 1.5rem", borderRadius: "12px" }}
           >
-            {resendingAll ? <Loader2 size={18} className="animate-spin" /> : <><Mail size={18} style={{ marginRight: "0.5rem" }} /> Invia codice ai non verificati ({unverifiedCount})</>}
+            {resendingAll ? <Loader2 size={18} className="animate-spin" /> : <><Mail size={18} style={{ marginRight: "0.5rem" }} /> Invia link ai non verificati ({unverifiedCount})</>}
           </button>
         )}
         {activeTab === "posts" && (
@@ -320,7 +320,7 @@ const NewsletterAdmin = () => {
                             {resendingId === sub._id ? (
                               <Loader2 size={14} className="animate-spin" />
                             ) : (
-                              <><Mail size={14} style={{ marginRight: "0.4rem" }} /> Invia codice di verifica</>
+                              <><Mail size={14} style={{ marginRight: "0.4rem" }} /> Invia link di verifica</>
                             )}
                           </button>
                         ) : (

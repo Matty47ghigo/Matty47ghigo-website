@@ -31,15 +31,12 @@ const NewsletterVerify = () => {
   const [giftCode, setGiftCode] = useState("SCONTO30");
   const [giftProduct, setGiftProduct] = useState("consulenza-sviluppo");
   const [giftHours, setGiftHours] = useState(1);
-  const [codeEmail, setCodeEmail] = useState("");
-  const [code, setCode] = useState("");
-  const [codeLoading, setCodeLoading] = useState(false);
 
   useEffect(() => {
     const verify = async () => {
       if (!token) {
-        setStatus("code");
-        setMessage("Inserisci email e codice di verifica ricevuto via email.");
+        setStatus("error");
+        setMessage("Apri il link di verifica che ti abbiamo inviato via email per confermare l'iscrizione.");
         return;
       }
 
@@ -71,31 +68,6 @@ const NewsletterVerify = () => {
     }
   }, [token, status]);
 
-  const applySuccess = (data) => {
-    setStatus("success");
-    setMessage(data.message);
-    setGift(data.gift === "gratis" ? "gratis" : "sconto30");
-    setGiftCode(data.giftCode || "SCONTO30");
-    setGiftProduct(data.giftProduct || "consulenza-sviluppo");
-    setGiftHours(Math.min(2, Math.max(1, data.giftHours || 1)));
-  };
-
-  const handleVerifyCode = async (e) => {
-    e.preventDefault();
-    setCodeLoading(true);
-    try {
-      const res = await axios.post("/api/newsletter/verify-code", {
-        email: codeEmail.trim(),
-        code: code.trim(),
-      });
-      applySuccess(res.data);
-    } catch (err) {
-      setMessage(err.response?.data?.message || "Codice di verifica non valido.");
-      setStatus("code");
-    } finally {
-      setCodeLoading(false);
-    }
-  };
 
   return (
     <div
@@ -257,7 +229,7 @@ const NewsletterVerify = () => {
           </div>
         )}
 
-        {(status === "error" || status === "code") && (
+        {status === "error" && (
           <div className="flex-col flex-center">
             <div
               style={{
@@ -278,7 +250,7 @@ const NewsletterVerify = () => {
               className="title"
               style={{ fontSize: "2rem", marginBottom: "1rem" }}
             >
-              {status === "code" ? "Verifica newsletter" : "Ops!"}
+              Ops!
             </h2>
             <p
               style={{
@@ -289,32 +261,6 @@ const NewsletterVerify = () => {
             >
               {message}
             </p>
-            <form onSubmit={handleVerifyCode} className="flex-col gap-4" style={{ width: "100%", marginBottom: "1.5rem" }}>
-              <input
-                type="email"
-                required
-                placeholder="La tua email"
-                value={codeEmail}
-                onChange={(e) => setCodeEmail(e.target.value)}
-                className="input-field"
-                style={{ textAlign: "center" }}
-              />
-              <input
-                type="text"
-                required
-                inputMode="numeric"
-                pattern="[0-9]{6}"
-                maxLength={6}
-                placeholder="Codice di 6 cifre"
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, ""))}
-                className="input-field"
-                style={{ textAlign: "center", letterSpacing: "4px", fontWeight: 800 }}
-              />
-              <button type="submit" disabled={codeLoading} className="btn-primary" style={{ padding: "1rem 2rem", width: "100%", borderRadius: "50px" }}>
-                {codeLoading ? "Verifica..." : "Verifica e ricevi lo sconto"}
-              </button>
-            </form>
             <Link
               to="/"
               className="btn-secondary"

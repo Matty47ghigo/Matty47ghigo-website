@@ -14,7 +14,6 @@ const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
 const RESEND_COOLDOWN_MS = 60 * 1000;
 const RESEND_WINDOW_MS = 24 * 60 * 60 * 1000;
 const RESEND_MAX_PER_WINDOW = 5;
-const MAX_CODE_ATTEMPTS = 5;
 
 const hashValue = (value) => crypto.createHash('sha256').update(String(value)).digest('hex');
 
@@ -34,14 +33,14 @@ function checkResendRateLimit(subscriber, now = new Date()) {
         : 0;
     if (lastSent && now.getTime() - lastSent < RESEND_COOLDOWN_MS) {
         const seconds = Math.ceil((RESEND_COOLDOWN_MS - (now.getTime() - lastSent)) / 1000);
-        return `Codice già inviato da poco. Riprova tra ${seconds} secondi.`;
+        return `Link già inviato da poco. Riprova tra ${seconds} secondi.`;
     }
     const windowStart = subscriber.verificationSendWindowStartedAt
         ? new Date(subscriber.verificationSendWindowStartedAt).getTime()
         : 0;
     if (windowStart && now.getTime() - windowStart < RESEND_WINDOW_MS
         && (subscriber.verificationSendCount || 0) >= RESEND_MAX_PER_WINDOW) {
-        return 'Hai raggiunto il limite di invii del codice per oggi. Riprova domani.';
+        return 'Hai raggiunto il limite di invii del link per oggi. Riprova domani.';
     }
     return null;
 }
@@ -58,7 +57,6 @@ async function issueAndSendVerification(subscriber, { enforceRateLimit = true } 
     }
 
     const token = crypto.randomBytes(32).toString('hex');
-    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
     const windowStart = subscriber.verificationSendWindowStartedAt
         ? new Date(subscriber.verificationSendWindowStartedAt).getTime()
         : 0;
@@ -66,7 +64,7 @@ async function issueAndSendVerification(subscriber, { enforceRateLimit = true } 
 
     subscriber.verificationToken = undefined;
     subscriber.verificationTokenHash = hashValue(token);
-    subscriber.verificationCodeHash = hashValue(code);
+    subscriber.verificationCodeHash = undefined;
     subscriber.verificationExpiresAt = new Date(now.getTime() + VERIFICATION_TTL_MS);
     subscriber.verificationAttempts = 0;
     subscriber.verificationLastSentAt = now;
@@ -75,7 +73,7 @@ async function issueAndSendVerification(subscriber, { enforceRateLimit = true } 
     await subscriber.save();
 
     const { gift, giftCode, giftLabel } = giftDetails(subscriber);
-    await sendNewsletterVerificationEmail(subscriber.email, token, gift, giftCode, giftLabel, code);
+    await sendNewsletterVerificationEmail(subscriber.email, token, gift, giftCode, giftLabel);
 }
 
 async function completeVerification(subscriber, res) {
@@ -109,7 +107,7 @@ function isExpired(subscriber) {
 }
 
 // @route   POST api/newsletter/subscribe
-// @desc    Subscribe an email and send verification code/link
+// @desc    Subscribe an email and send verification link
 router.post('/subscribe', async (req, res) => {
     try {
         const email = String(req.body.email || '').trim().toLowerCase();
@@ -139,7 +137,7 @@ router.post('/subscribe', async (req, res) => {
             subscriber.giftCode = chosenGiftCode;
         }
         await issueAndSendVerification(subscriber);
-        return res.status(201).json({ message: 'Ti abbiamo inviato un codice e un link di verifica. Controlla anche Spam e Promozioni: il mittente è Gmail/Google, non un dominio ufficiale. Se la trovi lì, segna «Non è spam».' });
+        return res.status(201).json({ message: 'Ti abbiamo inviato un link di verifica. Controlla anche Spam e Promozioni: il mittente è Gmail/Google, non un dominio ufficiale. Se la trovi lì, segna «Non è spam».' });
     } catch (error) {
         console.error('Newsletter subscribe error:', error);
         res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Errore durante l\'iscrizione' });
@@ -159,50 +157,11 @@ router.get('/verify', async (req, res) => {
             return res.status(400).json({ message: 'Link non valido, già usato o scaduto.' });
         }
         if (isExpired(subscriber)) {
-            return res.status(400).json({ message: 'Link scaduto. Richiedi un nuovo codice di verifica.' });
+            return res.status(400).json({ message: 'Link scaduto. Richiedi un nuovo link di verifica.' });
         }
         return completeVerification(subscriber, res);
     } catch (error) {
         console.error('Newsletter verify error:', error);
-        res.status(500).json({ message: 'Errore durante la verifica' });
-    }
-});
-
-// @route   POST api/newsletter/verify-code
-// @desc    Verify newsletter subscription with the 6-digit email code
-router.post('/verify-code', async (req, res) => {
-    try {
-        const email = String(req.body.email || '').trim().toLowerCase();
-        const code = String(req.body.code || '').trim();
-        if (!email || !/^\d{6}$/.test(code)) {
-            return res.status(400).json({ message: 'Inserisci email e codice di verifica di 6 cifre.' });
-        }
-        const subscriber = await Newsletter.findOne({ email });
-        if (!subscriber || subscriber.isVerified || !subscriber.verificationCodeHash) {
-            return res.status(400).json({ message: 'Codice non valido, già usato o email già verificata.' });
-        }
-        if (isExpired(subscriber)) {
-            return res.status(400).json({ message: 'Codice scaduto. Richiedi un nuovo codice di verifica.' });
-        }
-        if ((subscriber.verificationAttempts || 0) >= MAX_CODE_ATTEMPTS) {
-            return res.status(429).json({ message: 'Troppi tentativi. Richiedi un nuovo codice di verifica.' });
-        }
-        const expected = Buffer.from(subscriber.verificationCodeHash);
-        const actual = Buffer.from(hashValue(code));
-        if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
-            subscriber.verificationAttempts = (subscriber.verificationAttempts || 0) + 1;
-            if (subscriber.verificationAttempts >= MAX_CODE_ATTEMPTS) {
-                subscriber.verificationCodeHash = undefined;
-                subscriber.verificationTokenHash = undefined;
-                subscriber.verificationToken = undefined;
-                subscriber.verificationExpiresAt = undefined;
-            }
-            await subscriber.save();
-            return res.status(400).json({ message: 'Codice di verifica non corretto.' });
-        }
-        return completeVerification(subscriber, res);
-    } catch (error) {
-        console.error('Newsletter verify-code error:', error);
         res.status(500).json({ message: 'Errore durante la verifica' });
     }
 });
@@ -220,19 +179,19 @@ router.get('/subscribers', verifyToken, requirePermission('newsletter.view'), as
     }
 });
 
-// Solo iscritti NON verificati: ai verificati il codice non si reinvia.
+// Solo iscritti NON verificati: ai verificati il link non si reinvia.
 router.post('/subscribers/:id/resend-verification', verifyToken, requirePermission('newsletter.manage'), async (req, res) => {
     try {
         const subscriber = await Newsletter.findById(req.params.id);
         if (!subscriber) return res.status(404).json({ message: 'Iscritto non trovato' });
         if (subscriber.isVerified) {
-            return res.status(400).json({ message: 'Questo iscritto è già verificato: il codice di verifica si invia solo a chi non ha ancora verificato.' });
+            return res.status(400).json({ message: 'Questo iscritto è già verificato: il link di verifica si invia solo a chi non ha ancora verificato.' });
         }
         await issueAndSendVerification(subscriber);
-        res.json({ message: `Codice di verifica inviato a ${subscriber.email}.` });
+        res.json({ message: `Link di verifica inviato a ${subscriber.email}.` });
     } catch (error) {
         console.error('Newsletter resend verification error:', error);
-        res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Errore invio codice di verifica' });
+        res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Errore invio link di verifica' });
     }
 });
 
@@ -249,10 +208,10 @@ router.post('/subscribers/resend-verification-unverified', verifyToken, requireP
                 skipped += 1;
             }
         }
-        res.json({ message: `Codice di verifica inviato a ${sent} iscritti non verificati${skipped ? `, ${skipped} saltati per limite invii o errore` : ''}.`, sent, skipped });
+        res.json({ message: `Link di verifica inviato a ${sent} iscritti non verificati${skipped ? `, ${skipped} saltati per limite invii o errore` : ''}.`, sent, skipped });
     } catch (error) {
         console.error('Newsletter bulk resend verification error:', error);
-        res.status(500).json({ message: 'Errore invio codici di verifica' });
+        res.status(500).json({ message: 'Errore invio link di verifica' });
     }
 });
 

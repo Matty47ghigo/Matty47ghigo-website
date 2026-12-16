@@ -169,7 +169,7 @@ const sendPasswordResetEmail = async (email, name, token) => {
     });
 };
 
-const sendNewsletterVerificationEmail = async (email, token, gift = 'sconto30', giftCode = 'SCONTO30', giftLabel = '', verificationCode = '') => {
+const sendNewsletterVerificationEmail = async (email, token, gift = 'sconto30', giftCode = 'SCONTO30', giftLabel = '') => {
     const isFreeGift = gift === 'gratis';
     const giftLine = isFreeGift
         ? `Conferma la tua iscrizione alla newsletter di Matty47ghigo Studios per ricevere la tua <b>consulenza gratuita (${giftLabel})</b>! Il codice del regalo ti arriva solo dopo la verifica.`
@@ -185,7 +185,7 @@ const sendNewsletterVerificationEmail = async (email, token, gift = 'sconto30', 
             <div style="margin: 35px 0;">
                 <a href="${APP_URL}/newsletter-verify?token=${token}" style="display: inline-block; padding: 16px 36px; background-color: #00e5ff; color: #050505; text-decoration: none; border-radius: 50px; font-weight: 800; font-size: 16px; box-shadow: 0 10px 15px -3px rgba(0, 229, 255, 0.3);">${isFreeGift ? 'Conferma e Ricevi la Consulenza Gratis' : 'Conferma e Ricevi lo Sconto'}</a>
             </div>
-            ${verificationCode ? `<p style="color:#475569;font-size:15px;">Oppure inserisci questo codice di verifica nella pagina di conferma:</p><div style="font-size:36px;font-weight:900;letter-spacing:8px;color:#050505;margin:16px 0;">${verificationCode}</div><p style="font-size:13px;color:#94a3b8;">Codice e link valgono 24 ore e possono essere usati una sola volta.</p>` : ''}
+            <p style="font-size:13px;color:#94a3b8;">Il link vale 24 ore e può essere usato una sola volta.</p>
             <div style="margin-top: 24px; padding: 16px 20px; background-color: #fffbeb; border-radius: 8px; border-left: 4px solid #f59e0b;"><p style="margin: 0; font-size: 14px; color: #92400e; line-height: 1.6;"><strong>Controlla Spam e Promozioni:</strong> le nostre email partono da un mittente Gmail/Google, non da un dominio ufficiale, quindi potrebbero finire in Spam o Promozioni. Controlla sempre anche quelle cartelle e, se trovi una nostra email lì, segna «Non è spam» così le prossime arriveranno in posta in arrivo.</p></div>
             <p style="font-size: 12px; color: #94a3b8;">Se non hai richiesto tu l'iscrizione, puoi ignorare questa email.</p>
         </div>
