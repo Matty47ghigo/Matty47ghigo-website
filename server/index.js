@@ -11,8 +11,9 @@ const { sendVerificationEmail, sendTicketClosedEmail, sendAdminNotification, sen
 const shopRoutes = require('./shopRoutes');
 const downloadRoutes = require('./downloadRoutes');
 const newsletterRoutes = require('./newsletterRoutes');
+const roleRoutes = require('./roleRoutes');
 const { authenticator } = require('otplib');
-const { generateToken, sanitizeUser, verifyToken, isAdmin, setTokenCookie } = require('./authMiddleware');
+const { generateToken, sanitizeUser, verifyToken, isAdmin, requirePermission, getAccess, setTokenCookie } = require('./authMiddleware');
 
 // Configure authenticator for better compatibility
 // window: 1 allows for 1 step tolerance (previous and current time step)
@@ -58,6 +59,7 @@ app.use('/api', downloadRoutes);
 
 app.use(bodyParser.json());
 
+app.use('/api', roleRoutes);
 app.use('/api/shop', shopRoutes);
 app.use('/api/newsletter', newsletterRoutes);
 
@@ -640,11 +642,22 @@ const summarizeText = (text) => {
 };
 
 // Solo il proprietario o un admin (utente dal JWT, mai da id nel body/header)
+// Proprietario, se stesso, o personale con permesso utenti/ordini
+// in lettura (le modifiche restano a se stesso/proprietario: vedi
+// requireSelfOrOwner sotto per PATCH/DELETE profilo e pagamenti).
 const requireSelfOrAdmin = async (req, res, next) => {
     try {
         if (String(req.params.id) === String(req.userId)) return next();
-        const me = await User.findById(req.userId).select('isAdmin');
-        if (me && me.isAdmin) return next();
+        const access = await getAccess(req.userId);
+        if (access && (access.isOwner || access.has('users.view') || access.has('orders.view'))) return next();
+        return res.status(403).json({ message: 'Accesso negato' });
+    } catch (e) { return res.status(500).json({ message: 'Errore verifica permessi' }); }
+};
+const requireSelfOrOwner = async (req, res, next) => {
+    try {
+        if (String(req.params.id) === String(req.userId)) return next();
+        const access = await getAccess(req.userId);
+        if (access && access.isOwner) return next();
         return res.status(403).json({ message: 'Accesso negato' });
     } catch (e) { return res.status(500).json({ message: 'Errore verifica permessi' }); }
 };
@@ -697,8 +710,8 @@ const botLinkedMessage = (order) => `Perfetto, ho collegato questo ticket al tuo
 
 app.get('/api/tickets', verifyToken, async (req, res) => {
     try {
-        const me = await User.findById(req.userId).select('isAdmin');
-        const filter = me && me.isAdmin ? {} : { userId: req.userId };
+        const access = await getAccess(req.userId);
+        const filter = access && access.has('tickets.view') ? {} : { userId: req.userId };
         const tickets = await Ticket.find(filter)
             .populate('userId', 'name surname email picture isAdmin')
             .populate('messages.senderId', 'name picture') // Populate sender info
@@ -816,7 +829,7 @@ app.post('/api/tickets/reopen', verifyToken, async (req, res) => {
     }
 });
 
-app.get('/api/orders', verifyToken, isAdmin, async (req, res) => {
+app.get('/api/orders', verifyToken, requirePermission('orders.view'), async (req, res) => {
     try {
         const orders = await Order.find().populate('userId', 'name surname email picture isAdmin').sort({ date: -1 });
         res.json(orders);
@@ -825,9 +838,9 @@ app.get('/api/orders', verifyToken, isAdmin, async (req, res) => {
     }
 });
 
-app.get('/api/users', verifyToken, isAdmin, async (req, res) => {
+app.get('/api/users', verifyToken, requirePermission('users.view'), async (req, res) => {
     try {
-        const users = await User.find().select('-passwordHash -twoFactorSecret -twoFactorBackupCodes -tempAuthCode -resetPasswordToken -verificationToken').sort({ lastLogin: -1 }).lean();
+        const users = await User.find().select('-passwordHash -twoFactorSecret -twoFactorBackupCodes -tempAuthCode -resetPasswordToken -verificationToken').populate('staffRoleId', 'name permissions').sort({ lastLogin: -1 }).lean();
         // Ticket collegati e consegne download per ogni utente: Mattia
         // li vede nell'elenco utenti e carica il file sul cliente.
         const [tickets, deliveries] = await Promise.all([
@@ -847,6 +860,10 @@ app.get('/api/users', verifyToken, isAdmin, async (req, res) => {
         const deliveriesByUser = byUser(deliveries);
         for (const user of users) {
             user.isAdmin = !!user.isAdmin && isAdminEmail(user.email);
+            user.isOwner = user.isAdmin;
+            user.staffRole = (!user.isAdmin && user.staffRoleId && user.staffRoleId.name)
+                ? { _id: user.staffRoleId._id, name: user.staffRoleId.name, permissions: user.staffRoleId.permissions || [] }
+                : null;
             const userTickets = ticketsByUser[String(user._id)] || [];
             user.tickets = userTickets;
             user.ticketsCount = userTickets.length;
@@ -891,7 +908,7 @@ app.patch('/api/users/:id/ban', verifyToken, isAdmin, async (req, res) => {
 });
 
 // --- User Profile Update ---
-app.patch('/api/users/:id', verifyToken, requireSelfOrAdmin, async (req, res) => {
+app.patch('/api/users/:id', verifyToken, requireSelfOrOwner, async (req, res) => {
     const { address, cap, picture, name, surname, email } = req.body;
     try {
         const updateData = {};
@@ -951,8 +968,9 @@ app.patch('/api/users/me/billing', verifyToken, async (req, res) => {
 app.post('/api/tickets/:id/message', verifyToken, async (req, res) => {
     const { content } = req.body; const userId = req.userId;
     try {
-        const me = await User.findById(req.userId).select('isAdmin');
-        const role = me && me.isAdmin ? 'admin' : 'user';
+        const access = await getAccess(req.userId);
+        const isStaff = !!(access && access.has('tickets.reply'));
+        const role = isStaff ? 'admin' : 'user';
         const ticket = await Ticket.findById(req.params.id);
         if (!ticket) return res.status(404).json({ message: "Ticket not found" });
         if (role !== 'admin' && String(ticket.userId) !== String(req.userId)) return res.status(403).json({ message: 'Accesso negato' });
@@ -1021,8 +1039,8 @@ app.patch('/api/tickets/:id', async (req, res) => {
     };
     if (!status) return doPatch(); // solo feedback pubblico (rating/commento)
     return verifyToken(req, res, async () => {
-        const me = await User.findById(req.userId).select('isAdmin');
-        req.isAdminUser = !!(me && me.isAdmin);
+        const access = await getAccess(req.userId);
+        req.isAdminUser = !!(access && access.has('tickets.reply'));
         return doPatch();
     });
 });
@@ -1030,7 +1048,7 @@ app.patch('/api/tickets/:id', async (req, res) => {
 // Collega un ticket a un ordine (admin): utile quando il cliente ha
 // scritto il codice ordine/transazione nel ticket senza collegamento
 // automatico. Ordine e ticket devono essere dello stesso utente.
-app.patch('/api/tickets/:id/link-order', verifyToken, isAdmin, async (req, res) => {
+app.patch('/api/tickets/:id/link-order', verifyToken, requirePermission('tickets.reply'), async (req, res) => {
     try {
         const ticket = await Ticket.findById(req.params.id);
         if (!ticket) return res.status(404).json({ message: 'Ticket non trovato' });
@@ -1094,7 +1112,7 @@ app.get('/api/users/:id/payments', verifyToken, requireSelfOrAdmin, async (req, 
     }
 });
 
-app.post('/api/users/:id/payments', verifyToken, requireSelfOrAdmin, async (req, res) => {
+app.post('/api/users/:id/payments', verifyToken, requireSelfOrOwner, async (req, res) => {
     const { type, last4, brand } = req.body;
     try {
         const user = await User.findById(req.params.id);
@@ -1109,7 +1127,7 @@ app.post('/api/users/:id/payments', verifyToken, requireSelfOrAdmin, async (req,
     }
 });
 
-app.delete('/api/users/:id/payments/:paymentId', verifyToken, requireSelfOrAdmin, async (req, res) => {
+app.delete('/api/users/:id/payments/:paymentId', verifyToken, requireSelfOrOwner, async (req, res) => {
     try {
         const user = await User.findById(req.params.id);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
@@ -1155,7 +1173,7 @@ app.post('/api/admin/reset', verifyToken, isAdmin, async (req, res) => {
 // --- Enhanced Danger Zone & Security ---
 
 // User Account Deletion
-app.delete('/api/users/:id', verifyToken, requireSelfOrAdmin, async (req, res) => {
+app.delete('/api/users/:id', verifyToken, requireSelfOrOwner, async (req, res) => {
     const { password } = req.body;
     try {
         const user = await User.findById(req.params.id);
@@ -1315,7 +1333,7 @@ app.post('/api/auth/2fa/send-email-code', async (req, res) => {
     }
 });
 
-app.get('/api/stats', async (req, res) => {
+app.get('/api/stats', verifyToken, requirePermission('analytics.view'), async (req, res) => {
     try {
         let stats = await Stats.findOne();
         if (!stats) stats = await Stats.create({});
@@ -2208,19 +2226,19 @@ const adminDeleteOrArchiveProduct = async (req, res) => {
     } catch (e) { return res.status(500).json({ message: 'Errore eliminazione/archiviazione prodotto: ' + e.message }); }
 };
 const adminArchiveProduct = adminDeleteOrArchiveProduct;
-app.get('/api/admin/products', verifyToken, isAdmin, adminListProducts);
-app.post('/api/admin/products/sync-stripe', verifyToken, isAdmin, adminSyncAllProducts);
-app.post('/api/admin/products', verifyToken, isAdmin, adminCreateProduct);
-app.put('/api/admin/products/:id', verifyToken, isAdmin, adminUpdateProduct);
-app.delete('/api/admin/products/:id', verifyToken, isAdmin, adminDeleteOrArchiveProduct);
-app.get('/api/admin/categories', verifyToken, isAdmin, adminListCategories);
-app.post('/api/admin/categories', verifyToken, isAdmin, adminCreateCategory);
-app.put('/api/admin/categories/:id', verifyToken, isAdmin, adminUpdateCategory);
-app.delete('/api/admin/categories/:id', verifyToken, isAdmin, adminArchiveCategory);
+app.get('/api/admin/products', verifyToken, requirePermission('products.view'), adminListProducts);
+app.post('/api/admin/products/sync-stripe', verifyToken, requirePermission('products.manage'), adminSyncAllProducts);
+app.post('/api/admin/products', verifyToken, requirePermission('products.manage'), adminCreateProduct);
+app.put('/api/admin/products/:id', verifyToken, requirePermission('products.manage'), adminUpdateProduct);
+app.delete('/api/admin/products/:id', verifyToken, requirePermission('products.manage'), adminDeleteOrArchiveProduct);
+app.get('/api/admin/categories', verifyToken, requirePermission('products.view'), adminListCategories);
+app.post('/api/admin/categories', verifyToken, requirePermission('products.manage'), adminCreateCategory);
+app.put('/api/admin/categories/:id', verifyToken, requirePermission('products.manage'), adminUpdateCategory);
+app.delete('/api/admin/categories/:id', verifyToken, requirePermission('products.manage'), adminArchiveCategory);
 // Vecchie rotte CRUD: ora protette admin, stesso comportamento
-app.post('/api/products', verifyToken, isAdmin, adminCreateProduct);
-app.put('/api/products/:id', verifyToken, isAdmin, adminUpdateProduct);
-app.delete('/api/products/:id', verifyToken, isAdmin, adminDeleteOrArchiveProduct);
+app.post('/api/products', verifyToken, requirePermission('products.manage'), adminCreateProduct);
+app.put('/api/products/:id', verifyToken, requirePermission('products.manage'), adminUpdateProduct);
+app.delete('/api/products/:id', verifyToken, requirePermission('products.manage'), adminDeleteOrArchiveProduct);
 
 // Reset Products (delete all and re-seed)
 app.post('/api/admin/reset-products', verifyToken, isAdmin, async (req, res) => {

@@ -24,6 +24,7 @@ import {
   Package,
   RefreshCw,
   Download,
+  ShieldCheck,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -44,13 +45,31 @@ import NewsletterAdmin from "./NewsletterAdmin";
 import AdminProducts from "./AdminProducts";
 import AdminSync from "./AdminSync";
 import AdminDownloads from "./AdminDownloads";
+import AdminRoles from "./AdminRoles";
+import api from "../../utils/api";
 
 const DashboardLayout = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [isSidebarOpen, setSidebarOpen] = useState(true);
   const [isMobileNavOpen, setMobileNavOpen] = useState(false);
-  const user = JSON.parse(localStorage.getItem("user") || "{}");
+  const [user, setUser] = useState(() => JSON.parse(localStorage.getItem("user") || "{}"));
+  const permissions = user.permissions || [];
+  const isOwner = !!user.isAdmin;
+  const can = (perm) => isOwner || permissions.includes(perm);
+
+  // Permessi aggiornati dal server: se Mattia assegna/cambia un
+  // ruolo, il menu si aggiorna ricaricando la dashboard.
+  useEffect(() => {
+    api.get("/api/auth/me")
+      .then((res) => {
+        if (res.data?.user) {
+          localStorage.setItem("user", JSON.stringify(res.data.user));
+          setUser(res.data.user);
+        }
+      })
+      .catch(() => {});
+  }, []);
   // On mobile the drawer always shows the full navigation labels
   const showLabels = isSidebarOpen || isMobileNavOpen;
 
@@ -79,70 +98,35 @@ const DashboardLayout = () => {
     { name: "Assistenza", path: "/dashboard/support", icon: LifeBuoy },
   ];
 
-  if (user.isAdmin) {
-    navItems.push(
-      {
-        name: "Ordini Shop",
-        path: "/dashboard/admin-orders",
-        icon: ShoppingCart,
-        adminOnly: true,
-      },
-      {
-        name: "Prodotti",
-        path: "/dashboard/admin-products",
-        icon: Package,
-        adminOnly: true,
-      },
-      {
-        name: "Coupon",
-        path: "/dashboard/coupons",
-        icon: Tag,
-        adminOnly: true,
-      },
-      {
-        name: "Analytics",
-        path: "/dashboard/stats",
-        icon: BarChart3,
-        adminOnly: true,
-      },
-      { name: "Utenti", path: "/dashboard/users", icon: User, adminOnly: true },
-      {
-        name: "Area Download Utenti",
-        path: "/dashboard/admin-downloads",
-        icon: Download,
-        adminOnly: true,
-      },
-      {
-        name: "Newsletter",
-        path: "/dashboard/newsletter",
-        icon: Mail,
-        adminOnly: true,
-      },
-      {
-        name: "Sincronizza tutto",
-        path: "/dashboard/admin-sync",
-        icon: RefreshCw,
-        adminOnly: true,
-      },
-      {
-        name: "Danger Zone",
-        path: "/dashboard/admin-danger",
-        icon: ShieldAlert,
-        adminOnly: true,
-      },
-    );
-  } else {
+  // Cliente (anche personale): i suoi ordini e la sua Area Download.
+  // Il proprietario non li vede: per lui c'e' Area Download Utenti.
+  if (!isOwner) {
     navItems.splice(
       3,
       0,
-      {
-        name: "Ordini",
-        path: "/dashboard/orders",
-        icon: ShoppingCart,
-      },
-      // Sezione Download da cliente: solo utenti non admin.
-      // L'admin vede solo "Area Download Utenti" qui sotto.
+      { name: "Ordini", path: "/dashboard/orders", icon: ShoppingCart },
       { name: "Download", path: "/dashboard/downloads", icon: Download },
+    );
+  }
+
+  // Sezioni staff: solo quelle permesse dal ruolo (proprietario: tutte).
+  const staffItems = [
+    { name: "Ordini Shop", path: "/dashboard/admin-orders", icon: ShoppingCart, perm: "orders.view" },
+    { name: "Prodotti", path: "/dashboard/admin-products", icon: Package, perm: "products.view" },
+    { name: "Coupon", path: "/dashboard/coupons", icon: Tag, perm: "coupons.view" },
+    { name: "Analytics", path: "/dashboard/stats", icon: BarChart3, perm: "analytics.view" },
+    { name: "Utenti", path: "/dashboard/users", icon: User, perm: "users.view" },
+    { name: "Area Download Utenti", path: "/dashboard/admin-downloads", icon: Download, perm: "downloads.view" },
+    { name: "Newsletter", path: "/dashboard/newsletter", icon: Mail, perm: "newsletter.view" },
+  ];
+  for (const item of staffItems) {
+    if (can(item.perm)) navItems.push({ ...item, adminOnly: true });
+  }
+  if (isOwner) {
+    navItems.push(
+      { name: "Ruoli e personale", path: "/dashboard/admin-roles", icon: ShieldCheck, adminOnly: true },
+      { name: "Sincronizza tutto", path: "/dashboard/admin-sync", icon: RefreshCw, adminOnly: true },
+      { name: "Danger Zone", path: "/dashboard/admin-danger", icon: ShieldAlert, adminOnly: true },
     );
   }
 
@@ -296,7 +280,7 @@ const DashboardLayout = () => {
                   letterSpacing: "0.1em",
                 }}
               >
-                {user.isAdmin ? "Administrator" : "Platform User"}
+                {isOwner ? "Proprietario" : (user.staffRole?.name || "Platform User")}
               </p>
             </div>
           </div>
@@ -312,17 +296,18 @@ const DashboardLayout = () => {
             <Route path="/payments" element={<Payments />} />
             <Route path="/orders" element={<Orders />} />
             <Route path="/support" element={<Support />} />
-            <Route path="/downloads" element={user.isAdmin ? <Navigate to="/dashboard/admin-downloads" replace /> : <Downloads />} />
-            {user.isAdmin && (
+            <Route path="/downloads" element={isOwner ? <Navigate to="/dashboard/admin-downloads" replace /> : <Downloads />} />
+            {can("orders.view") && <Route path="/admin-orders" element={<AdminOrders />} />}
+            {can("products.view") && <Route path="/admin-products" element={<AdminProducts />} />}
+            {can("coupons.view") && <Route path="/coupons" element={<AdminCoupons />} />}
+            {can("users.view") && <Route path="/users" element={<Users />} />}
+            {can("downloads.view") && <Route path="/admin-downloads" element={<AdminDownloads />} />}
+            {can("analytics.view") && <Route path="/stats" element={<AdminStats />} />}
+            {can("newsletter.view") && <Route path="/newsletter" element={<NewsletterAdmin />} />}
+            {isOwner && (
               <>
-                <Route path="/admin-orders" element={<AdminOrders />} />
-                <Route path="/admin-products" element={<AdminProducts />} />
-                <Route path="/coupons" element={<AdminCoupons />} />
-                <Route path="/users" element={<Users />} />
-                <Route path="/admin-downloads" element={<AdminDownloads />} />
+                <Route path="/admin-roles" element={<AdminRoles />} />
                 <Route path="/messages" element={<Messages />} />
-                <Route path="/stats" element={<AdminStats />} />
-                <Route path="/newsletter" element={<NewsletterAdmin />} />
                 <Route path="/admin-sync" element={<AdminSync />} />
                 <Route path="/admin-danger" element={<AdminDangerZone />} />
               </>

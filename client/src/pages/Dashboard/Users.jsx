@@ -6,6 +6,8 @@ import { User, Shield, Globe, Calendar, CheckCircle, Clock, LifeBuoy, Upload, Do
 import DeliveryManager from '../../components/DeliveryManager';
 
 const Users = () => {
+    const me = JSON.parse(localStorage.getItem('user') || '{}');
+    const canDownloads = !!me.isAdmin || (me.permissions || []).includes('downloads.view');
     const [users, setUsers] = useState([]);
     // Pannello consegne: file/link/note sul cliente selezionato
     const [panelUser, setPanelUser] = useState(null);
@@ -89,6 +91,8 @@ const Users = () => {
                                                 <div>
                                                     <p style={{ fontWeight: 700, color: 'white', fontSize: '0.875rem' }}>{user.name} {user.surname}</p>
                                                     <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', fontWeight: 600 }}>{user.email}</p>
+                                                    {user.isAdmin && <p style={{ fontSize: '0.7rem', color: '#f87171', fontWeight: 800, marginTop: '0.15rem' }}>Proprietario</p>}
+                                                    {user.staffRole?.name && <p style={{ fontSize: '0.7rem', color: '#00e5ff', fontWeight: 800, marginTop: '0.15rem' }}>Ruolo: {user.staffRole.name}</p>}
                                                     {(user.deliveriesCount || 0) > 0 && (
                                                         <p style={{ fontSize: '0.7rem', color: '#4ade80', fontWeight: 700, marginTop: '0.15rem' }}>
                                                             <Download size={11} style={{ verticalAlign: '-1px' }} /> {user.deliveriesCount} file consegnat{user.deliveriesCount === 1 ? 'o' : 'i'}
@@ -151,20 +155,20 @@ const Users = () => {
                                         </td>
                                         <td className="text-right">
                                             <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                                                <button
+                                                {canDownloads && <button
                                                     onClick={() => openPanel(user)}
                                                     className="btn-primary"
                                                     style={{ padding: '0.375rem 0.75rem', fontSize: '0.65rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                                                 >
                                                     <Upload size={12} /> Consegne
-                                                </button>
-                                                <button
+                                                </button>}
+                                                {!!me.isAdmin && <button
                                                     onClick={() => toggleBan(user._id, user.isBanned)}
                                                     className="btn-secondary"
                                                     style={{ padding: '0.375rem 0.75rem', fontSize: '0.65rem', borderColor: user.isBanned ? '#4ade8033' : '#ef444433', color: user.isBanned ? '#4ade80' : '#ef4444' }}
                                                 >
                                                     {user.isBanned ? 'Riabilita' : 'Banna'}
-                                                </button>
+                                                </button>}
                                             </div>
                                         </td>
                                     </motion.tr>

@@ -1,22 +1,16 @@
 const jwt = require('jsonwebtoken');
-const { User, isAdminEmail, fixAdminRoles } = require('./db');
+const { User, StaffRole, PERMISSIONS, isAdminEmail, fixAdminRoles } = require('./db');
 
 // Verify JWT token middleware
 const verifyToken = async (req, res, next) => {
     try {
-        // Read token from HTTP-only cookie instead of Authorization header
         const token = req.cookies.token;
-
         if (!token) {
             return res.status(401).json({ message: 'Token di autenticazione mancante' });
         }
-
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-        // Attach user ID to request
         req.userId = decoded.userId;
         req.userEmail = decoded.email;
-
         next();
     } catch (error) {
         if (error.name === 'JsonWebTokenError') {
@@ -29,54 +23,104 @@ const verifyToken = async (req, res, next) => {
     }
 };
 
-// Check if user is admin middleware
+// Un permesso di gestione include la lettura della stessa sezione.
+const IMPLIED = {
+    'tickets.reply': ['tickets.view'],
+    'downloads.send': ['downloads.view'],
+    'orders.manage': ['orders.view'],
+    'products.manage': ['products.view'],
+    'coupons.manage': ['coupons.view'],
+    'newsletter.manage': ['newsletter.view'],
+};
+const expandPermissions = (perms) => {
+    const set = new Set((perms || []).filter((p) => PERMISSIONS.includes(p)));
+    for (const p of [...set]) (IMPLIED[p] || []).forEach((x) => set.add(x));
+    return [...set];
+};
+
+// Accesso effettivo di un utente: proprietario (Mattia, tutti i
+// permessi), personale con ruolo (solo i permessi del ruolo) o
+// cliente normale (nessun permesso staff).
+const getAccess = async (userId) => {
+    await fixAdminRoles();
+    const user = await User.findById(userId);
+    if (!user) return null;
+    const isOwner = !!user.isAdmin && isAdminEmail(user.email);
+    let role = null;
+    let permissions = [];
+    if (isOwner) {
+        permissions = [...PERMISSIONS];
+    } else if (user.staffRoleId) {
+        role = await StaffRole.findById(user.staffRoleId).lean();
+        if (role) permissions = expandPermissions(role.permissions);
+    }
+    return {
+        user,
+        isOwner,
+        role: role ? { _id: role._id, name: role.name, description: role.description || '' } : null,
+        permissions,
+        has: (perm) => isOwner || permissions.includes(perm),
+    };
+};
+
+// Solo proprietario (Mattia). Usato per ruoli/personale, ban, reset,
+// sincronizzazioni e altre azioni che il personale non deve fare.
 const isAdmin = async (req, res, next) => {
     try {
-        // Completa la correzione ruoli prima di rispondere
-        // (su serverless l'async all'avvio puo' congelarsi).
-        await fixAdminRoles();
-        const user = await User.findById(req.userId);
-
-        if (!user) {
-            return res.status(404).json({ message: 'Utente non trovato' });
+        const access = await getAccess(req.userId);
+        if (!access) return res.status(404).json({ message: 'Utente non trovato' });
+        if (!access.isOwner) {
+            return res.status(403).json({ message: 'Accesso negato. Solo il proprietario puo\' accedere a questa risorsa.' });
         }
-
-        if (!user.isAdmin || !isAdminEmail(user.email)) {
-            return res.status(403).json({ message: 'Accesso negato. Solo gli amministratori possono accedere a questa risorsa.' });
-        }
-
-        req.user = user;
+        req.user = access.user;
+        req.access = access;
         next();
     } catch (error) {
         return res.status(500).json({ message: 'Errore verifica permessi' });
     }
 };
 
-// Generate JWT token
+// Proprietario oppure personale con almeno uno dei permessi indicati.
+const requirePermission = (...perms) => async (req, res, next) => {
+    try {
+        const access = await getAccess(req.userId);
+        if (!access) return res.status(404).json({ message: 'Utente non trovato' });
+        if (!perms.some((p) => access.has(p))) {
+            return res.status(403).json({ message: 'Accesso negato: il tuo ruolo non ha il permesso per questa sezione.' });
+        }
+        req.user = access.user;
+        req.access = access;
+        next();
+    } catch (error) {
+        return res.status(500).json({ message: 'Errore verifica permessi' });
+    }
+};
+
 const generateToken = (userId, email) => {
     return jwt.sign(
         { userId, email },
         process.env.JWT_SECRET,
-        { expiresIn: '7d' } // Token expires in 7 days
+        { expiresIn: '7d' }
     );
 };
 
-// Set HTTP-only cookie with JWT token
 const setTokenCookie = (res, token) => {
     res.cookie('token', token, {
-        httpOnly: true,      // Prevents JavaScript access (XSS protection)
-        secure: process.env.NODE_ENV === 'production',  // HTTPS only in production
-        sameSite: 'strict',  // CSRF protection
-        maxAge: 7 * 24 * 60 * 60 * 1000  // 7 days
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'strict',
+        maxAge: 7 * 24 * 60 * 60 * 1000
     });
 };
 
 // Sanitize user object before sending to client
-const sanitizeUser = (user) => {
+const sanitizeUser = (user, access = null) => {
     const userObj = user.toObject ? user.toObject() : { ...user };
-    userObj.isAdmin = !!userObj.isAdmin && isAdminEmail(userObj.email);
-
-    // Remove sensitive fields
+    const isOwner = access ? access.isOwner : (!!userObj.isAdmin && isAdminEmail(userObj.email));
+    userObj.isAdmin = isOwner;
+    userObj.isOwner = isOwner;
+    userObj.permissions = access ? access.permissions : (isOwner ? [...PERMISSIONS] : (userObj.permissions || []));
+    userObj.staffRole = access ? access.role : (userObj.staffRole || null);
     delete userObj.passwordHash;
     delete userObj.twoFactorSecret;
     delete userObj.twoFactorBackupCodes;
@@ -85,13 +129,16 @@ const sanitizeUser = (user) => {
     delete userObj.resetPasswordToken;
     delete userObj.resetPasswordExpires;
     delete userObj.verificationToken;
-
     return userObj;
 };
 
 module.exports = {
     verifyToken,
     isAdmin,
+    isOwner: isAdmin,
+    requirePermission,
+    getAccess,
+    expandPermissions,
     generateToken,
     setTokenCookie,
     sanitizeUser

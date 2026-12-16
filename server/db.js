@@ -8,6 +8,20 @@ const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/m47g_s
 const ADMIN_EMAIL = 'mattiaghigo60@gmail.com';
 const isAdminEmail = (email) => String(email || '').trim().toLowerCase() === ADMIN_EMAIL;
 
+// Permessi assegnabili al personale tramite ruoli personalizzati.
+// Il proprietario (Mattia) li ha tutti; nessun permesso qui dentro
+// permette di gestire ruoli/personale o di diventare admin.
+const PERMISSIONS = [
+    'tickets.view', 'tickets.reply',
+    'downloads.view', 'downloads.send',
+    'orders.view', 'orders.manage',
+    'products.view', 'products.manage',
+    'coupons.view', 'coupons.manage',
+    'users.view',
+    'newsletter.view', 'newsletter.manage',
+    'analytics.view',
+];
+
 // --- Schemas ---
 
 const UserSchema = new mongoose.Schema({
@@ -36,6 +50,8 @@ const UserSchema = new mongoose.Schema({
     },
     provider: { type: String, default: 'standard' },
     isAdmin: { type: Boolean, default: false },
+    // Ruolo personale assegnato dal proprietario (null = cliente normale).
+    staffRoleId: { type: mongoose.Schema.Types.ObjectId, ref: 'StaffRole', default: null },
     isVerified: { type: Boolean, default: false },
     verificationToken: String,
     isBanned: { type: Boolean, default: false },
@@ -306,6 +322,18 @@ const DeliveryChunkSchema = new mongoose.Schema({
 });
 DeliveryChunkSchema.index({ deliveryId: 1, index: 1 }, { unique: true });
 
+// Ruoli personalizzati per il personale assunto (Assistenza,
+// Sviluppatore, Moderatore, Vendite...). Creati e assegnati solo
+// dal proprietario; i permessi sono quelli in PERMISSIONS.
+const StaffRoleSchema = new mongoose.Schema({
+    name: { type: String, required: true, trim: true, unique: true },
+    description: { type: String, default: '', trim: true },
+    permissions: [{ type: String, enum: PERMISSIONS }],
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    createdAt: { type: Date, default: Date.now },
+    updatedAt: { type: Date, default: Date.now }
+});
+
 // --- Models ---
 
 const User = mongoose.model('User', UserSchema);
@@ -320,6 +348,7 @@ const NewsletterPost = mongoose.model('NewsletterPost', NewsletterPostSchema);
 const DiscountRedemption = mongoose.model('DiscountRedemption', DiscountRedemptionSchema);
 const Delivery = mongoose.model('Delivery', DeliverySchema);
 const DeliveryChunk = mongoose.model('DeliveryChunk', DeliveryChunkSchema);
+const StaffRole = mongoose.model('StaffRole', StaffRoleSchema);
 
 // --- Helpers ---
 
@@ -427,6 +456,8 @@ module.exports = {
     DiscountRedemption,
     Delivery,
     DeliveryChunk,
+    StaffRole,
+    PERMISSIONS,
     getAdminStatus,
     incrementVisitors,
     ADMIN_EMAIL,

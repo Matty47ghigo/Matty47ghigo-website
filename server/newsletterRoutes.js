@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
 const { Newsletter, NewsletterPost } = require('./db');
-const { verifyToken, isAdmin } = require('./authMiddleware');
+const { verifyToken, requirePermission } = require('./authMiddleware');
 const {
     sendNewsletterVerificationEmail,
     sendNewsletterWelcomeEmail,
@@ -87,7 +87,7 @@ router.get('/verify', async (req, res) => {
 
 // @route   GET api/newsletter/subscribers
 // @desc    Get all subscribers (Admin only)
-router.get('/subscribers', verifyToken, isAdmin, async (req, res) => {
+router.get('/subscribers', verifyToken, requirePermission('newsletter.view'), async (req, res) => {
     try {
         const subscribers = await Newsletter.find().select('-verificationToken').sort({ subscribedAt: -1 });
         res.json(subscribers);
@@ -98,7 +98,7 @@ router.get('/subscribers', verifyToken, isAdmin, async (req, res) => {
 
 // @route   POST api/newsletter/posts
 // @desc    Create/Save newsletter post draft
-router.post('/posts', verifyToken, isAdmin, async (req, res) => {
+router.post('/posts', verifyToken, requirePermission('newsletter.manage'), async (req, res) => {
     const { title, content } = req.body;
     try {
         const post = await NewsletterPost.create({ title, content });
@@ -121,7 +121,7 @@ router.get('/posts', async (req, res) => {
 
 // @route   POST api/newsletter/posts/:id/send
 // @desc    Send newsletter post to all verified subscribers
-router.post('/posts/:id/send', verifyToken, isAdmin, async (req, res) => {
+router.post('/posts/:id/send', verifyToken, requirePermission('newsletter.manage'), async (req, res) => {
     try {
         const post = await NewsletterPost.findById(req.params.id);
         if (!post) return res.status(404).json({ message: 'Post non trovato' });
@@ -148,7 +148,7 @@ router.post('/posts/:id/send', verifyToken, isAdmin, async (req, res) => {
 
 // @route   DELETE api/newsletter/posts/:id
 // @desc    Delete a newsletter post
-router.delete('/posts/:id', verifyToken, isAdmin, async (req, res) => {
+router.delete('/posts/:id', verifyToken, requirePermission('newsletter.manage'), async (req, res) => {
     try {
         await NewsletterPost.findByIdAndDelete(req.params.id);
         res.json({ message: 'Post eliminato' });

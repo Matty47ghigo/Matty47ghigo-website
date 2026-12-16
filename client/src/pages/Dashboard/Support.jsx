@@ -55,7 +55,10 @@ const FeedbackSection = ({ onSubmit }) => {
 
 const Support = () => {
     const user = JSON.parse(localStorage.getItem('user') || '{}');
-    const isAdmin = user.isAdmin;
+    const permissions = user.permissions || [];
+    // Staff ticket: proprietario o ruolo con permessi ticket.
+    const isAdmin = !!user.isAdmin || permissions.includes('tickets.view');
+    const canReply = !!user.isAdmin || permissions.includes('tickets.reply');
     const [tickets, setTickets] = useState([]);
     const [activeTicket, setActiveTicket] = useState(null);
     const [newMessage, setNewMessage] = useState('');
@@ -146,7 +149,7 @@ const Support = () => {
         
         const msgData = {
             userId: user._id,
-            role: isAdmin ? 'admin' : 'user',
+            role: canReply ? 'admin' : 'user',
             content: newMessage
         };
         
@@ -178,7 +181,7 @@ const Support = () => {
     };
 
     const closeTicket = async () => {
-        if (!activeTicket || !isAdmin) return;
+        if (!activeTicket || !canReply) return;
         try {
             const res = await api.patch(`/api/tickets/${activeTicket._id}`, {
                 status: 'closed'
@@ -301,7 +304,7 @@ const Support = () => {
                                     </p>
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem' }}>
-                                    {isAdmin && activeTicket.status !== 'closed' && (
+                                    {canReply && activeTicket.status !== 'closed' && (
                                         <button 
                                             onClick={closeTicket}
                                             className="btn-secondary"

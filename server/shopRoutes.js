@@ -3,7 +3,7 @@ const router = express.Router();
 const { Order, User, Product, DiscountRedemption, Newsletter } = require('./db');
 const jwt = require('jsonwebtoken');
 const Stripe = require('stripe');
-const { verifyToken, isAdmin } = require('./authMiddleware');
+const { verifyToken, requirePermission } = require('./authMiddleware');
 
 // Initialize Stripe with secret key
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || 'sk_live_placeholder');
@@ -1132,7 +1132,7 @@ router.get('/orders/:id', verifyToken, async (req, res) => {
 });
 
 // Update order status (admin)
-router.patch('/orders/:id/status', verifyToken, isAdmin, async (req, res) => {
+router.patch('/orders/:id/status', verifyToken, requirePermission('orders.manage'), async (req, res) => {
     try {
         const { status } = req.body;
 
@@ -1156,7 +1156,7 @@ router.patch('/orders/:id/status', verifyToken, isAdmin, async (req, res) => {
 // (evento + invitato + link Google Meet) e registrata qui dall'admin.
 // Il link Meet si trova nell'evento Calendly (location.join_url) e
 // nell'email di conferma Calendly; nome/email invitato da /invitees.
-router.patch('/orders/:id/booking', verifyToken, isAdmin, async (req, res) => {
+router.patch('/orders/:id/booking', verifyToken, requirePermission('orders.manage'), async (req, res) => {
     try {
         const { calendlyUrl, calendlyEventUri, meetUrl, inviteeName, inviteeEmail, startTime, endTime, status, slotsBooked } = req.body || {};
 
@@ -1194,7 +1194,7 @@ router.patch('/orders/:id/booking', verifyToken, isAdmin, async (req, res) => {
 });
 
 // Get all orders (admin)
-router.get('/admin/orders', verifyToken, isAdmin, async (req, res) => {
+router.get('/admin/orders', verifyToken, requirePermission('orders.view'), async (req, res) => {
     try {
         const orders = await Order.find()
             .populate('userId', 'name email')
@@ -1293,7 +1293,7 @@ async function syncPerUserCouponMetadata() {
 }
 
 // Get all coupons (admin), con uso per singolo utente
-router.get('/admin/coupons', verifyToken, isAdmin, async (req, res) => {
+router.get('/admin/coupons', verifyToken, requirePermission('coupons.view'), async (req, res) => {
     try {
         const stripeCoupons = await stripe.coupons.list({ limit: 100 });
         const redemptions = await DiscountRedemption.find()
@@ -1332,7 +1332,7 @@ router.get('/admin/coupons', verifyToken, isAdmin, async (req, res) => {
 });
 
 // Sincronizza regola per-utente su Stripe (metadata) + backfill storico
-router.post('/admin/coupons/sync-per-user', verifyToken, isAdmin, async (req, res) => {
+router.post('/admin/coupons/sync-per-user', verifyToken, requirePermission('coupons.manage'), async (req, res) => {
     try {
         const result = await syncPerUserCouponMetadata();
         res.json({ success: true, message: 'Regola una-tantum per utente sincronizzata con Stripe (metadata, senza limite globale).', ...result });
@@ -1343,7 +1343,7 @@ router.post('/admin/coupons/sync-per-user', verifyToken, isAdmin, async (req, re
 });
 
 // Create coupon (admin): sempre una tantum per utente registrato
-router.post('/admin/coupons/create', verifyToken, isAdmin, async (req, res) => {
+router.post('/admin/coupons/create', verifyToken, requirePermission('coupons.manage'), async (req, res) => {
     try {
         const { code, type, value, duration, currency } = req.body;
         if (!code || !value) return res.status(400).json({ error: 'Codice e valore richiesti' });
@@ -1388,7 +1388,7 @@ router.post('/admin/coupons/create', verifyToken, isAdmin, async (req, res) => {
 });
 
 // Delete coupon (admin)
-router.delete('/admin/coupons/:id', verifyToken, isAdmin, async (req, res) => {
+router.delete('/admin/coupons/:id', verifyToken, requirePermission('coupons.manage'), async (req, res) => {
     try {
         const couponId = req.params.id;
 

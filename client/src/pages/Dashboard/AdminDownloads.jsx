@@ -56,7 +56,7 @@ const AdminDownloads = () => {
 
   // Solo clienti veri: non admin e con almeno un acquisto.
   // (Il server filtra gia'; qui e' una seconda difesa.)
-  const customers = users.filter((u) => !u.isAdmin && ordersOf(u).length > 0);
+  const customers = users.filter((u) => !u.isAdmin && !u.staffRoleId);
   const sortedUsers = [...customers].sort((a, b) => {
     const score = (u) => ordersOf(u).length * 10 + (u.ticketsCount || 0) * 5 + (u.deliveriesCount || 0);
     return score(b) - score(a);

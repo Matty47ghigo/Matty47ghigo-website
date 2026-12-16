@@ -19,7 +19,7 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const { User, Ticket, Order, Delivery, DeliveryChunk } = require('./db');
-const { verifyToken, isAdmin } = require('./authMiddleware');
+const { verifyToken, requirePermission, getAccess } = require('./authMiddleware');
 
 const router = express.Router();
 
@@ -126,7 +126,7 @@ router.get('/downloads', verifyToken, async (req, res) => {
 // Gli admin sono esclusi anche se hanno ordini con la loro email:
 // quell'ordine non risulta un cliente valido in questo elenco
 // (l'ordine non viene cancellato, semplicemente non compare qui).
-router.get('/admin/download-customers', verifyToken, isAdmin, async (req, res) => {
+router.get('/admin/download-customers', verifyToken, requirePermission('downloads.view'), async (req, res) => {
     try {
         const purchasedOrders = await Order.find({
             userId: { $ne: null },
@@ -137,8 +137,11 @@ router.get('/admin/download-customers', verifyToken, isAdmin, async (req, res) =
         const users = await User.find({
             _id: { $in: buyerIds },
             isAdmin: { $ne: true },
+            // Solo clienti veri: fuori anche il personale con ruolo,
+            // anche se ha acquistato come cliente.
+            $or: [{ staffRoleId: null }, { staffRoleId: { $exists: false } }],
         })
-            .select('name surname email picture isAdmin createdAt lastLogin')
+            .select('name surname email picture isAdmin staffRoleId createdAt lastLogin')
             .sort({ lastLogin: -1 })
             .lean();
         const userIds = users.map((u) => u._id);
@@ -183,7 +186,7 @@ router.get('/admin/download-customers', verifyToken, isAdmin, async (req, res) =
 });
 
 // --- Elenco consegne di un utente (admin, per il pannello Utenti) ---
-router.get('/admin/users/:userId/downloads', verifyToken, isAdmin, async (req, res) => {
+router.get('/admin/users/:userId/downloads', verifyToken, requirePermission('downloads.view'), async (req, res) => {
     try {
         if (!isValidId(req.params.userId)) return res.status(400).json({ message: 'Utente non valido' });
         const deliveries = await Delivery.find({ userId: req.params.userId })
@@ -196,7 +199,7 @@ router.get('/admin/users/:userId/downloads', verifyToken, isAdmin, async (req, r
 });
 
 // --- Inizio upload (admin): crea la consegna in stato uploading ---
-router.post('/admin/users/:userId/downloads/init', verifyToken, isAdmin, express.json(), async (req, res) => {
+router.post('/admin/users/:userId/downloads/init', verifyToken, requirePermission('downloads.send'), express.json(), async (req, res) => {
     try {
         const { userId } = req.params;
         if (!isValidId(userId)) return res.status(400).json({ message: 'Utente non valido' });
@@ -246,7 +249,7 @@ router.post('/admin/users/:userId/downloads/init', verifyToken, isAdmin, express
 router.post(
     '/admin/downloads/:id/chunks/:index',
     verifyToken,
-    isAdmin,
+    requirePermission('downloads.send'),
     express.raw({ type: () => true, limit: CHUNK_SIZE + 1024 }),
     async (req, res) => {
         try {
@@ -279,7 +282,7 @@ router.post(
 );
 
 // --- Fine upload (admin): verifica pezzi e rende scaricabile ---
-router.post('/admin/downloads/:id/complete', verifyToken, isAdmin, express.json(), async (req, res) => {
+router.post('/admin/downloads/:id/complete', verifyToken, requirePermission('downloads.send'), express.json(), async (req, res) => {
     try {
         if (!isValidId(req.params.id)) return res.status(400).json({ message: 'Consegna non valida' });
         const delivery = await Delivery.findById(req.params.id);
@@ -306,7 +309,7 @@ router.post('/admin/downloads/:id/complete', verifyToken, isAdmin, express.json(
 });
 
 // --- Crea consegna link/nota (admin, senza file) ---
-router.post('/admin/users/:userId/downloads', verifyToken, isAdmin, express.json(), async (req, res) => {
+router.post('/admin/users/:userId/downloads', verifyToken, requirePermission('downloads.send'), express.json(), async (req, res) => {
     try {
         const { userId } = req.params;
         if (!isValidId(userId)) return res.status(400).json({ message: 'Utente non valido' });
@@ -342,7 +345,7 @@ router.post('/admin/users/:userId/downloads', verifyToken, isAdmin, express.json
 });
 
 // --- Modifica consegna (admin) ---
-router.patch('/admin/downloads/:id', verifyToken, isAdmin, express.json(), async (req, res) => {
+router.patch('/admin/downloads/:id', verifyToken, requirePermission('downloads.send'), express.json(), async (req, res) => {
     try {
         if (!isValidId(req.params.id)) return res.status(400).json({ message: 'Consegna non valida' });
         const delivery = await Delivery.findById(req.params.id);
@@ -383,7 +386,7 @@ router.patch('/admin/downloads/:id', verifyToken, isAdmin, express.json(), async
 });
 
 // --- Contesto ordine per admin: ticket + consegne sincronizzati ---
-router.get('/admin/orders/:orderId/context', verifyToken, isAdmin, async (req, res) => {
+router.get('/admin/orders/:orderId/context', verifyToken, requirePermission('downloads.view', 'orders.view'), async (req, res) => {
     try {
         if (!isValidId(req.params.orderId)) return res.status(400).json({ message: 'Ordine non valido' });
         const order = await Order.findById(req.params.orderId).select('userId orderNumber items status');
@@ -408,7 +411,7 @@ router.get('/admin/orders/:orderId/context', verifyToken, isAdmin, async (req, r
 
 // --- Stato consegna ordine (admin): In attesa / Ordine completato ---
 // Separato dallo stato pagamento Stripe: non tocca status/webhook.
-router.patch('/admin/orders/:orderId/delivery-status', verifyToken, isAdmin, express.json(), async (req, res) => {
+router.patch('/admin/orders/:orderId/delivery-status', verifyToken, requirePermission('downloads.send', 'orders.manage'), express.json(), async (req, res) => {
     try {
         if (!isValidId(req.params.orderId)) return res.status(400).json({ message: 'Ordine non valido' });
         const deliveryStatus = req.body?.deliveryStatus;
@@ -444,7 +447,7 @@ router.patch('/admin/orders/:orderId/delivery-status', verifyToken, isAdmin, exp
 });
 
 // --- Elimina consegna (admin): metadati + pezzi ---
-router.delete('/admin/downloads/:id', verifyToken, isAdmin, async (req, res) => {
+router.delete('/admin/downloads/:id', verifyToken, requirePermission('downloads.send'), async (req, res) => {
     try {
         if (!isValidId(req.params.id)) return res.status(400).json({ message: 'Consegna non valida' });
         const delivery = await Delivery.findById(req.params.id);
@@ -466,10 +469,10 @@ router.get('/downloads/:id/file', verifyToken, async (req, res) => {
         if (!delivery || delivery.status !== 'ready' || (delivery.type && delivery.type !== 'file')) {
             return res.status(404).json({ message: 'File non trovato' });
         }
-        const isOwner = String(delivery.userId) === String(req.userId);
-        if (!isOwner) {
-            const me = await User.findById(req.userId).select('isAdmin');
-            if (!me || !me.isAdmin) return res.status(403).json({ message: 'Accesso negato' });
+        const isDeliveryOwner = String(delivery.userId) === String(req.userId);
+        if (!isDeliveryOwner) {
+            const access = await getAccess(req.userId);
+            if (!access || !access.has('downloads.view')) return res.status(403).json({ message: 'Accesso negato' });
         }
 
         const safeName = delivery.fileName.replace(/["\r\n]/g, '_');
