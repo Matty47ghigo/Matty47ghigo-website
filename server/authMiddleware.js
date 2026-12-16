@@ -1,5 +1,5 @@
 const jwt = require('jsonwebtoken');
-const { User, StaffRole, PERMISSIONS, isAdminEmail, fixAdminRoles } = require('./db');
+const { User, StaffRole, PERMISSIONS, isAdminEmail, fixAdminRoles, refreshEffectivePicture } = require('./db');
 
 // Verify JWT token middleware
 const verifyToken = async (req, res, next) => {
@@ -116,6 +116,14 @@ const setTokenCookie = (res, token) => {
 // Sanitize user object before sending to client
 const sanitizeUser = (user, access = null) => {
     const userObj = user.toObject ? user.toObject() : { ...user };
+    // Foto effettiva sempre con priorita' manuale > Google > altro
+    // social, anche per account vecchi senza campi separati.
+    refreshEffectivePicture(userObj);
+    userObj.hasManualPicture = !!userObj.manualPicture;
+    userObj.hasGooglePicture = !!userObj.googlePicture;
+    delete userObj.manualPicture;
+    delete userObj.fallbackPicture;
+    delete userObj.fallbackPictureSource;
     const isOwner = access ? access.isOwner : (!!userObj.isAdmin && isAdminEmail(userObj.email));
     userObj.isAdmin = isOwner;
     userObj.isOwner = isOwner;

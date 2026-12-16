@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const cookieParser = require('cookie-parser');
 const jwt = require('jsonwebtoken');
 const { OAuth2Client } = require('google-auth-library');
-const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, TelegramLoginToken, LoginAttempt, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles } = require('./db');
+const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, TelegramLoginToken, LoginAttempt, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles, cleanPicture, refreshEffectivePicture, applySocialPicture } = require('./db');
 const { sendVerificationEmail, sendTicketClosedEmail, sendAdminNotification, send2FACodeEmail } = require('./email');
 const shopRoutes = require('./shopRoutes');
 const downloadRoutes = require('./downloadRoutes');
@@ -414,7 +414,9 @@ const upsertSocialUser = async (profile) => {
         // Admin solo proprietario, in base all'email dell'account:
         // entrare via Telegram collegato non declassa/promuove nessuno.
         user.isAdmin = isAdminEmail(user.email);
-        user.picture = profile.picture || user.picture;
+        // Foto: Google aggiorna la sua; altri social solo riserva.
+        // Manuale/Google non vengono mai sostituite da Telegram ecc.
+        applySocialPicture(user, profile.provider, profile.picture);
         if (!user.linkedAccounts) user.linkedAccounts = {};
         if (externalId) user.linkedAccounts[profile.provider] = externalId;
         await user.save();
@@ -427,7 +429,7 @@ const upsertSocialUser = async (profile) => {
         throw err;
     }
 
-    return User.create({
+    const created = new User({
         name: profile.name,
         surname: profile.surname || '',
         email,
@@ -435,13 +437,15 @@ const upsertSocialUser = async (profile) => {
         phone: socialPhone,
         phoneSource: socialPhone ? profile.provider : null,
         phoneUpdatedAt: socialPhone ? new Date() : undefined,
-        picture: profile.picture,
         provider: profile.provider,
         linkedAccounts: { [profile.provider]: externalId || 'linked' },
         isAdmin: isAdminEmail(email),
         isVerified: true,
         lastLogin: new Date()
     });
+    applySocialPicture(created, profile.provider, profile.picture);
+    await created.save();
+    return created;
 };
 
 // Collegamento da Profilo (utente gia' loggato): aggancia l'identita'
@@ -487,6 +491,9 @@ const linkSocialToCurrentUser = async (req, profile) => {
     if (email && profile.emailVerified && email === normalizeEmail(user.email)) {
         user.emailSource = profile.provider;
     }
+    // Collegare Google aggiorna la foto Google; collegare altri
+    // social non sostituisce foto manuale/Google.
+    applySocialPicture(user, profile.provider, profile.picture);
     if (!user.linkedAccounts) user.linkedAccounts = {};
     user.linkedAccounts[profile.provider] = externalId || 'linked';
     user.isVerified = true;
@@ -608,6 +615,15 @@ app.post('/api/auth/unlink/:provider', verifyToken, async (req, res) => {
         }
         if (!user.linkedAccounts) user.linkedAccounts = {};
         user.linkedAccounts[provider] = null;
+        // Scollegare un social rimuove solo la sua foto: manuale
+        // resta, Google resta se non e' Google a essere scollegato.
+        refreshEffectivePicture(user);
+        if (provider === 'google') user.googlePicture = null;
+        if (user.fallbackPictureSource === provider) {
+            user.fallbackPicture = null;
+            user.fallbackPictureSource = null;
+        }
+        refreshEffectivePicture(user);
         if (user.provider === provider) {
             const remaining = methods.filter((m) => m !== provider);
             user.provider = remaining.includes('password') ? 'standard' : remaining[0];
@@ -1469,22 +1485,47 @@ app.patch('/api/users/:id/ban', verifyToken, isAdmin, async (req, res) => {
 
 // --- User Profile Update ---
 app.patch('/api/users/:id', verifyToken, requireSelfOrOwner, async (req, res) => {
-    const { address, cap, picture, name, surname, email } = req.body;
+    const { address, cap, picture, pictureAction, name, surname, email } = req.body;
     try {
-        const updateData = {};
-        if (address !== undefined) updateData.address = address;
-        if (cap !== undefined) updateData.cap = cap;
-        if (picture !== undefined) updateData.picture = picture;
-        if (name !== undefined) updateData.name = name;
-        if (surname !== undefined) updateData.surname = surname;
-        if (email !== undefined) updateData.email = email;
+        const user = await User.findById(req.params.id);
+        if (!user) return res.status(404).json({ message: "Utente non trovato" });
+        if (address !== undefined) user.address = address;
+        if (cap !== undefined) user.cap = cap;
+        if (name !== undefined) user.name = name;
+        if (surname !== undefined) user.surname = surname;
+        if (email !== undefined) user.email = email;
+
+        // Foto profilo con priorita' manuale > Google > altro social.
+        refreshEffectivePicture(user);
+        if (pictureAction === 'manual') {
+            const value = cleanPicture(picture);
+            if (!value) return res.status(400).json({ message: 'Immagine profilo non valida.' });
+            user.manualPicture = value;
+        } else if (pictureAction === 'google' || pictureAction === 'remove-manual') {
+            if (pictureAction === 'google' && !user.googlePicture) {
+                return res.status(400).json({ message: 'Nessuna foto Google salvata: accedi una volta con Google per usarla.' });
+            }
+            user.manualPicture = null;
+        } else if (picture !== undefined) {
+            // Compatibilita' vecchia UI, che rimandava la foto
+            // attuale a ogni salvataggio: se e' quella gia'
+            // effettiva/Google, non trasformarla in manuale fissa.
+            const value = cleanPicture(picture);
+            if (!value) {
+                user.manualPicture = null;
+            } else if (value !== user.picture && value !== user.googlePicture) {
+                user.manualPicture = value;
+            }
+        }
+        refreshEffectivePicture(user);
+
         // Telefono per accedere anche col numero: vuoto = rimuovi,
         // altrimenti normalizzato e unico tra gli account.
         if (req.body.phone !== undefined) {
             if (!String(req.body.phone || '').trim()) {
-                updateData.phone = null;
-                updateData.phoneSource = null;
-                updateData.phoneUpdatedAt = new Date();
+                user.phone = null;
+                user.phoneSource = null;
+                user.phoneUpdatedAt = new Date();
             } else {
                 const phone = normalizePhone(req.body.phone);
                 if (!phone) return res.status(400).json({ message: 'Numero di telefono non valido: scrivilo con prefisso, es. +39 331 1234567.' });
@@ -1492,14 +1533,13 @@ app.patch('/api/users/:id', verifyToken, requireSelfOrOwner, async (req, res) =>
                 if (phoneOwner && String(phoneOwner._id) !== String(req.params.id)) {
                     return res.status(409).json({ message: 'Questo numero di telefono e\' gia\' collegato a un altro account.' });
                 }
-                updateData.phone = phone;
-                updateData.phoneSource = 'profilo';
-                updateData.phoneUpdatedAt = new Date();
+                user.phone = phone;
+                user.phoneSource = 'profilo';
+                user.phoneUpdatedAt = new Date();
             }
         }
 
-        const user = await User.findByIdAndUpdate(req.params.id, updateData, { new: true });
-        if (!user) return res.status(404).json({ message: "Utente non trovato" });
+        await user.save();
         res.json({ user: sanitizeUser(user) });
     } catch (error) {
         if (error.code === 11000 && error.keyPattern?.phone) {

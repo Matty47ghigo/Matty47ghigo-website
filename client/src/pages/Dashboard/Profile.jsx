@@ -44,6 +44,9 @@ const Profile = () => {
   const [cap, setCap] = useState(user.cap || "");
   const [phone, setPhone] = useState(user.phone || "");
   const [profilePicture, setProfilePicture] = useState(user.picture || "");
+  // Solo una foto scelta ora dall'utente diventa manuale. Salvare
+  // indirizzo/telefono non deve fissare la foto Google come manuale.
+  const [manualPictureDraft, setManualPictureDraft] = useState(null);
 
   // Credit Card state
   const [savedCard, setSavedCard] = useState(user.savedCard || null);
@@ -53,11 +56,15 @@ const Profile = () => {
       const res = await api.patch(`/api/users/${user._id}`, {
         address,
         cap,
-        picture: profilePicture,
+        ...(manualPictureDraft
+          ? { pictureAction: "manual", picture: manualPictureDraft }
+          : {}),
       });
-      const updatedUser = { ...user, address, cap, picture: profilePicture };
+      const updatedUser = res.data.user || { ...user, address, cap };
       localStorage.setItem("user", JSON.stringify(updatedUser));
       setUser(updatedUser);
+      setProfilePicture(updatedUser.picture || "");
+      setManualPictureDraft(null);
       alert("Profilo aggiornato con successo!");
     } catch (err) {
       alert(
@@ -93,8 +100,41 @@ const Profile = () => {
     const reader = new FileReader();
     reader.onloadend = () => {
       setProfilePicture(reader.result);
+      setManualPictureDraft(reader.result);
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleUseGooglePicture = async () => {
+    try {
+      const res = await api.patch(`/api/users/${user._id}`, {
+        pictureAction: "google",
+      });
+      const updatedUser = res.data.user;
+      setUser(updatedUser);
+      setProfilePicture(updatedUser.picture || "");
+      setManualPictureDraft(null);
+      localStorage.setItem("user", JSON.stringify(updatedUser));
+      alert("Ora usi la foto Google: se la cambi su Google, si aggiorna al prossimo accesso Google.");
+    } catch (err) {
+      alert(err.response?.data?.message || "Errore cambio foto");
+    }
+  };
+
+  const handleRemoveManualPicture = async () => {
+    try {
+      const res = await api.patch(`/api/users/${user._id}`, {
+        pictureAction: "remove-manual",
+      });
+      const updatedUser = res.data.user;
+      setUser(updatedUser);
+      setProfilePicture(updatedUser.picture || "");
+      setManualPictureDraft(null);
+      localStorage.setItem("user", JSON.stringify(updatedUser));
+      alert("Foto manuale rimossa.");
+    } catch (err) {
+      alert(err.response?.data?.message || "Errore rimozione foto");
+    }
   };
 
   // COMPLETE 2FA REWRITE
@@ -250,6 +290,7 @@ const Profile = () => {
           localStorage.setItem("user", JSON.stringify(res.data.user));
           setIs2FAEnabled(res.data.user.isTwoFactorEnabled);
           setPhone(res.data.user.phone || "");
+          setProfilePicture(res.data.user.picture || "");
         }
       })
       .catch(() => {});
@@ -390,22 +431,53 @@ const Profile = () => {
                   }}
                 />
               </div>
-              <button
-                onClick={() =>
-                  document.getElementById("profilePictureInput").click()
-                }
-                style={{
-                  background: "none",
-                  border: "none",
-                  color: "white",
-                  fontSize: "0.75rem",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                  textDecoration: "underline",
-                }}
-              >
-                Cambia foto
-              </button>
+              <div className="flex-col gap-2">
+                <button
+                  onClick={() =>
+                    document.getElementById("profilePictureInput").click()
+                  }
+                  style={{
+                    background: "none",
+                    border: "none",
+                    color: "white",
+                    fontSize: "0.75rem",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    textDecoration: "underline",
+                    textAlign: "left",
+                    padding: 0,
+                  }}
+                >
+                  Cambia foto
+                </button>
+                <p className="text-muted" style={{ fontSize: "0.7rem", margin: 0 }}>
+                  {manualPictureDraft
+                    ? "Nuova foto manuale: premi Salva per usarla."
+                    : user.pictureSource === "google"
+                      ? "Foto Google: resta questa anche entrando con Telegram o telefono. Se la cambi su Google, si aggiorna al prossimo accesso Google."
+                      : user.pictureSource === "manual"
+                        ? "Foto caricata da te: i login social non la sostituiscono."
+                        : user.pictureSource
+                          ? `Foto da ${sourceLabel[user.pictureSource] || user.pictureSource}: una foto Google o manuale avra' priorita'.`
+                          : "Nessuna foto salvata."}
+                </p>
+                {user.hasGooglePicture && user.pictureSource !== "google" && !manualPictureDraft && (
+                  <button
+                    onClick={handleUseGooglePicture}
+                    style={{ background: "none", border: "none", color: "white", fontSize: "0.75rem", fontWeight: 700, cursor: "pointer", textDecoration: "underline", textAlign: "left", padding: 0 }}
+                  >
+                    Usa foto Google
+                  </button>
+                )}
+                {user.hasManualPicture && !manualPictureDraft && (
+                  <button
+                    onClick={handleRemoveManualPicture}
+                    style={{ background: "none", border: "none", color: "white", fontSize: "0.75rem", fontWeight: 700, cursor: "pointer", textDecoration: "underline", textAlign: "left", padding: 0 }}
+                  >
+                    Rimuovi foto manuale
+                  </button>
+                )}
+              </div>
               <input
                 id="profilePictureInput"
                 type="file"

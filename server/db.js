@@ -40,7 +40,17 @@ const UserSchema = new mongoose.Schema({
     emailSource: { type: String, default: null },
     phoneSource: { type: String, default: null },
     passwordHash: String,
+    // Immagine profilo effettiva mostrata ovunque (dashboard,
+    // header, ticket). Priorita' stabile: manuale > Google >
+    // altro social. I campi separati sotto impediscono che un
+    // login Telegram/GitHub/Discord sostituisca foto manuale o
+    // Google; al login Google la foto Google si aggiorna.
     picture: String,
+    pictureSource: { type: String, default: null },
+    manualPicture: { type: String, default: null },
+    googlePicture: { type: String, default: null },
+    fallbackPicture: { type: String, default: null },
+    fallbackPictureSource: { type: String, default: null },
     address: String,
     cap: String,
     // Dati di fatturazione salvati per l'utente loggato (riusati al checkout).
@@ -530,6 +540,88 @@ async function logAccountDuplicates() {
     }
 }
 
+// --- Immagine profilo: priorita' manuale > Google > altro social ---
+// Gli avatar generati con le iniziali non sono una foto vera e non
+// devono mai sostituire una foto esistente.
+const isGeneratedAvatar = (picture) => /^https?:\/\/ui-avatars\.com\//i.test(String(picture || ''))
+    || /cdn\.discordapp\.com\/embed\/avatars\//i.test(String(picture || ''));
+const cleanPicture = (picture) => {
+    const value = String(picture || '').trim();
+    return value && !isGeneratedAvatar(value) ? value : null;
+};
+
+// Account creati prima dei campi separati: riconosci l'origine
+// della foto gia' salvata, senza perderla.
+const inferLegacyPicture = (user) => {
+    if (!user || user.manualPicture || user.googlePicture || user.fallbackPicture) return;
+    const picture = cleanPicture(user.picture);
+    if (!picture) {
+        user.picture = null;
+        user.pictureSource = null;
+        return;
+    }
+    if (picture.startsWith('data:image/')) {
+        user.manualPicture = picture;
+        user.pictureSource = 'manual';
+    } else if (/googleusercontent\.com/i.test(picture)) {
+        user.googlePicture = picture;
+        user.pictureSource = 'google';
+    } else if (/avatars\.githubusercontent\.com/i.test(picture)) {
+        user.fallbackPicture = picture;
+        user.fallbackPictureSource = 'github';
+        user.pictureSource = 'github';
+    } else if (/cdn\.discordapp\.com\/avatars\//i.test(picture)) {
+        user.fallbackPicture = picture;
+        user.fallbackPictureSource = 'discord';
+        user.pictureSource = 'discord';
+    } else if (user.linkedAccounts?.google || user.provider === 'google') {
+        // Foto esterna su account Google: era quella Google prima
+        // che altri login potessero sovrascriverla.
+        user.googlePicture = picture;
+        user.pictureSource = 'google';
+    } else {
+        user.fallbackPicture = picture;
+        user.fallbackPictureSource = user.provider && user.provider !== 'standard' ? user.provider : null;
+        user.pictureSource = user.fallbackPictureSource;
+    }
+};
+
+const refreshEffectivePicture = (user) => {
+    if (!user) return user;
+    inferLegacyPicture(user);
+    if (user.manualPicture) {
+        user.picture = user.manualPicture;
+        user.pictureSource = 'manual';
+    } else if (user.googlePicture) {
+        user.picture = user.googlePicture;
+        user.pictureSource = 'google';
+    } else if (user.fallbackPicture) {
+        user.picture = user.fallbackPicture;
+        user.pictureSource = user.fallbackPictureSource || null;
+    } else {
+        user.picture = null;
+        user.pictureSource = null;
+    }
+    return user;
+};
+
+// Login/collegamento social: Google aggiorna la sua foto (se
+// Mattia la cambia su Google, al prossimo login Google il sito
+// segue); Telegram/GitHub/Discord aggiornano solo la riserva e
+// non toccano mai foto manuale o Google.
+const applySocialPicture = (user, provider, picture) => {
+    if (!user) return user;
+    inferLegacyPicture(user);
+    const value = cleanPicture(picture);
+    if (value && provider === 'google') {
+        user.googlePicture = value;
+    } else if (value && provider && provider !== 'google') {
+        user.fallbackPicture = value;
+        user.fallbackPictureSource = provider;
+    }
+    return refreshEffectivePicture(user);
+};
+
 mongoose.connect(MONGODB_URI)
     .then(async () => {
         console.log('Connected to MongoDB');
@@ -562,5 +654,8 @@ module.exports = {
     ADMIN_EMAIL,
     isAdminEmail,
     fixAdminRoles,
+    cleanPicture,
+    refreshEffectivePicture,
+    applySocialPicture,
     mongoose
 };
