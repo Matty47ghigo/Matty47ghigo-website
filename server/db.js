@@ -60,6 +60,10 @@ const UserSchema = new mongoose.Schema({
 
 const TicketSchema = new mongoose.Schema({
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    // Ordine collegato (opzionale): il cliente apre il ticket dopo
+    // l'acquisto per dire come vuole il prodotto/servizio.
+    orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', default: null },
+    orderNumber: { type: String, default: null },
     subject: String,
     status: { type: String, enum: ['open', 'answered', 'closed'], default: 'open' },
     messages: [{
@@ -254,6 +258,37 @@ const NewsletterPostSchema = new mongoose.Schema({
     createdAt: { type: Date, default: Date.now }
 });
 
+// Consegne personalizzate (Area Download): file caricati dall'admin
+// per un singolo cliente (zip, plugin, bot, sito...). Il file vero sta
+// in DeliveryChunk a pezzi su MongoDB (upload a chunk per stare sotto
+// il limite payload Vercel ~4.5MB/richiesta); qui solo i metadati.
+// Mai esporre questi documenti nelle API pubbliche.
+const DeliverySchema = new mongoose.Schema({
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    title: { type: String, required: true, trim: true },
+    notes: { type: String, default: '' },
+    fileName: { type: String, required: true },
+    mimeType: { type: String, default: 'application/octet-stream' },
+    size: { type: Number, required: true },
+    chunkCount: { type: Number, required: true },
+    orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', default: null },
+    orderNumber: { type: String, default: null },
+    ticketId: { type: mongoose.Schema.Types.ObjectId, ref: 'Ticket', default: null },
+    status: { type: String, enum: ['uploading', 'ready'], default: 'uploading', index: true },
+    downloadCount: { type: Number, default: 0 },
+    lastDownloadedAt: Date,
+    createdAt: { type: Date, default: Date.now },
+    updatedAt: { type: Date, default: Date.now }
+});
+
+const DeliveryChunkSchema = new mongoose.Schema({
+    deliveryId: { type: mongoose.Schema.Types.ObjectId, ref: 'Delivery', required: true, index: true },
+    index: { type: Number, required: true },
+    data: { type: Buffer, required: true }
+});
+DeliveryChunkSchema.index({ deliveryId: 1, index: 1 }, { unique: true });
+
 // --- Models ---
 
 const User = mongoose.model('User', UserSchema);
@@ -266,6 +301,8 @@ const Category = mongoose.model('Category', CategorySchema);
 const Newsletter = mongoose.model('Newsletter', NewsletterSchema);
 const NewsletterPost = mongoose.model('NewsletterPost', NewsletterPostSchema);
 const DiscountRedemption = mongoose.model('DiscountRedemption', DiscountRedemptionSchema);
+const Delivery = mongoose.model('Delivery', DeliverySchema);
+const DeliveryChunk = mongoose.model('DeliveryChunk', DeliveryChunkSchema);
 
 // --- Helpers ---
 
@@ -343,6 +380,8 @@ module.exports = {
     Newsletter,
     NewsletterPost,
     DiscountRedemption,
+    Delivery,
+    DeliveryChunk,
     getAdminStatus,
     incrementVisitors,
     mongoose

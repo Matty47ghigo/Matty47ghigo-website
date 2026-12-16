@@ -6,9 +6,10 @@ const axios = require('axios');
 const crypto = require('crypto');
 const cookieParser = require('cookie-parser');
 const { OAuth2Client } = require('google-auth-library');
-const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, getAdminStatus, incrementVisitors } = require('./db');
+const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, getAdminStatus, incrementVisitors } = require('./db');
 const { sendVerificationEmail, sendTicketClosedEmail, sendAdminNotification, send2FACodeEmail } = require('./email');
 const shopRoutes = require('./shopRoutes');
+const downloadRoutes = require('./downloadRoutes');
 const newsletterRoutes = require('./newsletterRoutes');
 const { authenticator } = require('otplib');
 const { generateToken, sanitizeUser, verifyToken, isAdmin, setTokenCookie } = require('./authMiddleware');
@@ -50,6 +51,10 @@ app.use(cookieParser());  // Parse cookies from requests
 // Stripe webhook needs raw body - must be before bodyParser.json()
 // Unico endpoint attivo su Stripe: /api/shop/webhook/stripe
 app.use('/api/shop/webhook/stripe', express.raw({ type: 'application/json' }));
+
+// Area Download: montata prima del parser JSON globale perche'
+// l'upload a pezzi e' binario grezzo con parser proprio (3MB/pezzo).
+app.use('/api', downloadRoutes);
 
 app.use(bodyParser.json());
 
@@ -660,10 +665,25 @@ app.get('/api/tickets', verifyToken, async (req, res) => {
 
 app.post('/api/tickets', verifyToken, async (req, res) => {
     const { problem } = req.body; const userId = req.userId;
+    if (!problem || !String(problem).trim()) return res.status(400).json({ message: 'Descrivi la tua richiesta' });
     try {
+        // Collegamento opzionale all'ordine: il cliente apre il ticket
+        // dopo l'acquisto per dire come vuole il prodotto. L'ordine deve
+        // essere suo (userId dal token, mai fidarsi del body).
+        let orderId = null;
+        let orderNumber = null;
+        if (req.body.orderId) {
+            const order = await Order.findById(req.body.orderId).select('userId orderNumber');
+            if (order && String(order.userId) === String(userId)) {
+                orderId = order._id;
+                orderNumber = order.orderNumber || null;
+            }
+        }
         const subject = summarizeText(problem);
         const ticket = await Ticket.create({
             userId,
+            orderId,
+            orderNumber,
             subject,
             messages: [{
                 senderId: userId,
@@ -695,7 +715,32 @@ app.get('/api/orders', verifyToken, isAdmin, async (req, res) => {
 
 app.get('/api/users', verifyToken, isAdmin, async (req, res) => {
     try {
-        const users = await User.find().select('-passwordHash -twoFactorSecret -twoFactorBackupCodes -tempAuthCode -resetPasswordToken -verificationToken').sort({ lastLogin: -1 });
+        const users = await User.find().select('-passwordHash -twoFactorSecret -twoFactorBackupCodes -tempAuthCode -resetPasswordToken -verificationToken').sort({ lastLogin: -1 }).lean();
+        // Ticket collegati e consegne download per ogni utente: Mattia
+        // li vede nell'elenco utenti e carica il file sul cliente.
+        const [tickets, deliveries] = await Promise.all([
+            Ticket.find().select('userId subject status orderId orderNumber createdAt').sort({ createdAt: -1 }).lean(),
+            Delivery.find().select('userId title fileName size status createdAt').sort({ createdAt: -1 }).lean(),
+        ]);
+        const byUser = (rows) => {
+            const map = {};
+            for (const row of rows) {
+                const key = String(row.userId || '');
+                if (!map[key]) map[key] = [];
+                map[key].push(row);
+            }
+            return map;
+        };
+        const ticketsByUser = byUser(tickets);
+        const deliveriesByUser = byUser(deliveries);
+        for (const user of users) {
+            const userTickets = ticketsByUser[String(user._id)] || [];
+            user.tickets = userTickets;
+            user.ticketsCount = userTickets.length;
+            user.openTicketsCount = userTickets.filter((t) => t.status !== 'closed').length;
+            const userDeliveries = deliveriesByUser[String(user._id)] || [];
+            user.deliveriesCount = userDeliveries.filter((d) => d.status === 'ready').length;
+        }
         res.json(users);
     } catch (error) {
         res.status(500).json({ message: "Error fetching users" });

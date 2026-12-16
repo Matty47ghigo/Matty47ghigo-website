@@ -11,6 +11,7 @@ import {
   FileText,
   Download,
   AlertCircle,
+  LifeBuoy,
 } from "lucide-react";
 import api from "../../utils/api";
 
@@ -542,6 +543,22 @@ const Orders = () => {
                         >
                           <Download size={18} />
                         </button>
+                        {(order.status === "completed" || order.status === "processing") && (
+                          <Link
+                            to={`/dashboard/support?new=1&order=${order._id}`}
+                            className="btn-secondary"
+                            style={{
+                              width: "auto",
+                              padding: "0.75rem",
+                              borderRadius: "0.75rem",
+                              display: "inline-flex",
+                              textDecoration: "none",
+                            }}
+                            title="Apri ticket: dicci come vuoi il prodotto"
+                          >
+                            <LifeBuoy size={18} />
+                          </Link>
+                        )}
                       </div>
                     </div>
                   </motion.div>

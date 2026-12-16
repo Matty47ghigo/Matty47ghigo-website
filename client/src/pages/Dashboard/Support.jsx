@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { LifeBuoy, Send, MessageSquare, CheckCircle, RefreshCw, Star } from 'lucide-react';
 import api from '../../utils/api';
+import { useSearchParams } from 'react-router-dom';
 
 const FeedbackSection = ({ onSubmit }) => {
     const [rating, setRating] = useState(0);
@@ -60,8 +61,20 @@ const Support = () => {
     const [newMessage, setNewMessage] = useState('');
     const [newTicketSubject, setNewTicketSubject] = useState('');
     const [isCreating, setIsCreating] = useState(false);
+    const [searchParams] = useSearchParams();
+    const linkedOrderId = searchParams.get('order');
     const [lastFetch, setLastFetch] = useState(Date.now());
     const scrollRef = useRef(null);
+
+    // Arrivo da checkout/ordini/download con ?new=1: apri subito il
+    // form ticket gia' compilato ("dicci come vuoi il prodotto").
+    useEffect(() => {
+        if (searchParams.get('new') === '1' && !isAdmin) {
+            setIsCreating(true);
+            setNewTicketSubject((prev) => prev || 'Ho acquistato un prodotto, ecco come lo voglio: ');
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     // Initial fetch and list update poll
     useEffect(() => {
@@ -98,6 +111,11 @@ const Support = () => {
             const res = await api.get('/api/tickets');
             const data = isAdmin ? res.data : res.data.filter(t => t.userId?._id === user._id);
             setTickets(data);
+            const wantedTicketId = searchParams.get('ticket');
+            if (wantedTicketId) {
+                const wanted = data.find(t => t._id === wantedTicketId);
+                if (wanted) { setActiveTicket(wanted); setIsCreating(false); }
+            }
         } catch (err) {
             console.error(err);
         }
@@ -107,8 +125,9 @@ const Support = () => {
         if (!newTicketSubject) return;
         try {
             const res = await api.post('/api/tickets', {
-                userId: user._id, 
-                problem: newTicketSubject // backend will summarize this
+                userId: user._id,
+                problem: newTicketSubject, // backend will summarize this
+                orderId: linkedOrderId || undefined
             });
             setTickets([res.data, ...tickets]);
             setActiveTicket(res.data);
@@ -194,7 +213,7 @@ const Support = () => {
                             <p style={{ fontSize: '0.875rem', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', textAlign: 'left' }}>{ticket.subject}</p>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '0.5rem', alignItems: 'center' }}>
                                 <p style={{ fontSize: '0.625rem', opacity: 0.4, fontWeight: 700, textTransform: 'uppercase' }}>
-                                    {isAdmin ? (ticket.userId?.name || 'User') : ticket.status}
+                                    {isAdmin ? (ticket.userId?.name || 'User') : ticket.status}{ticket.orderNumber ? ` · Ordine ${ticket.orderNumber}` : ''}
                                 </p>
                                 {ticket.status === 'answered' && !isAdmin && <span style={{ fontSize: '8px', background: '#00e5ff', color: 'black', padding: '1px 4px', borderRadius: '4px', fontWeight: 900 }}>NEW</span>}
                             </div>
@@ -216,15 +235,16 @@ const Support = () => {
                                     <LifeBuoy size={32} style={{ opacity: 0.5 }} />
                                 </div>
                                 <h3 className="text-xl font-bold mb-2">Apri Ticket</h3>
-                                <p className="text-muted text-sm mb-8">Descrivi brevemente il tuo problema o la tua richiesta.</p>
+                                <p className="text-muted text-sm mb-8">{linkedOrderId ? 'Dicci come vuoi il prodotto che hai acquistato: stile, funzioni, contenuti. Quando sara pronto, il file arrivera in Dashboard -> Download.' : 'Descrivi brevemente il tuo problema o la tua richiesta.'}</p>
                                 
                                 <div className="flex-col gap-4">
-                                    <input 
-                                        type="text" 
-                                        placeholder="Oggetto della richiesta..."
+                                    <textarea
+                                        placeholder="Oggetto / come vuoi il prodotto..."
                                         value={newTicketSubject}
                                         onChange={(e) => setNewTicketSubject(e.target.value)}
                                         className="input-field"
+                                        rows={4}
+                                        style={{ resize: 'vertical' }}
                                     />
                                     <div className="grid grid-cols-2 gap-4">
                                         <button onClick={() => setIsCreating(false)} className="btn-secondary">Annulla</button>

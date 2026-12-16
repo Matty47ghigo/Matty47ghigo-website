@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import { motion } from "framer-motion";
-import { CheckCircle, ArrowRight, ShoppingCart, Download, Calendar } from "lucide-react";
+import { CheckCircle, ArrowRight, ShoppingCart, Download, Calendar, LifeBuoy } from "lucide-react";
 import axios from "axios";
 import { useCart } from "../context/CartContext";
 import EmailSpamNotice from "../components/EmailSpamNotice";
@@ -400,6 +400,35 @@ const CheckoutSuccess = () => {
                     </a>
                   ))}
                 </div>
+              </div>
+
+              {/* Ticket: dicci come vuoi il prodotto */}
+              <div
+                style={{
+                  background: "rgba(74, 222, 128, 0.08)",
+                  border: "1px solid rgba(74, 222, 128, 0.35)",
+                  borderRadius: "1.5rem",
+                  padding: "1.5rem",
+                  marginBottom: "2rem",
+                  textAlign: "left",
+                }}
+              >
+                <h2 style={{ fontSize: "1.25rem", fontWeight: 700, marginBottom: "0.5rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                  <LifeBuoy size={22} /> Apri un ticket: dicci come lo vuoi
+                </h2>
+                <p style={{ fontSize: "1rem", color: "var(--text-muted)", lineHeight: 1.7, marginBottom: "1rem" }}>
+                  Hai acquistato un sito, un bot, un plugin o un altro
+                  prodotto? Apri un ticket e raccontaci come lo vuoi
+                  (stile, funzioni, contenuti). Quando sara' pronto,
+                  troverai il file da scaricare in Dashboard -&gt; Download.
+                </p>
+                <Link
+                  to={`/dashboard/support?new=1${searchParams.get("order_id") ? `&order=${encodeURIComponent(searchParams.get("order_id"))}` : ""}`}
+                  className="btn-primary"
+                  style={{ padding: "0.9rem 2rem", display: "inline-flex", alignItems: "center", gap: "0.75rem", textDecoration: "none" }}
+                >
+                  <LifeBuoy size={18} /> Apri ticket per il tuo prodotto <ArrowRight size={18} />
+                </Link>
               </div>
 
               {/* Actions */}

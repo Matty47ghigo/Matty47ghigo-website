@@ -22,6 +22,7 @@ import {
   Mail,
   Package,
   RefreshCw,
+  Download,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -31,6 +32,7 @@ import Profile from "./Profile";
 import Payments from "./Payments";
 import Orders from "./Orders";
 import Support from "./Support";
+import Downloads from "./Downloads";
 import Users from "./Users"; // Only for admin
 import Messages from "./Messages"; // Only for admin
 import AdminStats from "./AdminStats";
@@ -73,6 +75,7 @@ const DashboardLayout = () => {
     { name: "Profilo", path: "/dashboard/profile", icon: User },
     { name: "Pagamenti", path: "/dashboard/payments", icon: CreditCard },
     { name: "Assistenza", path: "/dashboard/support", icon: LifeBuoy },
+    { name: "Download", path: "/dashboard/downloads", icon: Download },
   ];
 
   if (user.isAdmin) {
@@ -295,6 +298,7 @@ const DashboardLayout = () => {
             <Route path="/payments" element={<Payments />} />
             <Route path="/orders" element={<Orders />} />
             <Route path="/support" element={<Support />} />
+            <Route path="/downloads" element={<Downloads />} />
             {user.isAdmin && (
               <>
                 <Route path="/admin-orders" element={<AdminOrders />} />

@@ -932,19 +932,29 @@ const Home = () => {
                 {
                   title: "Area Download",
                   desc: "Accesso sicuro a file, plugin e bot personalizzati.",
+                  // Area vera: loggato -> Dashboard Download, altrimenti login.
+                  href: localStorage.getItem("user")
+                    ? "/dashboard/downloads"
+                    : "/login",
                 },
                 {
                   title: "Account Sicuro",
                   desc: "Protezione dei dati tramite standard OAuth moderni.",
                 },
-              ].map((item, i) => (
-                <div
+              ].map((item, i) => {
+                const CardTag = item.href ? Link : "div";
+                return (
+                <CardTag
                   key={i}
+                  {...(item.href ? { to: item.href } : {})}
                   style={{
+                    display: "block",
+                    textDecoration: "none",
                     padding: "1.5rem",
                     background: "rgba(255,255,255,0.02)",
                     borderRadius: "1.25rem",
                     border: "1px solid var(--border-subtle)",
+                    cursor: item.href ? "pointer" : "default",
                   }}
                 >
                   <h4
@@ -970,8 +980,9 @@ const Home = () => {
                   >
                     {item.desc}
                   </p>
-                </div>
-              ))}
+                </CardTag>
+                );
+              })}
             </div>
           </div>
         </motion.div>
