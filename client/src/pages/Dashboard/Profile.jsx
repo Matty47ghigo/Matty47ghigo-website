@@ -18,6 +18,7 @@ import {
   Copy,
   CreditCard,
   Send,
+  Phone,
 } from "lucide-react";
 import api from "../../utils/api";
 import CreditCardForm from "../../components/CreditCard";
@@ -41,6 +42,7 @@ const Profile = () => {
   // Address and CAP state
   const [address, setAddress] = useState(user.address || "");
   const [cap, setCap] = useState(user.cap || "");
+  const [phone, setPhone] = useState(user.phone || "");
   const [profilePicture, setProfilePicture] = useState(user.picture || "");
 
   // Credit Card state
@@ -247,6 +249,7 @@ const Profile = () => {
           setUser(res.data.user);
           localStorage.setItem("user", JSON.stringify(res.data.user));
           setIs2FAEnabled(res.data.user.isTwoFactorEnabled);
+          setPhone(res.data.user.phone || "");
         }
       })
       .catch(() => {});
@@ -258,6 +261,24 @@ const Profile = () => {
     github: !!user.linkedAccounts?.github || user.provider === "github",
     discord: !!user.linkedAccounts?.discord || user.provider === "discord",
     telegram: !!user.linkedAccounts?.telegram || user.provider === "telegram",
+    phone: !!user.phone,
+  };
+
+  // Salva/rimuovi il numero per accedere anche col telefono
+  // (stessa password dell'account).
+  const handleSavePhone = async (value) => {
+    try {
+      const res = await api.patch(`/api/users/${user._id}`, { phone: value });
+      const updatedUser = res.data.user || { ...user, phone: value || null };
+      setUser(updatedUser);
+      setPhone(updatedUser.phone || "");
+      localStorage.setItem("user", JSON.stringify(updatedUser));
+      alert(value
+        ? "Numero salvato: ora puoi accedere anche col telefono e la stessa password."
+        : "Numero rimosso dall'account.");
+    } catch (err) {
+      alert(err.response?.data?.message || "Errore salvataggio numero");
+    }
   };
 
   const handleUnlink = async (provider) => {
@@ -584,6 +605,55 @@ const Profile = () => {
                     )}
                   </div>
                 ))}
+                {/* Telefono: accesso numero + stessa password */}
+                <div
+                  style={{
+                    background: "rgba(255,255,255,0.02)",
+                    padding: "0.75rem",
+                    borderRadius: "0.75rem",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", marginBottom: "0.5rem" }}>
+                    <Phone size={16} />
+                    <span style={{ fontSize: "0.8rem" }}>Telefono</span>
+                    {authMethods.phone && (
+                      <Shield size={14} style={{ color: "#00e5ff" }} />
+                    )}
+                  </div>
+                  <p className="text-muted" style={{ fontSize: "0.7rem", marginBottom: "0.5rem" }}>
+                    Salva il tuo numero per accedere anche col telefono,
+                    con la stessa password dell'account.
+                    {!authMethods.password && " Prima imposta una password qui sopra."}
+                  </p>
+                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                    <input
+                      type="tel"
+                      autoComplete="tel"
+                      placeholder="+39 331 1234567"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      className="input-field"
+                      style={{ flex: "1 1 160px" }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleSavePhone(phone)}
+                      className="btn-primary"
+                      style={{ padding: "0.6rem 1rem", fontSize: "0.75rem" }}
+                    >
+                      Salva numero
+                    </button>
+                    {authMethods.phone && (
+                      <button
+                        type="button"
+                        onClick={() => handleSavePhone("")}
+                        style={{ fontSize: "0.7rem", background: "none", border: "none", color: "#f87171", textDecoration: "underline", cursor: "pointer" }}
+                      >
+                        Rimuovi
+                      </button>
+                    )}
+                  </div>
+                </div>
                 {!authMethods.telegram && (
                   <TelegramBotLogin
                     linkMode

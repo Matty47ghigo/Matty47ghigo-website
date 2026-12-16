@@ -29,6 +29,12 @@ const UserSchema = new mongoose.Schema({
     name: String,
     surname: String,
     email: { type: String, unique: true },
+    // Numero di telefono per accedere anche col telefono (stessa
+    // password dell'account). Formato internazionale normalizzato
+    // (+39...), unico tra gli account. Nessuna verifica SMS/OTP:
+    // lo salva l'utente in registrazione o dal Profilo loggato.
+    phone: { type: String, default: null },
+    phoneUpdatedAt: Date,
     passwordHash: String,
     picture: String,
     address: String,
@@ -78,6 +84,21 @@ const UserSchema = new mongoose.Schema({
     stripeCustomerId: String,
     lastLogin: { type: Date, default: Date.now },
     createdAt: { type: Date, default: Date.now }
+});
+
+// Un numero puo' stare su un solo account. Indice parziale: chi non
+// ha il telefono (null/mancante) non entra nell'indice.
+UserSchema.index(
+    { phone: 1 },
+    { unique: true, partialFilterExpression: { phone: { $type: 'string' } } },
+);
+
+// Tentativi di login falliti (rate limit email/telefono, IP e
+// identificativo solo hashata, pulizia automatica dopo un'ora).
+const LoginAttemptSchema = new mongoose.Schema({
+    ipHash: { type: String, required: true, index: true },
+    identifierHash: { type: String, required: true, index: true },
+    createdAt: { type: Date, default: Date.now, expires: 3600 }
 });
 
 const TicketSchema = new mongoose.Schema({
@@ -387,6 +408,7 @@ const DeliveryChunk = mongoose.model('DeliveryChunk', DeliveryChunkSchema);
 const StaffRole = mongoose.model('StaffRole', StaffRoleSchema);
 const TelegramLoginToken = mongoose.model('TelegramLoginToken', TelegramLoginTokenSchema);
 const MaintenanceAttempt = mongoose.model('MaintenanceAttempt', MaintenanceAttemptSchema);
+const LoginAttempt = mongoose.model('LoginAttempt', LoginAttemptSchema);
 
 // --- Helpers ---
 
@@ -525,6 +547,7 @@ module.exports = {
     StaffRole,
     TelegramLoginToken,
     MaintenanceAttempt,
+    LoginAttempt,
     PERMISSIONS,
     getAdminStatus,
     incrementVisitors,

@@ -10,6 +10,7 @@ const Register = () => {
         name: '',
         surname: '',
         email: '',
+        phone: '',
         password: '',
         address: '',
         cap: ''
@@ -142,6 +143,18 @@ const Register = () => {
                                     value={formData.email} onChange={handleChange}
                                     className="input-field"
                                 />
+                            </div>
+
+                            <div className="input-group" style={{ marginBottom: 0 }}>
+                                <label className="input-label">Telefono (facoltativo)</label>
+                                <input
+                                    type="tel" name="phone" autoComplete="tel" placeholder="+39 331 1234567"
+                                    value={formData.phone} onChange={handleChange}
+                                    className="input-field"
+                                />
+                                <p style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: '0.4rem' }}>
+                                    Se lo salvi, potrai accedere anche col numero di telefono e la stessa password.
+                                </p>
                             </div>
 
                             <div className="input-group" style={{ marginBottom: 0 }}>

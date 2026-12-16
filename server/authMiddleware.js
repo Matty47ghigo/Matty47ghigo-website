@@ -131,6 +131,8 @@ const sanitizeUser = (user, access = null) => {
         github: !!linked.github || userObj.provider === 'github',
         discord: !!linked.discord || userObj.provider === 'discord',
         telegram: !!linked.telegram || userObj.provider === 'telegram',
+        // Telefono salvato: login numero + stessa password.
+        phone: !!userObj.phone,
     };
     delete userObj.passwordHash;
     delete userObj.twoFactorSecret;

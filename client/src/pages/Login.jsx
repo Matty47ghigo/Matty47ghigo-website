@@ -16,7 +16,8 @@ import TelegramBotLogin from "../components/TelegramBotLogin";
 
 const Login = () => {
   const navigate = useNavigate();
-  const [credentials, setCredentials] = useState({ email: "", password: "" });
+  const [credentials, setCredentials] = useState({ email: "", phone: "", password: "" });
+  const [loginMode, setLoginMode] = useState("email"); // email | phone
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [requires2FA, setRequires2FA] = useState(false);
@@ -43,7 +44,10 @@ const Login = () => {
     setLoading(true);
     setError("");
     try {
-      const res = await axios.post("/api/auth/login", credentials);
+      const res = await axios.post("/api/auth/login",
+        loginMode === "phone"
+          ? { phone: credentials.phone, password: credentials.password }
+          : { email: credentials.email, password: credentials.password });
 
       if (res.data.message === "2FA_REQUIRED") {
         setRequires2FA(true);
@@ -339,18 +343,66 @@ const Login = () => {
               onSubmit={handleLogin}
               style={{ display: "flex", flexDirection: "column", gap: "1rem" }}
             >
-              <div className="input-group">
-                <label className="input-label">Email</label>
-                <input
-                  type="email"
-                  name="email"
-                  placeholder="name@company.com"
-                  required
-                  value={credentials.email}
-                  onChange={handleChange}
-                  className="input-field"
-                />
+              {/* Scelta accesso: email oppure numero di telefono,
+                  stessa password e stesso account. */}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem" }}>
+                {[
+                  { id: "email", label: "Email" },
+                  { id: "phone", label: "Telefono" },
+                ].map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => { setLoginMode(mode.id); setError(""); }}
+                    style={{
+                      padding: "0.6rem",
+                      borderRadius: "0.75rem",
+                      border: "1px solid var(--border-subtle)",
+                      background: loginMode === mode.id ? "rgba(0,229,255,0.12)" : "transparent",
+                      color: loginMode === mode.id ? "#00e5ff" : "var(--text-dim)",
+                      fontWeight: 700,
+                      fontSize: "0.8rem",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
               </div>
+
+              {loginMode === "email" ? (
+                <div className="input-group">
+                  <label className="input-label">Email</label>
+                  <input
+                    type="email"
+                    name="email"
+                    autoComplete="email"
+                    placeholder="name@company.com"
+                    required
+                    value={credentials.email}
+                    onChange={handleChange}
+                    className="input-field"
+                  />
+                </div>
+              ) : (
+                <div className="input-group">
+                  <label className="input-label">Numero di telefono</label>
+                  <input
+                    type="tel"
+                    name="phone"
+                    autoComplete="tel"
+                    placeholder="+39 331 1234567"
+                    required
+                    value={credentials.phone}
+                    onChange={handleChange}
+                    className="input-field"
+                  />
+                  <p style={{ fontSize: "0.7rem", color: "var(--text-dim)", marginTop: "0.4rem" }}>
+                    Usa il numero salvato sul tuo account e la stessa password.
+                    Non l'hai ancora salvato? Accedi con email e aggiungilo dal Profilo.
+                  </p>
+                </div>
+              )}
 
               <div className="input-group">
                 <div

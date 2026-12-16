@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const cookieParser = require('cookie-parser');
 const jwt = require('jsonwebtoken');
 const { OAuth2Client } = require('google-auth-library');
-const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, TelegramLoginToken, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles } = require('./db');
+const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, TelegramLoginToken, LoginAttempt, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles } = require('./db');
 const { sendVerificationEmail, sendTicketClosedEmail, sendAdminNotification, send2FACodeEmail } = require('./email');
 const shopRoutes = require('./shopRoutes');
 const downloadRoutes = require('./downloadRoutes');
@@ -81,6 +81,47 @@ app.use(async (req, res, next) => {
 
 // --- Auth Routes ---
 const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
+
+// Telefono in formato internazionale: "331 407 6888" e
+// "0039 3314076888" diventano "+393314076888". Numeri italiani
+// senza prefisso (cellulare 3xx o fisso 0xx) prendono +39.
+// Restituisce null se il numero non e' valido.
+const normalizePhone = (raw) => {
+    let phone = String(raw || '').replace(/[\s().-]/g, '');
+    if (!phone) return null;
+    if (phone.startsWith('00')) phone = `+${phone.slice(2)}`;
+    if (!phone.startsWith('+')) {
+        if (/^3\d{8,9}$/.test(phone) || /^0\d{8,10}$/.test(phone)) phone = `+39${phone}`;
+        else if (/^39\d{9,10}$/.test(phone)) phone = `+${phone}`;
+        else return null;
+    }
+    return /^\+[1-9]\d{7,14}$/.test(phone) ? phone : null;
+};
+
+// Rate limit login (email e telefono): troppi tentativi falliti
+// dallo stesso IP/identificativo -> pausa. Solo hash nel DB.
+const loginAttemptHashes = (req, identifier) => {
+    const ip = String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim();
+    return {
+        ipHash: crypto.createHash('sha256').update(ip).digest('hex'),
+        identifierHash: crypto.createHash('sha256').update(String(identifier || '')).digest('hex'),
+    };
+};
+const loginRateLimited = async (req, identifier) => {
+    const { ipHash, identifierHash } = loginAttemptHashes(req, identifier);
+    const since = new Date(Date.now() - 15 * 60 * 1000);
+    const [byIdentifier, byIp] = await Promise.all([
+        LoginAttempt.countDocuments({ ipHash, identifierHash, createdAt: { $gt: since } }),
+        LoginAttempt.countDocuments({ ipHash, createdAt: { $gt: since } }),
+    ]);
+    return byIdentifier >= 10 || byIp >= 30;
+};
+const recordLoginFailure = async (req, identifier) => {
+    try { await LoginAttempt.create(loginAttemptHashes(req, identifier)); } catch { /* best effort */ }
+};
+const clearLoginFailures = async (req, identifier) => {
+    try { await LoginAttempt.deleteMany(loginAttemptHashes(req, identifier)); } catch { /* best effort */ }
+};
 const allowedCallback = (uri) => new Set([
     'https://matty47ghigo-studios.vercel.app/callback',
     'http://localhost:5173/callback',
@@ -112,7 +153,14 @@ app.post('/api/auth/register', async (req, res) => {
     const { name, surname, address, cap } = req.body; const email = normalizeEmail(req.body.email); const password = req.body.password;
     if (!name || !email || !password) return res.status(400).json({ message: 'Compila nome, email e password.' });
     if (password.length < 8) return res.status(400).json({ message: 'La password deve avere almeno 8 caratteri.' });
+    // Telefono facoltativo in registrazione: se c'e', deve essere
+    // valido e libero, cosi' poi si puo' accedere anche col numero.
+    const phone = req.body.phone ? normalizePhone(req.body.phone) : null;
+    if (req.body.phone && !phone) return res.status(400).json({ message: 'Numero di telefono non valido: scrivilo con prefisso, es. +39 331 1234567.' });
     try {
+        if (phone && await User.findOne({ phone })) {
+            return res.status(409).json({ message: 'Questo numero di telefono e\' gia\' collegato a un altro account: accedi con quell\'account oppure usa un altro numero.' });
+        }
         const existingUser = await User.findOne({ email });
         if (existingUser) return res.status(400).json({ message: existingUser.passwordHash
             ? "Esiste gia' un account con questa email: accedi con email e password, oppure con Google/GitHub/Discord se l'hai collegato. E' lo stesso account."
@@ -126,6 +174,8 @@ app.post('/api/auth/register', async (req, res) => {
             name,
             surname,
             email,
+            phone,
+            phoneUpdatedAt: phone ? new Date() : undefined,
             passwordHash,
             address,
             cap,
@@ -138,6 +188,9 @@ app.post('/api/auth/register', async (req, res) => {
 
         res.json({ message: "Registrazione completata! Controlla la tua email per attivare l'account." });
     } catch (error) {
+        if (error.code === 11000 && error.keyPattern?.phone) {
+            return res.status(409).json({ message: 'Questo numero di telefono e\' gia\' collegato a un altro account: accedi con quell\'account oppure usa un altro numero.' });
+        }
         console.error("Register error:", error);
         res.status(500).json({ message: "Errore durante la registrazione" });
     }
@@ -167,23 +220,44 @@ app.get('/api/auth/verify', async (req, res) => {
     }
 });
 
-// Login (Standard)
+// Login: email + password oppure telefono + password (stessa
+// password, stesso account). Il numero deve essere stato salvato
+// in registrazione o nel Profilo.
 app.post('/api/auth/login', async (req, res) => {
-    const email = normalizeEmail(req.body.email); const password = req.body.password;
-    if (!email || !password) return res.status(400).json({ message: 'Inserisci email e password.' });
+    const password = req.body.password;
+    const byPhone = !!req.body.phone;
+    const email = normalizeEmail(req.body.email);
+    const phone = byPhone ? normalizePhone(req.body.phone) : null;
+    if (!password || (!byPhone && !email)) {
+        return res.status(400).json({ message: byPhone ? 'Inserisci numero di telefono e password.' : 'Inserisci email e password.' });
+    }
+    if (byPhone && !phone) {
+        return res.status(400).json({ message: 'Numero di telefono non valido: scrivilo con prefisso, es. +39 331 1234567.' });
+    }
+    const identifier = byPhone ? phone : email;
     try {
-        const user = await User.findOne({ email });
-        if (!user) return res.status(401).json({ message: "Credenziali non valide" });
-
-        if (user.provider === 'standard' || user.passwordHash) {
-            if (!user.isVerified) return res.status(403).json({ message: "Si prega di verificare l'email prima di accedere" });
-
-            if (!user.passwordHash) return res.status(400).json({ message: 'Imposta prima una password dal profilo per disattivare la 2FA.' });
-        const isMatch = await bcrypt.compare(password || '', user.passwordHash);
-            if (!isMatch) return res.status(401).json({ message: "Credenziali non valide" });
-        } else {
-            return res.status(400).json({ message: `Questo account non ha ancora una password: accedi con ${user.provider}, poi dal Profilo imposta una password, oppure usa 'Password dimenticata' per crearla via email.` });
+        if (await loginRateLimited(req, identifier)) {
+            return res.status(429).json({ message: 'Troppi tentativi di accesso. Aspetta 15 minuti e riprova.' });
         }
+        const user = byPhone ? await User.findOne({ phone }) : await User.findOne({ email });
+        if (!user) {
+            await recordLoginFailure(req, identifier);
+            return res.status(401).json({ message: "Credenziali non valide" });
+        }
+
+        if (!user.passwordHash) {
+            return res.status(400).json({ message: byPhone
+                ? `Questo account non ha ancora una password: accedi con ${user.provider === 'standard' ? 'email' : user.provider}, poi dal Profilo imposta una password per entrare anche col telefono.`
+                : `Questo account non ha ancora una password: accedi con ${user.provider}, poi dal Profilo imposta una password, oppure usa 'Password dimenticata' per crearla via email.` });
+        }
+        if (!user.isVerified) return res.status(403).json({ message: "Si prega di verificare l'email prima di accedere" });
+
+        const isMatch = await bcrypt.compare(password || '', user.passwordHash);
+        if (!isMatch) {
+            await recordLoginFailure(req, identifier);
+            return res.status(401).json({ message: "Credenziali non valide" });
+        }
+        await clearLoginFailures(req, identifier);
 
         const result = await handleTwoFactorCheck(user);
         if (result.requires2FA) {
@@ -468,6 +542,8 @@ app.post('/api/auth/unlink/:provider', verifyToken, async (req, res) => {
         const linked = user.linkedAccounts || {};
         const methods = [
             ...(user.passwordHash ? ['password'] : []),
+            // Telefono+password resta un accesso se scolleghi un social.
+            ...(user.phone && user.passwordHash ? ['phone'] : []),
             ...['google', 'github', 'discord', 'telegram'].filter(
                 (p) => linked[p] || user.provider === p,
             ),
@@ -1178,7 +1254,7 @@ app.get('/api/orders', verifyToken, requirePermission('orders.view'), async (req
 
 app.get('/api/users', verifyToken, requirePermission('users.view'), async (req, res) => {
     try {
-        const users = await User.find().select('-passwordHash -twoFactorSecret -twoFactorBackupCodes -tempAuthCode -resetPasswordToken -verificationToken').populate('staffRoleId', 'name permissions').sort({ lastLogin: -1 }).lean();
+        const users = await User.find().select('-passwordHash -twoFactorSecret -twoFactorBackupCodes -tempAuthCode -resetPasswordToken -verificationToken -phone').populate('staffRoleId', 'name permissions').sort({ lastLogin: -1 }).lean();
         // Ticket collegati e consegne download per ogni utente: Mattia
         // li vede nell'elenco utenti e carica il file sul cliente.
         const [tickets, deliveries] = await Promise.all([
@@ -1256,11 +1332,31 @@ app.patch('/api/users/:id', verifyToken, requireSelfOrOwner, async (req, res) =>
         if (name !== undefined) updateData.name = name;
         if (surname !== undefined) updateData.surname = surname;
         if (email !== undefined) updateData.email = email;
+        // Telefono per accedere anche col numero: vuoto = rimuovi,
+        // altrimenti normalizzato e unico tra gli account.
+        if (req.body.phone !== undefined) {
+            if (!String(req.body.phone || '').trim()) {
+                updateData.phone = null;
+                updateData.phoneUpdatedAt = new Date();
+            } else {
+                const phone = normalizePhone(req.body.phone);
+                if (!phone) return res.status(400).json({ message: 'Numero di telefono non valido: scrivilo con prefisso, es. +39 331 1234567.' });
+                const phoneOwner = await User.findOne({ phone });
+                if (phoneOwner && String(phoneOwner._id) !== String(req.params.id)) {
+                    return res.status(409).json({ message: 'Questo numero di telefono e\' gia\' collegato a un altro account.' });
+                }
+                updateData.phone = phone;
+                updateData.phoneUpdatedAt = new Date();
+            }
+        }
 
         const user = await User.findByIdAndUpdate(req.params.id, updateData, { new: true });
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
-        res.json(user);
+        res.json({ user: sanitizeUser(user) });
     } catch (error) {
+        if (error.code === 11000 && error.keyPattern?.phone) {
+            return res.status(409).json({ message: 'Questo numero di telefono e\' gia\' collegato a un altro account.' });
+        }
         console.error("Profile update error:", error);
         res.status(500).json({ message: "Errore aggiornamento profilo" });
     }
