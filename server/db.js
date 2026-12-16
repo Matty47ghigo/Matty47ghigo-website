@@ -382,7 +382,13 @@ async function seedProducts() {
 // Correzione dati mirata e reversibile: admin solo Mattia.
 // Non cancella utenti/ordini; rimette isAdmin=false agli altri
 // account segnati admin e isAdmin=true all'account di Mattia.
-async function fixAdminRoles() {
+let adminRolesFixPromise = null;
+function fixAdminRoles() {
+    // Una sola volta per istanza; chi chiama puo' attenderla.
+    if (!adminRolesFixPromise) adminRolesFixPromise = fixAdminRolesOnce();
+    return adminRolesFixPromise;
+}
+async function fixAdminRolesOnce() {
     try {
         const before = await User.countDocuments({ isAdmin: true });
         const demoted = await User.updateMany(

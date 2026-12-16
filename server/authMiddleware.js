@@ -1,5 +1,5 @@
 const jwt = require('jsonwebtoken');
-const { User, isAdminEmail } = require('./db');
+const { User, isAdminEmail, fixAdminRoles } = require('./db');
 
 // Verify JWT token middleware
 const verifyToken = async (req, res, next) => {
@@ -32,6 +32,9 @@ const verifyToken = async (req, res, next) => {
 // Check if user is admin middleware
 const isAdmin = async (req, res, next) => {
     try {
+        // Completa la correzione ruoli prima di rispondere
+        // (su serverless l'async all'avvio puo' congelarsi).
+        await fixAdminRoles();
         const user = await User.findById(req.userId);
 
         if (!user) {
