@@ -68,8 +68,10 @@ function App() {
   return (
     <CartProvider>
       <Router>
-        <CookieConsent />
+        {/* Cookie/analytics dentro il gate: in manutenzione si vede
+            solo la pagina intera, niente banner o sito dietro. */}
         <MaintenanceGate>
+        <CookieConsent />
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/shop" element={<Shop />} />
@@ -107,8 +109,8 @@ function App() {
           />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-        </MaintenanceGate>
         {analyticsEnabled && <Analytics />}
+        </MaintenanceGate>
       </Router>
     </CartProvider>
   );

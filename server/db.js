@@ -244,6 +244,9 @@ const AdminConfigSchema = new mongoose.Schema({
         enabled: { type: Boolean, default: false },
         message: { type: String, default: '' },
         codeHash: { type: String, default: '' },
+        // Identifica la singola attivazione: bypass validi solo per
+        // questa sessionId. Riattivare/cambiare password la rigenera.
+        sessionId: { type: String, default: '' },
         updatedAt: Date,
         updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
     }

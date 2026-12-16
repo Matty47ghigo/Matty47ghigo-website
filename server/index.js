@@ -55,8 +55,10 @@ app.use(cookieParser());  // Parse cookies from requests
 // Unico endpoint attivo su Stripe: /api/shop/webhook/stripe
 app.use('/api/shop/webhook/stripe', express.raw({ type: 'application/json' }));
 
-// Manutenzione: blocca le API non essenziali quando attiva
-// (auth, webhook Stripe e endpoint manutenzione restano aperti).
+// Manutenzione a pagina intera: quando attiva blocca tutte le API
+// per chi non ha messo la password, admin loggato incluso. Aperte
+// solo eccezioni tecniche: endpoint manutenzione, webhook Stripe,
+// webhook bot Telegram.
 app.use(maintenanceMiddleware);
 app.use('/api', maintenanceRoutes);
 

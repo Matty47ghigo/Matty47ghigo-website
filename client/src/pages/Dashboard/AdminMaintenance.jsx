@@ -2,9 +2,11 @@ import React, { useEffect, useState } from "react";
 import { Wrench } from "lucide-react";
 import api from "../../utils/api";
 
-// Manutenzione sito: proprietario e personale con permesso
-// maintenance.manage attivano/disattivano; solo il proprietario
-// imposta/cambia il codice staff.
+// Manutenzione sito a pagina intera: proprietario e personale con
+// permesso maintenance.manage attivano/disattivano; solo il
+// proprietario imposta/cambia la password. Attivando, escono TUTTI
+// i browser, admin incluso: si rientra solo con la password sulla
+// pagina intera, poi login e dashboard per disattivare.
 const AdminMaintenance = () => {
   const [state, setState] = useState(null);
   const [message, setMessage] = useState("");
@@ -35,7 +37,10 @@ const AdminMaintenance = () => {
     try {
       const res = await api.put("/api/admin/maintenance", payload);
       setState(res.data);
-      alert(res.data.enabled ? "Manutenzione ATTIVA: i visitatori vedono la pagina manutenzione." : "Manutenzione disattivata: sito pubblico normale.");
+      alert(res.data.enabled ? "Manutenzione ATTIVA: pagina intera per tutti, anche per te. Rientra con la password di manutenzione." : "Manutenzione disattivata: sito pubblico normale.");
+      // Attivando, anche questo browser deve vedere subito la
+      // pagina intera: ricarica e chiedi la password.
+      if (payload.enabled === true) window.location.reload();
     } catch (err) {
       alert(err.response?.data?.message || "Errore aggiornamento manutenzione");
     } finally {
@@ -45,7 +50,7 @@ const AdminMaintenance = () => {
 
   const saveCode = async () => {
     if (code.length < 6) {
-      alert("Il codice deve avere almeno 6 caratteri.");
+      alert("La password deve avere almeno 6 caratteri.");
       return;
     }
     setLoading(true);
@@ -53,7 +58,8 @@ const AdminMaintenance = () => {
       await api.put("/api/admin/maintenance/code", { code });
       setCode("");
       setState((prev) => ({ ...prev, codeSet: true }));
-      alert("Codice staff impostato. Dallo solo a chi lavora sul sito.");
+      alert(state?.enabled ? "Password cambiata: tutti i browser sono usciti, rientra con la nuova password." : "Password impostata. Dalla solo a chi lavora sul sito.");
+      if (state?.enabled) window.location.reload();
     } catch (err) {
       alert(err.response?.data?.message || "Errore impostazione codice");
     } finally {
@@ -63,7 +69,8 @@ const AdminMaintenance = () => {
 
   const exitBypass = async () => {
     await api.post("/api/maintenance/exit").catch(() => {});
-    alert("Sei uscito dalla modalità bypass su questo browser.");
+    alert("Sei uscito su questo browser: per rientrare serve la password di manutenzione.");
+    if (state?.enabled) window.location.reload();
   };
 
   if (!state) return <p className="text-muted">Caricamento manutenzione…</p>;
@@ -74,9 +81,12 @@ const AdminMaintenance = () => {
         <Wrench size={28} /> Manutenzione sito
       </h2>
       <p className="text-muted text-sm" style={{ marginBottom: "1.5rem" }}>
-        Quando è attiva, visitatori e clienti vedono la pagina manutenzione e il
-        checkout è bloccato. Chi lavora sul sito clicca Entra e mette il codice staff.
-        Webhook Stripe e login restano sempre attivi.
+        Quando è attiva, TUTTI vedono solo la pagina intera di manutenzione:
+        niente sito, niente dashboard, niente login, neanche per te admin e
+        neanche per i browser già entrati. L'unico accesso è la password di
+        manutenzione su quella pagina. Per disattivarla: entra con la
+        password, fai login come admin nella Dashboard, poi torna qui e clicca Disattiva. La sola password non basta a disattivarla. Checkout
+        bloccato; webhook Stripe resta attivo per non perdere ordini pagati.
       </p>
 
       <div className="card flex-col gap-4">
@@ -108,30 +118,30 @@ const AdminMaintenance = () => {
             Salva messaggio
           </button>
           <button disabled={loading} className="btn-secondary" onClick={exitBypass}>
-            Esci dal bypass su questo browser
+            Esci su questo browser (richiede password per rientrare)
           </button>
         </div>
       </div>
 
       {isOwner && (
         <div className="card flex-col gap-4" style={{ marginTop: "1.5rem" }}>
-          <h3 className="text-lg font-bold">Codice di accesso staff</h3>
+          <h3 className="text-lg font-bold">Password di manutenzione</h3>
           <p className="text-muted text-sm">
             {state.codeSet
-              ? "Codice già impostato. Scrivine uno nuovo per cambiarlo."
-              : "Nessun codice impostato: impostalo prima di attivare la manutenzione."}{" "}
-            Solo tu proprietario puoi cambiarlo. Minimo 6 caratteri.
+              ? "Password già impostata. Scrivine una nuova per cambiarla: se la manutenzione è attiva, tutti i browser escono e devono rimettere la nuova."
+              : "Nessuna password impostata: impostala prima di attivare la manutenzione."}{" "}
+            Solo tu proprietario puoi cambiarla. Minimo 6 caratteri.
           </p>
           <input
             type="password"
             className="input-field"
             value={code}
             onChange={(e) => setCode(e.target.value)}
-            placeholder="Nuovo codice staff"
+            placeholder="Nuova password di manutenzione"
             autoComplete="new-password"
           />
           <button disabled={loading || code.length < 6} className="btn-primary" onClick={saveCode}>
-            Imposta codice
+            Imposta password
           </button>
         </div>
       )}
