@@ -20,7 +20,7 @@ const AdminDownloads = () => {
   const fetchAll = useCallback(async () => {
     try {
       const [usersRes, ordersRes] = await Promise.all([
-        api.get("/api/users"),
+        api.get("/api/admin/download-customers"),
         api.get("/api/shop/admin/orders").catch(() => ({ data: [] })),
       ]);
       setUsers(Array.isArray(usersRes.data) ? usersRes.data : []);
@@ -34,8 +34,13 @@ const AdminDownloads = () => {
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
+  // Solo ordini veri acquistati (pagati/in lavorazione), non pending/cancellati.
   const ordersOf = (user) =>
-    orders.filter((o) => String(o.userId?._id || o.userId || "") === String(user._id));
+    orders.filter(
+      (o) =>
+        String(o.userId?._id || o.userId || "") === String(user._id) &&
+        ["processing", "completed"].includes(o.status),
+    );
 
   const setDeliveryStatus = async (order, deliveryStatus) => {
     try {
@@ -49,8 +54,10 @@ const AdminDownloads = () => {
     }
   };
 
-  // Clienti con ordini/ticket/consegne prima, poi gli altri.
-  const sortedUsers = [...users].sort((a, b) => {
+  // Solo clienti veri: non admin e con almeno un acquisto.
+  // (Il server filtra gia'; qui e' una seconda difesa.)
+  const customers = users.filter((u) => !u.isAdmin && ordersOf(u).length > 0);
+  const sortedUsers = [...customers].sort((a, b) => {
     const score = (u) => ordersOf(u).length * 10 + (u.ticketsCount || 0) * 5 + (u.deliveriesCount || 0);
     return score(b) - score(a);
   });
@@ -73,6 +80,12 @@ const AdminDownloads = () => {
 
         {loading ? (
           <p className="text-muted text-sm">Caricamento...</p>
+        ) : sortedUsers.length === 0 ? (
+          <p className="text-muted text-sm">
+            Nessun cliente con acquisti per ora. Qui compaiono solo utenti
+            registrati non admin che hanno acquistato: gli admin e chi non
+            ha mai comprato non vengono mostrati.
+          </p>
         ) : (
           <div style={{ display: "grid", gap: "1rem" }}>
             {sortedUsers.map((user) => {

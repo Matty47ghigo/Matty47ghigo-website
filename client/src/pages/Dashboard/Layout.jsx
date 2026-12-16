@@ -5,6 +5,7 @@ import {
   Link,
   useNavigate,
   useLocation,
+  Navigate,
 } from "react-router-dom";
 import {
   LayoutDashboard,
@@ -76,7 +77,6 @@ const DashboardLayout = () => {
     { name: "Profilo", path: "/dashboard/profile", icon: User },
     { name: "Pagamenti", path: "/dashboard/payments", icon: CreditCard },
     { name: "Assistenza", path: "/dashboard/support", icon: LifeBuoy },
-    { name: "Download", path: "/dashboard/downloads", icon: Download },
   ];
 
   if (user.isAdmin) {
@@ -132,11 +132,18 @@ const DashboardLayout = () => {
       },
     );
   } else {
-    navItems.splice(3, 0, {
-      name: "Ordini",
-      path: "/dashboard/orders",
-      icon: ShoppingCart,
-    });
+    navItems.splice(
+      3,
+      0,
+      {
+        name: "Ordini",
+        path: "/dashboard/orders",
+        icon: ShoppingCart,
+      },
+      // Sezione Download da cliente: solo utenti non admin.
+      // L'admin vede solo "Area Download Utenti" qui sotto.
+      { name: "Download", path: "/dashboard/downloads", icon: Download },
+    );
   }
 
   return (
@@ -305,7 +312,7 @@ const DashboardLayout = () => {
             <Route path="/payments" element={<Payments />} />
             <Route path="/orders" element={<Orders />} />
             <Route path="/support" element={<Support />} />
-            <Route path="/downloads" element={<Downloads />} />
+            <Route path="/downloads" element={user.isAdmin ? <Navigate to="/dashboard/admin-downloads" replace /> : <Downloads />} />
             {user.isAdmin && (
               <>
                 <Route path="/admin-orders" element={<AdminOrders />} />

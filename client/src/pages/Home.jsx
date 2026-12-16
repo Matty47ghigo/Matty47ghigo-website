@@ -932,10 +932,19 @@ const Home = () => {
                 {
                   title: "Area Download",
                   desc: "Accesso sicuro a file, plugin e bot personalizzati.",
-                  // Area vera: loggato -> Dashboard Download, altrimenti login.
-                  href: localStorage.getItem("user")
-                    ? "/dashboard/downloads"
-                    : "/login",
+                  // Area vera: cliente -> Dashboard Download, admin ->
+                  // Area Download Utenti, non loggato -> login.
+                  href: (() => {
+                    try {
+                      const u = JSON.parse(localStorage.getItem("user") || "null");
+                      if (!u) return "/login";
+                      return u.isAdmin
+                        ? "/dashboard/admin-downloads"
+                        : "/dashboard/downloads";
+                    } catch {
+                      return "/login";
+                    }
+                  })(),
                 },
                 {
                   title: "Account Sicuro",

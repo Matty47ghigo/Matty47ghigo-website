@@ -120,6 +120,68 @@ router.get('/downloads', verifyToken, async (req, res) => {
     }
 });
 
+// --- Clienti Area Download Utenti (admin) ---
+// Solo clienti veri: utenti registrati NON admin che hanno acquistato
+// (almeno un ordine processing/completed collegato all'account).
+// Gli admin sono esclusi anche se hanno ordini con la loro email:
+// quell'ordine non risulta un cliente valido in questo elenco
+// (l'ordine non viene cancellato, semplicemente non compare qui).
+router.get('/admin/download-customers', verifyToken, isAdmin, async (req, res) => {
+    try {
+        const purchasedOrders = await Order.find({
+            userId: { $ne: null },
+            status: { $in: ['processing', 'completed'] },
+        }).select('userId').lean();
+        const buyerIds = [...new Set(purchasedOrders.map((o) => String(o.userId)))];
+        if (buyerIds.length === 0) return res.json([]);
+        const users = await User.find({
+            _id: { $in: buyerIds },
+            isAdmin: { $ne: true },
+        })
+            .select('name surname email picture isAdmin createdAt lastLogin')
+            .sort({ lastLogin: -1 })
+            .lean();
+        const userIds = users.map((u) => u._id);
+        const [tickets, deliveries] = await Promise.all([
+            Ticket.find({ userId: { $in: userIds } })
+                .select('userId subject status orderId orderNumber createdAt')
+                .sort({ createdAt: -1 }).lean(),
+            Delivery.find({ userId: { $in: userIds } })
+                .select('userId title fileName size status createdAt')
+                .sort({ createdAt: -1 }).lean(),
+        ]);
+        const byUser = (rows) => {
+            const map = {};
+            for (const row of rows) {
+                const key = String(row.userId || '');
+                if (!map[key]) map[key] = [];
+                map[key].push(row);
+            }
+            return map;
+        };
+        const ticketsByUser = byUser(tickets);
+        const deliveriesByUser = byUser(deliveries);
+        const ordersCountByUser = {};
+        for (const o of purchasedOrders) {
+            const key = String(o.userId);
+            ordersCountByUser[key] = (ordersCountByUser[key] || 0) + 1;
+        }
+        for (const user of users) {
+            const userTickets = ticketsByUser[String(user._id)] || [];
+            user.tickets = userTickets;
+            user.ticketsCount = userTickets.length;
+            user.openTicketsCount = userTickets.filter((t) => t.status !== 'closed').length;
+            user.deliveriesCount = (deliveriesByUser[String(user._id)] || [])
+                .filter((d) => d.status === 'ready').length;
+            user.ordersCount = ordersCountByUser[String(user._id)] || 0;
+        }
+        res.json(users);
+    } catch (error) {
+        console.error('Download customers error:', error);
+        res.status(500).json({ message: 'Errore caricamento clienti download' });
+    }
+});
+
 // --- Elenco consegne di un utente (admin, per il pannello Utenti) ---
 router.get('/admin/users/:userId/downloads', verifyToken, isAdmin, async (req, res) => {
     try {
