@@ -1,5 +1,5 @@
 const jwt = require('jsonwebtoken');
-const { User } = require('./db');
+const { User, isAdminEmail } = require('./db');
 
 // Verify JWT token middleware
 const verifyToken = async (req, res, next) => {
@@ -38,7 +38,7 @@ const isAdmin = async (req, res, next) => {
             return res.status(404).json({ message: 'Utente non trovato' });
         }
 
-        if (!user.isAdmin) {
+        if (!user.isAdmin || !isAdminEmail(user.email)) {
             return res.status(403).json({ message: 'Accesso negato. Solo gli amministratori possono accedere a questa risorsa.' });
         }
 
@@ -70,7 +70,8 @@ const setTokenCookie = (res, token) => {
 
 // Sanitize user object before sending to client
 const sanitizeUser = (user) => {
-    const userObj = user.toObject ? user.toObject() : user;
+    const userObj = user.toObject ? user.toObject() : { ...user };
+    userObj.isAdmin = !!userObj.isAdmin && isAdminEmail(userObj.email);
 
     // Remove sensitive fields
     delete userObj.passwordHash;

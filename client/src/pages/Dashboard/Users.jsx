@@ -21,15 +21,6 @@ const Users = () => {
             .catch(err => console.error(err));
     };
 
-    const toggleRole = async (userId, isAdmin) => {
-        try {
-            await api.patch(`/api/users/${userId}/role`, { isAdmin: !isAdmin });
-            fetchUsers();
-        } catch (err) {
-            alert('Errore aggiornamento ruolo');
-        }
-    };
-
     const toggleBan = async (userId, isBanned) => {
         if (!isBanned && !confirm('Sei sicuro di voler bannare questo utente? L\'account non potrà più autenticarsi.')) return;
         try {
@@ -166,13 +157,6 @@ const Users = () => {
                                                     style={{ padding: '0.375rem 0.75rem', fontSize: '0.65rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                                                 >
                                                     <Upload size={12} /> Consegne
-                                                </button>
-                                                <button
-                                                    onClick={() => toggleRole(user._id, user.isAdmin)}
-                                                    className="btn-secondary"
-                                                    style={{ padding: '0.375rem 0.75rem', fontSize: '0.65rem', borderColor: user.isAdmin ? '#00e5ff33' : 'var(--border-subtle)' }}
-                                                >
-                                                    {user.isAdmin ? 'Rimuovi Admin' : 'Rendi Admin'}
                                                 </button>
                                                 <button
                                                     onClick={() => toggleBan(user._id, user.isBanned)}

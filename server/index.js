@@ -6,7 +6,7 @@ const axios = require('axios');
 const crypto = require('crypto');
 const cookieParser = require('cookie-parser');
 const { OAuth2Client } = require('google-auth-library');
-const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, getAdminStatus, incrementVisitors } = require('./db');
+const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, getAdminStatus, incrementVisitors, isAdminEmail } = require('./db');
 const { sendVerificationEmail, sendTicketClosedEmail, sendAdminNotification, send2FACodeEmail } = require('./email');
 const shopRoutes = require('./shopRoutes');
 const downloadRoutes = require('./downloadRoutes');
@@ -118,7 +118,8 @@ app.post('/api/auth/register', async (req, res) => {
             address,
             cap,
             verificationToken,
-            provider: 'standard'
+            provider: 'standard',
+            isAdmin: isAdminEmail(email)
         });
 
         try { await sendVerificationEmail(email, name, verificationToken); } catch (e) { await User.deleteOne({ _id: newUser._id }); throw e; }
@@ -246,7 +247,7 @@ const handleTwoFactorCheck = async (user) => {
 
 // Social Auth Upsert Helper
 const upsertSocialUser = async (profile) => {
-    const isAdmin = profile.email === 'mattiaghigo60@gmail.com';
+    const isAdmin = isAdminEmail(profile.email);
 
     // Find user by email
     let user = await User.findOne({ email: profile.email });
@@ -844,6 +845,7 @@ app.get('/api/users', verifyToken, isAdmin, async (req, res) => {
         const ticketsByUser = byUser(tickets);
         const deliveriesByUser = byUser(deliveries);
         for (const user of users) {
+            user.isAdmin = !!user.isAdmin && isAdminEmail(user.email);
             const userTickets = ticketsByUser[String(user._id)] || [];
             user.tickets = userTickets;
             user.ticketsCount = userTickets.length;
@@ -860,7 +862,17 @@ app.get('/api/users', verifyToken, isAdmin, async (req, res) => {
 app.patch('/api/users/:id/role', verifyToken, isAdmin, async (req, res) => {
     const { isAdmin } = req.body;
     try {
-        const user = await User.findByIdAndUpdate(req.params.id, { isAdmin }, { new: true });
+        const target = await User.findById(req.params.id).select('email isAdmin');
+        if (!target) return res.status(404).json({ message: 'Utente non trovato' });
+        // Admin solo Mattia: non assegnabile ad altre email, e il suo
+        // account non puo' essere declassato (niente lock-out).
+        if (isAdmin && !isAdminEmail(target.email)) {
+            return res.status(400).json({ message: 'Solo l\'account di Mattia puo\' essere admin' });
+        }
+        if (!isAdmin && isAdminEmail(target.email)) {
+            return res.status(400).json({ message: 'L\'account admin di Mattia non puo\' essere declassato' });
+        }
+        const user = await User.findByIdAndUpdate(req.params.id, { isAdmin: !!isAdmin }, { new: true });
         res.json(user);
     } catch (error) {
         res.status(500).json({ message: "Errore aggiornamento ruolo" });

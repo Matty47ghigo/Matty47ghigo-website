@@ -3,6 +3,11 @@ require('dotenv').config();
 
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/m47g_studios';
 
+// Unico account admin reale (Mattia). Tutti gli altri utenti sono
+// normali, anche se in passato qualche record era segnato isAdmin.
+const ADMIN_EMAIL = 'mattiaghigo60@gmail.com';
+const isAdminEmail = (email) => String(email || '').trim().toLowerCase() === ADMIN_EMAIL;
+
 // --- Schemas ---
 
 const UserSchema = new mongoose.Schema({
@@ -374,9 +379,31 @@ async function seedProducts() {
 
 // --- Connect & Seed ---
 
+// Correzione dati mirata e reversibile: admin solo Mattia.
+// Non cancella utenti/ordini; rimette isAdmin=false agli altri
+// account segnati admin e isAdmin=true all'account di Mattia.
+async function fixAdminRoles() {
+    try {
+        const before = await User.countDocuments({ isAdmin: true });
+        const demoted = await User.updateMany(
+            { isAdmin: true, email: { $not: new RegExp(`^${ADMIN_EMAIL.replace(/\./g, '\\.')}$`, 'i') } },
+            { $set: { isAdmin: false } },
+        );
+        await User.updateOne(
+            { email: new RegExp(`^${ADMIN_EMAIL.replace(/\./g, '\\.')}$`, 'i') },
+            { $set: { isAdmin: true } },
+        );
+        const after = await User.countDocuments({ isAdmin: true });
+        console.log(`Admin roles: prima=${before} rimossi=${demoted.modifiedCount || 0} dopo=${after}`);
+    } catch (error) {
+        console.error('Admin roles fix error:', error.message);
+    }
+}
+
 mongoose.connect(MONGODB_URI)
     .then(async () => {
         console.log('Connected to MongoDB');
+        await fixAdminRoles();
         await seedProducts();
     })
     .catch(err => console.error('MongoDB connection error:', err));
@@ -396,5 +423,8 @@ module.exports = {
     DeliveryChunk,
     getAdminStatus,
     incrementVisitors,
+    ADMIN_EMAIL,
+    isAdminEmail,
+    fixAdminRoles,
     mongoose
 };
