@@ -161,6 +161,22 @@ const Support = () => {
         }
     };
 
+    const reopenTicket = async () => {
+        const code = window.prompt('Inserisci il codice ordine/transazione per riaprire la conversazione collegata al tuo ordine:');
+        if (!code) return;
+        try {
+            const res = await api.post('/api/tickets/reopen', { orderCode: code.trim() });
+            setActiveTicket(res.data);
+            setTickets((prev) => {
+                const others = prev.filter(t => t._id !== res.data._id);
+                return [res.data, ...others];
+            });
+            setIsCreating(false);
+        } catch (err) {
+            alert(err.response?.data?.message || 'Codice ordine non valido');
+        }
+    };
+
     const closeTicket = async () => {
         if (!activeTicket || !isAdmin) return;
         try {
@@ -382,6 +398,12 @@ const Support = () => {
                                 </div>
                             ) : (
                                 <div style={{ padding: '2.5rem', textAlign: 'center', background: 'rgba(255,255,255,0.01)', borderTop: '1px solid var(--border-subtle)' }}>
+                                    {!isAdmin && (
+                                        <div style={{ marginBottom: '1.25rem' }}>
+                                            <p className="text-muted text-sm" style={{ marginBottom: '0.75rem' }}>Chat chiusa. Per continuare la stessa conversazione, riaprila con il codice ordine/transazione.</p>
+                                            <button onClick={reopenTicket} className="btn-primary">Riapri con codice ordine</button>
+                                        </div>
+                                    )}
                                     {!isAdmin && !activeTicket.rating ? (
                                         <div className="flex-col gap-4">
                                             <p style={{ fontSize: '0.8rem', fontWeight: 700, opacity: 0.6 }}>Valuta il supporto ricevuto:</p>

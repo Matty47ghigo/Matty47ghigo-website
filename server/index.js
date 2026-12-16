@@ -722,6 +722,28 @@ app.post('/api/tickets', verifyToken, async (req, res) => {
         if (!order && req.body.orderCode) order = await findOrderByCodeForUser(req.body.orderCode, user);
         if (!order) order = await findOrderInTextForUser(problem, user);
 
+        // Se esiste gia' un ticket per questo ordine (aperto o chiuso
+        // dall'admin), riapri/continua la stessa conversazione invece
+        // di crearne una scollegata.
+        if (order) {
+            const existing = await Ticket.findOne({ userId, orderId: order._id }).sort({ createdAt: -1 });
+            if (existing) {
+                const wasClosed = existing.status === 'closed';
+                existing.messages.push({ senderId: userId, role: 'user', content: problem, date: new Date() });
+                existing.messages.push({
+                    role: 'bot',
+                    content: wasClosed
+                        ? `Ticket riaperto per l'ordine ${order.orderNumber || ''}. Stato consegna: ${order.deliveryStatus === 'completed' ? 'Ordine completato' : 'In attesa'}. Continuiamo qui la stessa conversazione collegata al tuo ordine e alla tua Area Download.`
+                        : botLinkedMessage(order),
+                    date: new Date()
+                });
+                existing.status = 'open';
+                await existing.save();
+                await existing.populate('messages.senderId', 'name picture');
+                return res.json(existing);
+            }
+        }
+
         const subject = summarizeText(problem);
         const messages = [{
             senderId: userId,
@@ -750,6 +772,45 @@ app.post('/api/tickets', verifyToken, async (req, res) => {
     } catch (error) {
         console.error("Ticket init error:", error);
         res.status(500).json({ message: "Error creating ticket" });
+    }
+});
+
+// Riapri/continua il ticket di un ordine con il codice transazione.
+// Verifica: ordine esistente e dell'utente (o guest con sua email).
+app.post('/api/tickets/reopen', verifyToken, async (req, res) => {
+    try {
+        const user = await User.findById(req.userId);
+        const order = await findOrderByCodeForUser(req.body?.orderCode, user)
+            || await findOrderInTextForUser(req.body?.orderCode, user);
+        if (!order) return res.status(404).json({ message: 'Codice ordine non trovato o non collegato al tuo account. Controlla il codice e riprova.' });
+        const note = String(req.body?.problem || '').trim();
+        let ticket = await Ticket.findOne({ userId: req.userId, orderId: order._id }).sort({ createdAt: -1 });
+        if (!ticket) {
+            ticket = await Ticket.create({
+                userId: req.userId,
+                orderId: order._id,
+                orderNumber: order.orderNumber || null,
+                subject: summarizeText(note || `Assistenza ordine ${order.orderNumber || ''}`),
+                status: 'open',
+                messages: [],
+            });
+        }
+        const wasClosed = ticket.status === 'closed';
+        if (note) ticket.messages.push({ senderId: req.userId, role: 'user', content: note, date: new Date() });
+        ticket.messages.push({
+            role: 'bot',
+            content: wasClosed
+                ? `Ticket riaperto per l'ordine ${order.orderNumber || ''}. Stato consegna: ${order.deliveryStatus === 'completed' ? 'Ordine completato' : 'In attesa'}. Continuiamo qui la stessa conversazione collegata al tuo ordine e alla tua Area Download.`
+                : botLinkedMessage(order),
+            date: new Date(),
+        });
+        ticket.status = 'open';
+        await ticket.save();
+        await ticket.populate('messages.senderId', 'name picture');
+        res.json(ticket);
+    } catch (error) {
+        console.error('Ticket reopen error:', error);
+        res.status(500).json({ message: 'Errore riapertura ticket' });
     }
 });
 
