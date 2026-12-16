@@ -261,7 +261,7 @@ const DeliveryManager = ({ userId, tickets = [], orders = [], presetOrderId = ""
         {error && <p className="text-sm" style={{ color: "#f87171" }}>{error}</p>}
         {msg && <p className="text-sm" style={{ color: "#4ade80" }}>{msg}</p>}
         <button onClick={submit} disabled={busy} className="btn-primary" style={{ opacity: busy ? 0.6 : 1 }}>
-          {busy ? "Attendi..." : editing ? "Salva modifiche" : type === "file" ? "Carica file sul cliente" : type === "link" ? "Aggiungi link al cliente" : "Aggiungi nota/accessi al cliente"}
+          {busy ? "Attendi..." : editing ? "Salva modifiche" : type === "file" ? "Invia file al cliente" : type === "link" ? "Invia link al cliente" : "Invia nota/accessi al cliente"}
         </button>
       </div>
 

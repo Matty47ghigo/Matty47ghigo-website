@@ -60,6 +60,8 @@ const Support = () => {
     const [activeTicket, setActiveTicket] = useState(null);
     const [newMessage, setNewMessage] = useState('');
     const [newTicketSubject, setNewTicketSubject] = useState('');
+    const [hasPurchased, setHasPurchased] = useState(null); // true/false/null
+    const [orderCode, setOrderCode] = useState('');
     const [isCreating, setIsCreating] = useState(false);
     const [searchParams] = useSearchParams();
     const linkedOrderId = searchParams.get('order');
@@ -127,7 +129,8 @@ const Support = () => {
             const res = await api.post('/api/tickets', {
                 userId: user._id,
                 problem: newTicketSubject, // backend will summarize this
-                orderId: linkedOrderId || undefined
+                orderId: linkedOrderId || undefined,
+                orderCode: hasPurchased ? (orderCode.trim() || undefined) : undefined
             });
             setTickets([res.data, ...tickets]);
             setActiveTicket(res.data);
@@ -238,6 +241,21 @@ const Support = () => {
                                 <p className="text-muted text-sm mb-8">{linkedOrderId ? 'Dicci come vuoi il prodotto che hai acquistato: stile, funzioni, contenuti. Quando sara pronto, il file arrivera in Dashboard -> Download.' : 'Descrivi brevemente il tuo problema o la tua richiesta.'}</p>
                                 
                                 <div className="flex-col gap-4">
+                                    <p className="text-sm" style={{ fontWeight: 700, textAlign: 'left' }}>Hai gia' acquistato qualcosa?</p>
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <button type="button" onClick={() => setHasPurchased(true)} className={hasPurchased === true ? 'btn-primary' : 'btn-secondary'}>Si, ho acquistato</button>
+                                        <button type="button" onClick={() => setHasPurchased(false)} className={hasPurchased === false ? 'btn-primary' : 'btn-secondary'}>No, assistenza generale</button>
+                                    </div>
+                                    {hasPurchased && (
+                                        <input
+                                            type="text"
+                                            placeholder="Codice ordine / transazione (es. ORD-...)"
+                                            value={orderCode}
+                                            onChange={(e) => setOrderCode(e.target.value)}
+                                            className="input-field"
+                                        />
+                                    )}
+                                    {hasPurchased && <p className="text-muted text-sm" style={{ textAlign: 'left' }}>Con il codice colleghiamo in automatico ticket, ordine e Area Download. Lo trovi nell'email di conferma o in Dashboard -&gt; Ordini. Puoi anche scriverlo dopo, in chat: il bot lo riconosce.</p>}
                                     <textarea
                                         placeholder="Oggetto / come vuoi il prodotto..."
                                         value={newTicketSubject}
@@ -296,7 +314,7 @@ const Support = () => {
                             <div ref={scrollRef} className="chat-messages" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', padding: '1rem' }}>
                                 {activeTicket.messages.map((msg, i) => {
                                     const isMe = isAdmin ? msg.role === 'admin' : msg.role === 'user';
-                                    const senderName = msg.senderId?.name || (msg.role === 'admin' ? 'Supporto Tecnico' : 'Utente');
+                                    const senderName = msg.role === 'bot' ? 'Bot automatico' : (msg.senderId?.name || (msg.role === 'admin' ? 'Supporto Tecnico' : 'Utente'));
                                     const senderPic = msg.senderId?.picture || '/favicon.png';
                                     
                                     return (

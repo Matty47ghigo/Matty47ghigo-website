@@ -42,6 +42,7 @@ import AdminDangerZone from "./AdminDangerZone";
 import NewsletterAdmin from "./NewsletterAdmin";
 import AdminProducts from "./AdminProducts";
 import AdminSync from "./AdminSync";
+import AdminDownloads from "./AdminDownloads";
 
 const DashboardLayout = () => {
   const navigate = useNavigate();
@@ -105,6 +106,12 @@ const DashboardLayout = () => {
         adminOnly: true,
       },
       { name: "Utenti", path: "/dashboard/users", icon: User, adminOnly: true },
+      {
+        name: "Area Download Utenti",
+        path: "/dashboard/admin-downloads",
+        icon: Download,
+        adminOnly: true,
+      },
       {
         name: "Newsletter",
         path: "/dashboard/newsletter",
@@ -305,6 +312,7 @@ const DashboardLayout = () => {
                 <Route path="/admin-products" element={<AdminProducts />} />
                 <Route path="/coupons" element={<AdminCoupons />} />
                 <Route path="/users" element={<Users />} />
+                <Route path="/admin-downloads" element={<AdminDownloads />} />
                 <Route path="/messages" element={<Messages />} />
                 <Route path="/stats" element={<AdminStats />} />
                 <Route path="/newsletter" element={<NewsletterAdmin />} />

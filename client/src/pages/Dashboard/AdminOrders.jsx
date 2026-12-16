@@ -1554,6 +1554,25 @@ const AdminOrders = () => {
                     con questo ordine e con il ticket selezionato, visibile
                     solo al cliente in Dashboard -&gt; Download.
                   </p>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "center", marginBottom: "1rem" }}>
+                    <span style={{ fontSize: "0.75rem", fontWeight: 900, padding: "0.3rem 0.8rem", borderRadius: "100px", color: selectedOrder.deliveryStatus === "completed" ? "#052e16" : "#451a03", background: selectedOrder.deliveryStatus === "completed" ? "#4ade80" : "#fbbf24" }}>
+                      {selectedOrder.deliveryStatus === "completed" ? "Ordine completato" : "In attesa"}
+                    </span>
+                    <button
+                      onClick={async () => {
+                        const next = selectedOrder.deliveryStatus === "completed" ? "pending" : "completed";
+                        try {
+                          await api.patch(`/api/admin/orders/${selectedOrder._id}/delivery-status`, { deliveryStatus: next });
+                          setSelectedOrder((prev) => ({ ...prev, deliveryStatus: next }));
+                          fetchOrders();
+                        } catch (err) { alert(err.response?.data?.message || "Errore stato consegna"); }
+                      }}
+                      className={selectedOrder.deliveryStatus === "completed" ? "btn-secondary" : "btn-primary"}
+                      style={{ padding: "0.5rem 1rem", fontSize: "0.8rem" }}
+                    >
+                      {selectedOrder.deliveryStatus === "completed" ? "Rimetti In attesa" : "Completato: ho inviato tutto"}
+                    </button>
+                  </div>
                   <DeliveryManager
                     userId={orderContext?.order?.userId || selectedOrder.userId?._id || selectedOrder.userId || null}
                     tickets={orderContext?.userTickets || []}

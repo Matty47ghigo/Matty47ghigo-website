@@ -96,9 +96,24 @@ const notifyTicket = async (delivery, adminId) => {
 // --- Elenco download del cliente loggato ---
 router.get('/downloads', verifyToken, async (req, res) => {
     try {
-        const deliveries = await Delivery.find({ userId: req.userId, status: 'ready' })
-            .sort({ createdAt: -1 });
-        res.json(deliveries.map(publicDelivery));
+        const [deliveries, orders] = await Promise.all([
+            Delivery.find({ userId: req.userId, status: 'ready' }).sort({ createdAt: -1 }),
+            Order.find({ userId: req.userId, status: { $in: ['processing', 'completed'] } })
+                .select('orderNumber items status deliveryStatus deliveryCompletedAt createdAt')
+                .sort({ createdAt: -1 }),
+        ]);
+        res.json({
+            deliveries: deliveries.map(publicDelivery),
+            orders: orders.map((o) => ({
+                _id: o._id,
+                orderNumber: o.orderNumber || null,
+                items: (o.items || []).map((it) => ({ name: it.name, quantity: it.quantity })),
+                status: o.status,
+                deliveryStatus: o.deliveryStatus || 'pending',
+                deliveryCompletedAt: o.deliveryCompletedAt || null,
+                createdAt: o.createdAt,
+            })),
+        });
     } catch (error) {
         console.error('Downloads list error:', error);
         res.status(500).json({ message: 'Errore caricamento download' });
@@ -326,6 +341,43 @@ router.get('/admin/orders/:orderId/context', verifyToken, isAdmin, async (req, r
     } catch (error) {
         console.error('Order context error:', error);
         res.status(500).json({ message: 'Errore caricamento ticket/consegne ordine' });
+    }
+});
+
+// --- Stato consegna ordine (admin): In attesa / Ordine completato ---
+// Separato dallo stato pagamento Stripe: non tocca status/webhook.
+router.patch('/admin/orders/:orderId/delivery-status', verifyToken, isAdmin, express.json(), async (req, res) => {
+    try {
+        if (!isValidId(req.params.orderId)) return res.status(400).json({ message: 'Ordine non valido' });
+        const deliveryStatus = req.body?.deliveryStatus;
+        if (deliveryStatus !== 'pending' && deliveryStatus !== 'completed') {
+            return res.status(400).json({ message: 'Stato consegna non valido' });
+        }
+        const order = await Order.findById(req.params.orderId);
+        if (!order) return res.status(404).json({ message: 'Ordine non trovato' });
+        order.deliveryStatus = deliveryStatus;
+        order.deliveryCompletedAt = deliveryStatus === 'completed' ? new Date() : null;
+        await order.save();
+        // Avvisa nei ticket collegati: la chat resta il riferimento.
+        try {
+            const tickets = await Ticket.find({ orderId: order._id });
+            for (const ticket of tickets) {
+                ticket.messages.push({
+                    role: 'bot',
+                    content: deliveryStatus === 'completed'
+                        ? `Ordine completato: abbiamo inviato tutto nella tua Area Download (Dashboard -> Download). Se ti serve altro, scrivici pure qui in chat.`
+                        : `Stato consegna aggiornato: In attesa. Ti avvisiamo qui appena inviamo tutto nella tua Area Download.`,
+                    date: new Date(),
+                });
+                if (ticket.status !== 'closed') ticket.status = 'answered';
+                // eslint-disable-next-line no-await-in-loop
+                await ticket.save();
+            }
+        } catch (e) { console.error('Delivery status ticket notice error:', e.message); }
+        res.json({ order: { _id: order._id, orderNumber: order.orderNumber, deliveryStatus: order.deliveryStatus, deliveryCompletedAt: order.deliveryCompletedAt } });
+    } catch (error) {
+        console.error('Delivery status error:', error);
+        res.status(500).json({ message: 'Errore aggiornamento stato consegna' });
     }
 });
 

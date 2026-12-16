@@ -649,6 +649,50 @@ const requireSelfOrAdmin = async (req, res, next) => {
 
 // --- Platform Routes ---
 
+// --- Bot ticket: collegamento automatico ordine via codice ---
+// Il cliente scrive il codice ordine/transazione (orderNumber,
+// paymentId o sessione Stripe) nel ticket: colleghiamo solo se
+// l'ordine e' suo (userId dal token) o e' un ordine guest con la
+// stessa email dell'account (in quel caso lo agganciamo all'account).
+// Mai ordini di altri utenti.
+const findOrderByCodeForUser = async (code, user) => {
+    const clean = String(code || '').trim();
+    if (!clean || clean.length < 4 || clean.length > 200) return null;
+    const conditions = [
+        { orderNumber: clean },
+        { paymentId: clean },
+        { stripeSessionId: clean },
+    ];
+    if (/^[a-f0-9]{24}$/i.test(clean)) conditions.push({ _id: clean });
+    const order = await Order.findOne({ $or: conditions });
+    if (!order) return null;
+    const accountEmail = String(user?.email || '').trim().toLowerCase();
+    const orderEmails = [order.billingInfo?.email, order.receiptEmail]
+        .map((e) => String(e || '').trim().toLowerCase()).filter(Boolean);
+    const emailMatch = accountEmail && orderEmails.includes(accountEmail);
+    if (order.userId && String(order.userId) === String(user._id)) return order;
+    if (!order.userId && emailMatch) {
+        order.userId = user._id;
+        await order.save();
+        return order;
+    }
+    return null;
+};
+
+// Cerca un codice ordine dentro un testo libero del cliente.
+const findOrderInTextForUser = async (text, user) => {
+    const tokens = String(text || '').match(/[A-Za-z0-9][A-Za-z0-9_-]{3,}/g) || [];
+    for (const token of [...new Set(tokens)].slice(0, 30)) {
+        // eslint-disable-next-line no-await-in-loop
+        const order = await findOrderByCodeForUser(token, user);
+        if (order) return order;
+    }
+    return null;
+};
+
+const BOT_ASK_CODE = 'Ciao! Sono il bot automatico di Matty47ghigo Studios. Hai gia acquistato qualcosa? Se si, scrivi qui il codice del tuo ordine/transazione (lo trovi nella email di conferma o in Dashboard -> Ordini) e collego subito ticket, ordine e Area Download. Se invece e assistenza generale senza acquisto, scrivi pure "assistenza generale" e descrivi il problema: ti risponderemo qui in chat.';
+const botLinkedMessage = (order) => `Perfetto, ho collegato questo ticket al tuo ordine ${order.orderNumber || ''}. Stato consegna: ${order.deliveryStatus === 'completed' ? 'Ordine completato' : 'In attesa'}. Raccontaci qui in chat come vuoi il prodotto: quando sara pronto troverai file, link e accessi nella tua Area Download (Dashboard -> Download). Questa chat resta attiva e legata al tuo ordine.`;
+
 app.get('/api/tickets', verifyToken, async (req, res) => {
     try {
         const me = await User.findById(req.userId).select('isAdmin');
@@ -667,35 +711,40 @@ app.post('/api/tickets', verifyToken, async (req, res) => {
     const { problem } = req.body; const userId = req.userId;
     if (!problem || !String(problem).trim()) return res.status(400).json({ message: 'Descrivi la tua richiesta' });
     try {
-        // Collegamento opzionale all'ordine: il cliente apre il ticket
-        // dopo l'acquisto per dire come vuole il prodotto. L'ordine deve
-        // essere suo (userId dal token, mai fidarsi del body).
-        let orderId = null;
-        let orderNumber = null;
+        const user = await User.findById(userId);
+        // Collegamento automatico: orderId da checkout/ordini, codice
+        // ordine scritto nel form, o codice dentro il testo del ticket.
+        let order = null;
         if (req.body.orderId) {
-            const order = await Order.findById(req.body.orderId).select('userId orderNumber');
-            if (order && String(order.userId) === String(userId)) {
-                orderId = order._id;
-                orderNumber = order.orderNumber || null;
-            }
+            const byId = await Order.findById(req.body.orderId).catch(() => null);
+            if (byId && String(byId.userId) === String(userId)) order = byId;
         }
+        if (!order && req.body.orderCode) order = await findOrderByCodeForUser(req.body.orderCode, user);
+        if (!order) order = await findOrderInTextForUser(problem, user);
+
         const subject = summarizeText(problem);
+        const messages = [{
+            senderId: userId,
+            role: 'user',
+            content: problem,
+            date: new Date()
+        }];
+        // Bot automatico: conferma collegamento o chiede il codice.
+        messages.push({
+            role: 'bot',
+            content: order ? botLinkedMessage(order) : BOT_ASK_CODE,
+            date: new Date()
+        });
         const ticket = await Ticket.create({
             userId,
-            orderId,
-            orderNumber,
+            orderId: order ? order._id : null,
+            orderNumber: order ? (order.orderNumber || null) : null,
             subject,
-            messages: [{
-                senderId: userId,
-                role: 'user',
-                content: problem,
-                date: new Date()
-            }]
+            status: order ? 'open' : 'answered',
+            messages
         });
 
-        await ticket.populate('messages.senderId', 'name picture'); // Populate for immediate return
-
-        const user = await User.findById(userId);
+        await ticket.populate('messages.senderId', 'name picture');
         await sendAdminNotification(user.name, subject, problem, ticket._id);
         res.json(ticket);
     } catch (error) {
@@ -840,6 +889,19 @@ app.post('/api/tickets/:id/message', verifyToken, async (req, res) => {
             content,
             date: new Date()
         });
+
+        // Bot: se il ticket non e' ancora collegato e il cliente scrive
+        // il codice ordine/transazione in chat, collega in automatico
+        // (solo ordini suoi o guest con la sua email).
+        if (role === 'user' && !ticket.orderId) {
+            const meUser = await User.findById(userId);
+            const order = await findOrderInTextForUser(content, meUser);
+            if (order) {
+                ticket.orderId = order._id;
+                ticket.orderNumber = order.orderNumber || null;
+                ticket.messages.push({ role: 'bot', content: botLinkedMessage(order), date: new Date() });
+            }
+        }
 
         if (role === 'user') {
             ticket.status = 'open';

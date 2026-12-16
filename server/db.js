@@ -68,7 +68,7 @@ const TicketSchema = new mongoose.Schema({
     status: { type: String, enum: ['open', 'answered', 'closed'], default: 'open' },
     messages: [{
         senderId: mongoose.Schema.Types.ObjectId,
-        role: { type: String, enum: ['user', 'admin'] },
+        role: { type: String, enum: ['user', 'admin', 'bot'] },
         content: String,
         date: { type: Date, default: Date.now }
     }],
@@ -109,6 +109,11 @@ const OrderSchema = new mongoose.Schema({
     couponCode: { type: String, default: null },
     total: Number,
     status: { type: String, enum: ['pending', 'processing', 'completed', 'cancelled'], default: 'pending' },
+    // Stato consegna separato dal pagamento: pending = In attesa
+    // (lavoro/consegna in preparazione), completed = Ordine completato
+    // (Mattia ha inviato tutto nell'Area Download). Non toccare da webhook.
+    deliveryStatus: { type: String, enum: ['pending', 'completed'], default: 'pending' },
+    deliveryCompletedAt: Date,
     paymentId: String,
     // Prenotazione Calendly dell'ordine (solo consulenze). Compilata
     // dall'admin in dashboard dopo aver verificato la prenotazione in

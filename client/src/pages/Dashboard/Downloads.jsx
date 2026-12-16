@@ -13,6 +13,7 @@ const formatSize = (bytes) => {
 
 const Downloads = () => {
   const [downloads, setDownloads] = useState([]);
+  const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [downloadingId, setDownloadingId] = useState(null);
@@ -21,7 +22,7 @@ const Downloads = () => {
   useEffect(() => {
     api
       .get("/api/downloads")
-      .then((res) => setDownloads(Array.isArray(res.data) ? res.data : []))
+      .then((res) => { setDownloads(res.data?.deliveries || []); setOrders(res.data?.orders || []); })
       .catch((err) => {
         console.error("Errore caricamento download:", err);
         setError("Errore nel caricamento dei tuoi download. Riprova tra poco.");
@@ -62,13 +63,22 @@ const Downloads = () => {
   // Raggruppa per ordine/prodotto: consegne dello stesso ordine insieme.
   const groups = [];
   const groupByKey = {};
-  for (const item of downloads) {
-    const key = item.orderNumber || item.orderId || "generale";
+  const ensureGroup = (key, label, order) => {
     if (!groupByKey[key]) {
-      groupByKey[key] = { key, label: item.orderNumber ? `Ordine ${item.orderNumber}` : "Le tue consegne", items: [] };
+      groupByKey[key] = { key, label, order: order || null, items: [] };
       groups.push(groupByKey[key]);
     }
-    groupByKey[key].items.push(item);
+    if (order && !groupByKey[key].order) groupByKey[key].order = order;
+    return groupByKey[key];
+  };
+  // Prima gli ordini acquistati: anche senza consegne si vede lo stato.
+  for (const order of orders) {
+    const names = (order.items || []).map((it) => it.name).filter(Boolean).join(", ");
+    ensureGroup(order.orderNumber || order._id, `Ordine ${order.orderNumber || ""}${names ? ` · ${names}` : ""}`, order);
+  }
+  for (const item of downloads) {
+    const key = item.orderNumber || item.orderId || "generale";
+    ensureGroup(key, item.orderNumber ? `Ordine ${item.orderNumber}` : "Le tue consegne", null).items.push(item);
   }
 
   return (
@@ -93,7 +103,7 @@ const Downloads = () => {
           <div className="card" style={{ padding: "1.5rem" }}>
             <p className="text-sm" style={{ color: "#f87171" }}>{error}</p>
           </div>
-        ) : downloads.length === 0 ? (
+        ) : downloads.length === 0 && orders.length === 0 ? (
           <div className="card" style={{ padding: "2rem", textAlign: "center" }}>
             <PackageOpen size={36} style={{ opacity: 0.4, margin: "0 auto 1rem" }} />
             <h3 className="text-xl font-bold mb-2">Nessun file caricato</h3>
@@ -115,9 +125,29 @@ const Downloads = () => {
           <div style={{ display: "grid", gap: "2rem" }}>
             {groups.map((group) => (
               <div key={group.key}>
-                <h3 style={{ fontSize: "0.8rem", fontWeight: 900, textTransform: "uppercase", letterSpacing: "0.1em", opacity: 0.55, marginBottom: "0.75rem" }}>
-                  {group.label}
-                </h3>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "center", marginBottom: "0.75rem" }}>
+                  <h3 style={{ fontSize: "0.8rem", fontWeight: 900, textTransform: "uppercase", letterSpacing: "0.1em", opacity: 0.55 }}>
+                    {group.label}
+                  </h3>
+                  {group.order && (
+                    <span style={{ fontSize: "0.7rem", fontWeight: 900, padding: "0.25rem 0.7rem", borderRadius: "100px", color: group.order.deliveryStatus === "completed" ? "#052e16" : "#451a03", background: group.order.deliveryStatus === "completed" ? "#4ade80" : "#fbbf24" }}>
+                      {group.order.deliveryStatus === "completed" ? "Ordine completato" : "In attesa"}
+                    </span>
+                  )}
+                </div>
+                {group.items.length === 0 && (
+                  <div className="card" style={{ padding: "1.25rem", marginBottom: "1rem" }}>
+                    <p style={{ fontWeight: 800, color: "white" }}>Nessun file caricato</p>
+                    <p className="text-muted text-sm" style={{ marginTop: "0.35rem", lineHeight: 1.6 }}>
+                      Consegna in preparazione: apri o segui il ticket in Assistenza
+                      per dirci come vuoi il prodotto. Appena inviamo tutto,
+                      file, link e accessi appariranno qui.
+                    </p>
+                    <Link to="/dashboard/support?new=1" className="btn-secondary" style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", textDecoration: "none", marginTop: "0.75rem" }}>
+                      <LifeBuoy size={16} /> Vai al ticket
+                    </Link>
+                  </div>
+                )}
                 <div style={{ display: "grid", gap: "1rem" }}>
                   {group.items.map((item) => {
                     const type = item.type || "file";
