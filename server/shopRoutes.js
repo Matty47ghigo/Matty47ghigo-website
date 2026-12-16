@@ -228,19 +228,42 @@ const defaultCalendlyUrlForOrder = (order) => {
     return CALENDLY_LINKS[Math.min(2, Math.max(1, hours))];
 };
 
+// Quantità valide lato server: intero tra 1 e 99 per ogni articolo.
+// Le consulenze a ore hanno già il loro tetto più stretto (1-2 ore).
+const MAX_ITEM_QUANTITY = 99;
+function validateItemQuantities(items) {
+    if (!Array.isArray(items)) return;
+    for (const item of items) {
+        const quantity = item?.quantity === undefined ? 1 : item.quantity;
+        if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ITEM_QUANTITY) {
+            throw discountError(`Quantità non valida per "${item?.name || 'prodotto'}": deve essere un numero intero tra 1 e ${MAX_ITEM_QUANTITY}.`);
+        }
+    }
+}
+
 // Prezzi autorevoli dal DB: se l'admin cambia un prezzo, checkout e PayPal
 // usano quello nuovo anche con carrelli vecchi; il client non puo abbassarlo.
-// Prodotti non in DB (fallback storico) restano col prezzo del carrello.
+// Prodotti non in catalogo vengono rifiutati: mai accettare il prezzo
+// arrivato dal carrello/browser.
 async function resolveCatalogItems(items) {
-    if (!Array.isArray(items)) return items;
+    if (!Array.isArray(items) || items.length === 0) return items;
+    validateItemQuantities(items);
     const ids = items.map(i => i.productId || i.id || i._id).filter(Boolean);
-    if (!ids.length) return items;
     let catalog = [];
-    try { catalog = await Product.find({ id: { $in: ids }, isActive: true }); } catch (e) { return items; }
+    try {
+        catalog = await Product.find({ id: { $in: ids }, isActive: true });
+    } catch (e) {
+        throw discountError('Catalogo prodotti non disponibile in questo momento: riprova tra qualche minuto.', 503);
+    }
     const byId = Object.fromEntries(catalog.map(p => [p.id, p]));
     return items.map(item => {
         const p = byId[item.productId || item.id || item._id];
-        if (!p) return item;
+        if (!p) {
+            throw discountError(`Prodotto non disponibile: "${item.name || item.productId || item.id || 'sconosciuto'}" non è nel catalogo. Rimuovilo dal carrello e riprova.`);
+        }
+        if (!Number.isFinite(p.priceValue) || p.priceValue < 0) {
+            throw discountError(`Prodotto non disponibile: "${p.title || item.name || 'sconosciuto'}" non ha un prezzo valido nel catalogo.`);
+        }
         let price = p.priceValue;
         const planName = item.options?.plan;
         if (planName && Array.isArray(p.plans) && p.plans.length) {
