@@ -22,7 +22,7 @@ import axios from "axios";
 import { useCart } from "../context/CartContext";
 import EmailSpamNotice from "../components/EmailSpamNotice";
 import { PayPalScriptProvider, PayPalButtons } from "@paypal/react-paypal-js";
-import { startGoogleLogin, startGitHubLogin, startDiscordLogin, openTelegramLogin } from "../utils/googleAuth";
+import { startGoogleLogin, startGitHubLogin, startDiscordLogin, openTelegramLogin, parseTelegramAuthMessage } from "../utils/googleAuth";
 
 const Checkout = () => {
   const navigate = useNavigate();
@@ -197,13 +197,10 @@ const Checkout = () => {
   // Listen for Telegram OAuth postMessage
   React.useEffect(() => {
     const handleTelegramMessage = (event) => {
-      if (event.origin !== "https://oauth.telegram.org") return;
-      if (event.data && event.data.event === "auth_result") {
-        const user = event.data.result;
-        if (user) {
-          handleTelegramLogin(user);
-        }
-      }
+      const user = parseTelegramAuthMessage(event);
+      if (user === null) return;
+      if (user) handleTelegramLogin(user);
+      else setError("Accesso Telegram annullato. Riprova.");
     };
     window.addEventListener("message", handleTelegramMessage);
     return () => {

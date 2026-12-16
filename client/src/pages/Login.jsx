@@ -12,7 +12,7 @@ import {
 import axios from "axios";
 import api from "../utils/api";
 import { useNavigate, Link } from "react-router-dom";
-import { startGoogleLogin, startGitHubLogin, startDiscordLogin, openTelegramLogin } from "../utils/googleAuth";
+import { startGoogleLogin, startGitHubLogin, startDiscordLogin, openTelegramLogin, parseTelegramAuthMessage } from "../utils/googleAuth";
 
 const Login = () => {
   const navigate = useNavigate();
@@ -146,15 +146,10 @@ const Login = () => {
 
     // Listen for postMessage from Telegram OAuth popup
     const handleTelegramMessage = (event) => {
-      // Verify origin for security
-      if (event.origin !== "https://oauth.telegram.org") return;
-
-      if (event.data && event.data.event === "auth_result") {
-        const user = event.data.result;
-        if (user) {
-          handleTelegramLogin(user);
-        }
-      }
+      const user = parseTelegramAuthMessage(event);
+      if (user === null) return;
+      if (user) handleTelegramLogin(user);
+      else setError("Accesso Telegram annullato. Riprova.");
     };
 
     window.addEventListener("message", handleTelegramMessage);

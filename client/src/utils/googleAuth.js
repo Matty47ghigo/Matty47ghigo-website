@@ -38,7 +38,22 @@ export function startDiscordLogin(returnTo="") {
 }
 export function openTelegramLogin(onError) {
   const botId = import.meta.env.VITE_TELEGRAM_BOT_ID || "8163306414";
-  const url=`https://oauth.telegram.org/auth?bot_id=${botId}&origin=${encodeURIComponent(window.location.origin)}&embed=0&request_access=write`;
-  const popup=window.open(url,"telegram_login","width=360,height=520,status=0");
+  // Popup flow (come telegram-widget.js): niente embed=0, che è il flusso
+  // redirect e richiede return_to; qui il risultato torna via postMessage.
+  const url=`https://oauth.telegram.org/auth?bot_id=${botId}&origin=${encodeURIComponent(window.location.origin)}&request_access=write`;
+  const popup=window.open(url,"telegram_login","width=550,height=520,status=0,location=0,menubar=0,toolbar=0");
   if(!popup){ onError?.("Popup Telegram bloccato: consenti i popup o riprova."); }
+  else popup.focus();
+}
+
+// Telegram invia il risultato come stringa JSON:
+// '{"event":"auth_result","result":{...}}' (result=false se annullato).
+export function parseTelegramAuthMessage(event) {
+  if (event.origin !== "https://oauth.telegram.org") return null;
+  let data = event.data;
+  if (typeof data === "string") {
+    try { data = JSON.parse(data); } catch { return null; }
+  }
+  if (!data || data.event !== "auth_result") return null;
+  return data.result || false;
 }
