@@ -6,7 +6,7 @@ const axios = require('axios');
 const crypto = require('crypto');
 const cookieParser = require('cookie-parser');
 const { OAuth2Client } = require('google-auth-library');
-const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, getAdminStatus, incrementVisitors, isAdminEmail } = require('./db');
+const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles } = require('./db');
 const { sendVerificationEmail, sendTicketClosedEmail, sendAdminNotification, send2FACodeEmail } = require('./email');
 const shopRoutes = require('./shopRoutes');
 const downloadRoutes = require('./downloadRoutes');
@@ -90,6 +90,7 @@ app.get('/api/auth/time', (req, res) => {
 
 app.get('/api/auth/status', async (req, res) => {
     try {
+        await fixAdminRoles();
         const config = await getAdminStatus();
         res.json({ isSetup: config.isSetup });
     } catch (error) {
