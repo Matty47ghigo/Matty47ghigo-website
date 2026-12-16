@@ -52,6 +52,9 @@ const Login = () => {
       if (res.data.message === "2FA_REQUIRED") {
         setRequires2FA(true);
         setTempUserId(res.data.userId);
+        setTempId(res.data.tempId);
+        localStorage.setItem("tempUserId", res.data.userId);
+        localStorage.setItem("tempId", res.data.tempId);
         return;
       }
 
@@ -73,6 +76,7 @@ const Login = () => {
     try {
       const res = await axios.post("/api/auth/2fa/login-verify", {
         userId: tempUserId || localStorage.getItem("tempUserId"),
+        tempId: tempId || localStorage.getItem("tempId"),
         token: verificationCode,
       });
       localStorage.removeItem("tempUserId");
@@ -91,11 +95,11 @@ const Login = () => {
     setLoading(true);
     try {
       const res = await axios.post("/api/auth/2fa/send-email-code", {
-        userId: tempUserId || localStorage.getItem("tempUserId"),
+        tempId: tempId || localStorage.getItem("tempId"),
       });
       alert(res.data.message);
     } catch (err) {
-      setError("Errore durante l'invio dell'email. Riprova più tardi.");
+      setError(err.response?.data?.message || "Errore durante l'invio dell'email. Riprova più tardi.");
     } finally {
       setLoading(false);
     }

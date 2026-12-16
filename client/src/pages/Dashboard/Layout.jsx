@@ -96,6 +96,7 @@ const DashboardLayout = () => {
   const navItems = [
     { name: "Home", path: "/dashboard", icon: LayoutDashboard },
     { name: "Profilo", path: "/dashboard/profile", icon: User },
+    { name: "Sicurezza / 2FA", path: "/dashboard/security", icon: ShieldCheck },
     { name: "Pagamenti", path: "/dashboard/payments", icon: CreditCard },
     { name: "Assistenza", path: "/dashboard/support", icon: LifeBuoy },
   ];
@@ -296,6 +297,7 @@ const DashboardLayout = () => {
           <Routes>
             <Route path="/" element={<DashboardHome />} />
             <Route path="/profile" element={<Profile />} />
+            <Route path="/security" element={<Profile />} />
             <Route path="/payments" element={<Payments />} />
             <Route path="/orders" element={<Orders />} />
             <Route path="/support" element={<Support />} />

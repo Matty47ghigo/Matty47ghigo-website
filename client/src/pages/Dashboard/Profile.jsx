@@ -33,6 +33,10 @@ const Profile = () => {
   const [qrCode, setQrCode] = useState("");
   const [verificationCode, setVerificationCode] = useState("");
   const [backupCodes, setBackupCodes] = useState([]);
+  const [manualSecret, setManualSecret] = useState("");
+  const [backupCodesCount, setBackupCodesCount] = useState(user.twoFactorBackupCodesCount ?? null);
+  const [securityPassword, setSecurityPassword] = useState("");
+  const [securityCode, setSecurityCode] = useState("");
 
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [newSocialPassword, setNewSocialPassword] = useState("");
@@ -137,117 +141,102 @@ const Profile = () => {
     }
   };
 
-  // COMPLETE 2FA REWRITE
+  // --- Sicurezza / Autenticazione a due fattori (2FA) ---
+  const refresh2FAStatus = async () => {
+    try {
+      const res = await api.get("/api/auth/2fa/status");
+      setIs2FAEnabled(!!res.data.enabled);
+      setBackupCodesCount(res.data.backupCodesCount);
+    } catch { /* stato gia' noto dall'utente */ }
+  };
+
   const setup2FA = async () => {
     setLoading(true);
     try {
-      console.log("Starting 2FA setup for user:", user._id);
-      const response = await api.post("/api/auth/2fa/setup", {
-        userId: user._id,
-      });
-
-      console.log("2FA Setup Response:", response.data);
-
-      if (!response.data) {
-        throw new Error("Nessuna risposta dal server");
-      }
-
-      if (!response.data.qrCode) {
-        throw new Error("QR Code mancante nella risposta");
-      }
-
+      const response = await api.post("/api/auth/2fa/setup", {});
+      if (!response.data?.qrCode) throw new Error("QR Code mancante nella risposta");
       setQrCode(response.data.qrCode);
+      setManualSecret(response.data.secret || "");
       setShow2FAModal(true);
       setVerificationCode("");
       setBackupCodes([]);
     } catch (error) {
-      console.error("2FA Setup Error Details:", {
-        message: error.message,
-        response: error.response?.data,
-        status: error.response?.status,
-      });
-
-      let errorMessage = "Errore sconosciuto durante il setup 2FA";
-
-      if (error.response?.data?.message) {
-        errorMessage = error.response.data.message;
-      } else if (error.message) {
-        errorMessage = error.message;
-      }
-
-      alert(`Errore Setup 2FA: ${errorMessage}`);
+      alert(error.response?.data?.message || "Errore durante il setup 2FA");
     } finally {
       setLoading(false);
     }
   };
 
   const verify2FA = async () => {
-    // Sanitize input
     const code = verificationCode.replace(/\s/g, "");
-
-    if (!code || code.length !== 6 || !/^\d+$/.test(code)) {
+    if (!/^\d{6}$/.test(code)) {
       alert("Inserisci un codice valido di 6 cifre numeriche");
       return;
     }
-
     setLoading(true);
     try {
-      console.log("Verifying 2FA code:", code);
-
-      const response = await api.post("/api/auth/2fa/verify", {
-        userId: user._id,
-        token: code,
-      });
-
-      console.log("2FA Verification Response:", response.data);
-
-      if (!response.data.backupCodes) {
-        throw new Error("Backup codes mancanti nella risposta");
-      }
-
-      setBackupCodes(response.data.backupCodes);
+      const response = await api.post("/api/auth/2fa/verify", { token: code });
+      setBackupCodes(response.data.backupCodes || []);
+      setBackupCodesCount((response.data.backupCodes || []).length);
       setIs2FAEnabled(true);
-
-      const updatedUser = {
-        ...user,
-        isTwoFactorEnabled: true,
-        twoFactorBackupCodes: response.data.backupCodes,
-      };
+      const updatedUser = { ...user, isTwoFactorEnabled: true };
       localStorage.setItem("user", JSON.stringify(updatedUser));
       setUser(updatedUser);
     } catch (error) {
-      console.error("2FA Verification Error Details:", {
-        message: error.message,
-        response: error.response?.data,
-        status: error.response?.status,
-      });
-
-      let errorMessage = "Codice non valido";
-
-      if (error.response?.data?.message) {
-        errorMessage = error.response.data.message;
-      } else if (error.message) {
-        errorMessage = error.message;
-      }
-
-      alert(`Errore Verifica 2FA: ${errorMessage}`);
+      alert(error.response?.data?.message || "Codice non valido");
     } finally {
       setLoading(false);
     }
   };
 
   const disable2FA = async () => {
-    const password = prompt("Inserisci la password per disabilitare 2FA:");
-    if (!password) return;
+    if (!securityPassword || !securityCode.trim()) {
+      alert("Inserisci password e codice 2FA attuale per disattivare.");
+      return;
+    }
+    if (!confirm("Disattivare l'autenticazione a due fattori?")) return;
+    setLoading(true);
     try {
-      await api.post("/api/auth/2fa/disable", { userId: user._id, password });
+      const res = await api.post("/api/auth/2fa/disable", {
+        password: securityPassword,
+        token: securityCode.trim(),
+      });
       setIs2FAEnabled(false);
+      setBackupCodesCount(0);
+      setSecurityPassword("");
+      setSecurityCode("");
       const updatedUser = { ...user, isTwoFactorEnabled: false };
       localStorage.setItem("user", JSON.stringify(updatedUser));
       setUser(updatedUser);
-      alert("2FA Disabilitata");
+      alert(res.data.message);
     } catch (err) {
-      alert("Password errata o errore server");
+      alert(err.response?.data?.message || "Password o codice errati");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const regenerateBackupCodes = async () => {
+    if (!securityPassword || !securityCode.trim()) {
+      alert("Inserisci password e codice 2FA attuale per rigenerare i codici backup.");
+      return;
+    }
+    if (!confirm("Rigenerare i codici backup? I vecchi smetteranno di funzionare subito.")) return;
+    setLoading(true);
+    try {
+      const res = await api.post("/api/auth/2fa/backup-codes", {
+        password: securityPassword,
+        token: securityCode.trim(),
+      });
+      setBackupCodes(res.data.backupCodes || []);
+      setBackupCodesCount((res.data.backupCodes || []).length);
+      setSecurityPassword("");
+      setSecurityCode("");
+      setShow2FAModal(true);
+    } catch (err) {
+      alert(err.response?.data?.message || "Password o codice errati");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -291,9 +280,16 @@ const Profile = () => {
           setIs2FAEnabled(res.data.user.isTwoFactorEnabled);
           setPhone(res.data.user.phone || "");
           setProfilePicture(res.data.user.picture || "");
+          if (res.data.user.twoFactorBackupCodesCount != null) {
+            setBackupCodesCount(res.data.user.twoFactorBackupCodesCount);
+          }
         }
       })
       .catch(() => {});
+    refresh2FAStatus();
+    if (window.location.pathname.endsWith("/security")) {
+      setTimeout(() => document.getElementById("sicurezza-2fa")?.scrollIntoView({ behavior: "smooth" }), 300);
+    }
   }, []);
 
   const authMethods = user.authMethods || {
@@ -759,6 +755,72 @@ const Profile = () => {
               </div>
             </div>
 
+            <div className="card flex-col gap-4" id="sicurezza-2fa">
+              <h3
+                className="text-lg font-bold mb-4 flex-center"
+                style={{ justifyContent: "flex-start", gap: "0.75rem" }}
+              >
+                <ShieldCheck size={20} style={{ color: "#00e5ff" }} /> Sicurezza / Autenticazione a due fattori (2FA)
+              </h3>
+              <p className="text-muted" style={{ fontSize: "0.75rem", lineHeight: 1.5 }}>
+                Stato:{" "}
+                <strong style={{ color: is2FAEnabled ? "#4ade80" : "#f87171" }}>
+                  {is2FAEnabled ? "Attiva" : "Non attiva"}
+                </strong>
+                {is2FAEnabled && backupCodesCount != null
+                  ? ` · Codici backup rimasti: ${backupCodesCount}`
+                  : ""}
+              </p>
+              <p className="text-muted" style={{ fontSize: "0.75rem", lineHeight: 1.5 }}>
+                Con la 2FA attiva, a ogni accesso — email, telefono,
+                Google, GitHub, Discord o Telegram — ti viene chiesto
+                anche il codice dell'app authenticator, un codice backup
+                o un codice via email.
+              </p>
+              {!is2FAEnabled ? (
+                <button onClick={setup2FA} disabled={loading} className="btn-primary">
+                  <ShieldCheck size={18} /> Attiva 2FA
+                </button>
+              ) : (
+                <div className="flex-col gap-3">
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    placeholder="Password account"
+                    value={securityPassword}
+                    onChange={(e) => setSecurityPassword(e.target.value)}
+                    className="input-field"
+                  />
+                  <input
+                    type="text"
+                    autoComplete="one-time-code"
+                    placeholder="Codice 2FA attuale o codice backup"
+                    value={securityCode}
+                    onChange={(e) => setSecurityCode(e.target.value)}
+                    className="input-field"
+                  />
+                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                    <button onClick={regenerateBackupCodes} disabled={loading} className="btn-primary" style={{ fontSize: "0.75rem" }}>
+                      Rigenera codici backup
+                    </button>
+                    <button
+                      onClick={disable2FA}
+                      disabled={loading}
+                      className="btn-secondary"
+                      style={{ borderColor: "rgba(239, 68, 68, 0.2)", color: "#f87171", fontSize: "0.75rem" }}
+                    >
+                      Disattiva 2FA
+                    </button>
+                  </div>
+                  <p className="text-muted" style={{ fontSize: "0.7rem" }}>
+                    Per rigenerare i codici o disattivare servono password
+                    e codice attuale. I nuovi codici backup si vedono una
+                    volta sola: salvali subito.
+                  </p>
+                </div>
+              )}
+            </div>
+
             <div className="card flex-col gap-4">
               <h3
                 className="text-lg font-bold mb-4 flex-center"
@@ -852,8 +914,8 @@ const Profile = () => {
                     <p
                       style={{ fontSize: "0.75rem", color: "var(--text-dim)" }}
                     >
-                      Salva questi codici di backup. Ti serviranno se perdi
-                      l'accesso all'app.
+                      Salva questi codici di backup: si vedono una volta sola.
+                      Ti serviranno se perdi l'accesso all'app.
                     </p>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -901,6 +963,22 @@ const Profile = () => {
                       style={{ width: "180px", height: "180px" }}
                     />
                   </div>
+                  {manualSecret && (
+                    <div style={{ fontSize: "0.75rem", wordBreak: "break-all" }}>
+                      <p className="text-muted" style={{ marginBottom: "0.25rem" }}>
+                        Oppure inserisci manualmente questa chiave:
+                      </p>
+                      <code>{manualSecret}</code>{" "}
+                      <button
+                        type="button"
+                        onClick={() => navigator.clipboard?.writeText(manualSecret)}
+                        style={{ background: "none", border: "none", color: "#00e5ff", cursor: "pointer" }}
+                        aria-label="Copia chiave manuale"
+                      >
+                        <Copy size={14} />
+                      </button>
+                    </div>
+                  )}
                   <input
                     type="text"
                     placeholder="Codice 6 cifre..."

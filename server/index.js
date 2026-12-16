@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const cookieParser = require('cookie-parser');
 const jwt = require('jsonwebtoken');
 const { OAuth2Client } = require('google-auth-library');
-const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, TelegramLoginToken, LoginAttempt, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles, cleanPicture, refreshEffectivePicture, applySocialPicture } = require('./db');
+const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, TelegramLoginToken, TwoFactorChallenge, LoginAttempt, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles, cleanPicture, refreshEffectivePicture, applySocialPicture } = require('./db');
 const { sendVerificationEmail, sendTicketClosedEmail, sendAdminNotification, send2FACodeEmail } = require('./email');
 const shopRoutes = require('./shopRoutes');
 const downloadRoutes = require('./downloadRoutes');
@@ -122,6 +122,70 @@ const recordLoginFailure = async (req, identifier) => {
 const clearLoginFailures = async (req, identifier) => {
     try { await LoginAttempt.deleteMany(loginAttemptHashes(req, identifier)); } catch { /* best effort */ }
 };
+
+// --- 2FA (autenticazione a due fattori) ---
+// Challenge pre-login monouso: creata solo dopo il primo fattore,
+// scadenza 5 minuti, max 5 tentativi. Nel DB solo hash SHA-256.
+const sha256Hex = (value) => crypto.createHash('sha256').update(String(value)).digest('hex');
+const BACKUP_HASH_PREFIX = 'sha256:';
+const hashBackupCode = (code) => BACKUP_HASH_PREFIX + sha256Hex(String(code).trim().toUpperCase());
+const generateBackupCodes = () => Array.from({ length: 8 }, () =>
+    crypto.randomBytes(4).toString('hex').toUpperCase());
+// Indice del codice backup se valido. Accetta hash nuovi e vecchi
+// codici in chiaro (compatibilita' account gia' attivi).
+const findBackupCodeIndex = (user, token) => {
+    const clean = String(token || '').trim().toUpperCase();
+    if (!clean) return -1;
+    const hashed = hashBackupCode(clean);
+    return (user.twoFactorBackupCodes || []).findIndex(
+        (c) => c === hashed || c === clean);
+};
+// Migra i vecchi codici backup in chiaro a hash, senza cambiare
+// i codici che l'utente ha gia' salvato.
+const migrateBackupCodes = (user) => {
+    user.twoFactorBackupCodes = (user.twoFactorBackupCodes || []).map(
+        (c) => (String(c).startsWith(BACKUP_HASH_PREFIX) ? c : hashBackupCode(c)));
+};
+// Verifica secondo fattore: TOTP, codice backup o codice email
+// legato alla challenge. Ritorna { ok, backupIndex }.
+const checkSecondFactor = (user, token, challenge = null) => {
+    const clean = String(token || '').trim();
+    const backupIndex = findBackupCodeIndex(user, clean);
+    if (backupIndex >= 0) return { ok: true, backupIndex };
+    if (/^\d{6}$/.test(clean) && user.twoFactorSecret) {
+        try {
+            if (authenticator.check(clean, user.twoFactorSecret)) return { ok: true, backupIndex: -1 };
+        } catch { /* secret non valido: continua */ }
+    }
+    if (challenge && challenge.emailCodeHash && /^\d{6}$/.test(clean)
+        && challenge.emailCodeExpires && challenge.emailCodeExpires > Date.now()
+        && sha256Hex(clean) === challenge.emailCodeHash) {
+        return { ok: true, backupIndex: -1, emailCode: true };
+    }
+    return { ok: false, backupIndex: -1 };
+};
+const TWO_FACTOR_CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const TWO_FACTOR_MAX_ATTEMPTS = 5;
+const createTwoFactorChallenge = async (user, req) => {
+    const token = crypto.randomBytes(32).toString('hex');
+    const ip = req ? String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim() : '';
+    await TwoFactorChallenge.create({
+        tokenHash: sha256Hex(token),
+        userId: user._id,
+        ipHash: ip ? sha256Hex(ip) : '',
+        expiresAt: new Date(Date.now() + TWO_FACTOR_CHALLENGE_TTL_MS),
+    });
+    return token;
+};
+const loadTwoFactorChallenge = async (tempId) => {
+    const token = String(tempId || '').trim();
+    if (!/^[a-f0-9]{64}$/i.test(token)) return null;
+    const challenge = await TwoFactorChallenge.findOne({ tokenHash: sha256Hex(token) });
+    if (!challenge || challenge.usedAt || challenge.expiresAt <= Date.now()) return null;
+    if (challenge.attempts >= TWO_FACTOR_MAX_ATTEMPTS) return null;
+    return challenge;
+};
+
 const allowedCallback = (uri) => new Set([
     'https://matty47ghigo-studios.vercel.app/callback',
     'http://localhost:5173/callback',
@@ -261,7 +325,7 @@ app.post('/api/auth/login', async (req, res) => {
         }
         await clearLoginFailures(req, identifier);
 
-        const result = await handleTwoFactorCheck(user);
+        const result = await handleTwoFactorCheck(user, req);
         if (result.requires2FA) {
             return res.json({
                 message: "2FA_REQUIRED",
@@ -278,28 +342,52 @@ app.post('/api/auth/login', async (req, res) => {
     }
 });
 
-// 2FA Login Verification
+// 2FA Login Verification: richiede la challenge monouso creata
+// dopo il primo fattore (tempId). Senza challenge valida, anche
+// con codice giusto, nessuna sessione viene creata.
 app.post('/api/auth/2fa/login-verify', async (req, res) => {
-    const { userId } = req.body; const token = String(req.body.token || '').trim();
-    if (!userId || !token) return res.status(400).json({ message: 'Inserisci il codice di sicurezza.' });
+    const token = String(req.body.token || '').trim();
+    if (!token) return res.status(400).json({ message: 'Inserisci il codice di sicurezza.' });
     try {
-        const user = await User.findById(userId);
-        if (!user) return res.status(404).json({ message: "Utente non trovato" });
-        const isBackup = (user.twoFactorBackupCodes || []).includes(token.toUpperCase());
-        const isTOTP = user.twoFactorSecret ? authenticator.check(token, user.twoFactorSecret) : false;
-        const isEmailCode = user.tempAuthCode === token && user.tempAuthCodeExpires > Date.now();
-
-        if (!isBackup && !isTOTP && !isEmailCode) {
-            return res.status(401).json({ message: "Codice di sicurezza non valido o scaduto" });
+        const challenge = await loadTwoFactorChallenge(req.body.tempId);
+        if (!challenge) {
+            return res.status(401).json({ message: 'Sessione di verifica scaduta. Rifai il login e riprova.' });
         }
-
-        if (isBackup) {
-            user.twoFactorBackupCodes = (user.twoFactorBackupCodes || []).filter(c => c !== token.toUpperCase());
+        if (req.body.userId && String(req.body.userId) !== String(challenge.userId)) {
+            return res.status(401).json({ message: 'Sessione di verifica non valida. Rifai il login.' });
         }
-
-        // Clear temp email code if used
+        const user = await User.findById(challenge.userId);
+        if (!user || !user.isTwoFactorEnabled) {
+            return res.status(401).json({ message: 'Sessione di verifica non valida. Rifai il login.' });
+        }
+        const check = checkSecondFactor(user, token, challenge);
+        if (!check.ok) {
+            challenge.attempts += 1;
+            if (challenge.attempts >= TWO_FACTOR_MAX_ATTEMPTS) challenge.usedAt = new Date();
+            await challenge.save();
+            return res.status(401).json({
+                message: challenge.usedAt
+                    ? 'Troppi tentativi. Rifai il login e riprova.'
+                    : 'Codice di sicurezza non valido o scaduto',
+            });
+        }
+        // Consuma la challenge in modo atomico (monouso vero).
+        const consumed = await TwoFactorChallenge.findOneAndUpdate(
+            { _id: challenge._id, usedAt: null },
+            { usedAt: new Date() },
+            { new: true },
+        );
+        if (!consumed) {
+            return res.status(401).json({ message: 'Sessione di verifica gia usata. Rifai il login.' });
+        }
+        if (check.backupIndex >= 0) {
+            user.twoFactorBackupCodes = (user.twoFactorBackupCodes || [])
+                .filter((_, i) => i !== check.backupIndex);
+        }
+        migrateBackupCodes(user);
         user.tempAuthCode = undefined;
         user.tempAuthCodeExpires = undefined;
+        user.lastLogin = new Date();
         await user.save();
 
         const jwtToken = generateToken(user._id, user.email);
@@ -316,20 +404,16 @@ app.post('/api/auth/logout', (req, res) => {
     res.json({ message: 'Logout effettuato con successo' });
 });
 
-// Helper function to handle 2FA check after login
-const handleTwoFactorCheck = async (user) => {
-    // Update last login
+// Helper: dopo il primo fattore, se la 2FA e' attiva crea la
+// challenge monouso e NON crea nessuna sessione. La sessione
+// nasce solo in /api/auth/2fa/login-verify col codice giusto.
+const handleTwoFactorCheck = async (user, req = null) => {
+    if (user.isTwoFactorEnabled) {
+        const tempId = await createTwoFactorChallenge(user, req);
+        return { requires2FA: true, userId: user._id, tempId };
+    }
     user.lastLogin = new Date();
     await user.save();
-
-    if (user.isTwoFactorEnabled) {
-        return {
-            requires2FA: true,
-            userId: user._id,
-            tempId: crypto.randomBytes(16).toString('hex')
-        };
-    }
-
     return { requires2FA: false, user: sanitizeUser(user) };
 };
 
@@ -679,7 +763,7 @@ app.post('/api/auth/google', async (req, res) => {
             externalId: payload.sub
         });
         if (req.body?.link) return res.json({ message: 'Account Google collegato', linked: true, user: sanitizeUser(user) });
-        const result = await handleTwoFactorCheck(user);
+        const result = await handleTwoFactorCheck(user, req);
         if (result.requires2FA) {
             return res.json({ message: "2FA_REQUIRED", userId: result.userId, tempId: result.tempId });
         }
@@ -730,7 +814,7 @@ app.post('/api/auth/github', async (req, res) => {
         const nameParts = (userRes.data.name || userRes.data.login).split(' ');
         const user = await resolveSocialUser(req, { name: nameParts[0], surname: nameParts.slice(1).join(' '), email: normalizeEmail(email), emailVerified: true, phone: userRes.data.phone || null, picture: userRes.data.avatar_url, provider: 'github', externalId: userRes.data.id.toString() });
         if (req.body?.link) return res.json({ message: 'Account GitHub collegato', linked: true, user: sanitizeUser(user) });
-        const result = await handleTwoFactorCheck(user);
+        const result = await handleTwoFactorCheck(user, req);
         if (result.requires2FA) return res.json({ message: "2FA_REQUIRED", userId: result.userId, tempId: result.tempId });
         setTokenCookie(res, generateToken(result.user._id, result.user.email));
         res.json({ message: "Accesso GitHub effettuato", user: result.user });
@@ -787,7 +871,7 @@ app.post('/api/auth/discord', async (req, res) => {
         });
         if (req.body?.link) return res.json({ message: 'Account Discord collegato', linked: true, user: sanitizeUser(user) });
 
-        const result = await handleTwoFactorCheck(user);
+        const result = await handleTwoFactorCheck(user, req);
         if (result.requires2FA) {
             return res.json({
                 message: "2FA_REQUIRED",
@@ -874,7 +958,7 @@ app.post('/api/auth/telegram', async (req, res) => {
         });
         if (req.body?.link) return res.json({ message: 'Account Telegram collegato', linked: true, user: sanitizeUser(user) });
 
-        const result = await handleTwoFactorCheck(user);
+        const result = await handleTwoFactorCheck(user, req);
         if (result.requires2FA) {
             return res.json({
                 message: "2FA_REQUIRED",
@@ -1175,7 +1259,7 @@ app.post('/api/auth/telegram/bot/poll', async (req, res) => {
         if (req.body?.link) {
             return res.json({ status: 'confirmed', message: 'Account Telegram collegato', linked: true, user: sanitizeUser(user) });
         }
-        const result = await handleTwoFactorCheck(user);
+        const result = await handleTwoFactorCheck(user, req);
         if (result.requires2FA) {
             return res.json({ status: 'confirmed', message: '2FA_REQUIRED', userId: result.userId, tempId: result.tempId });
         }
@@ -1416,7 +1500,7 @@ app.get('/api/orders', verifyToken, requirePermission('orders.view'), async (req
 
 app.get('/api/users', verifyToken, requirePermission('users.view'), async (req, res) => {
     try {
-        const users = await User.find().select('-passwordHash -twoFactorSecret -twoFactorBackupCodes -tempAuthCode -resetPasswordToken -verificationToken -phone').populate('staffRoleId', 'name permissions').sort({ lastLogin: -1 }).lean();
+        const users = await User.find().select('-passwordHash -twoFactorSecret -twoFactorPendingSecret -twoFactorPendingExpires -twoFactorBackupCodes -tempAuthCode -resetPasswordToken -verificationToken -phone').populate('staffRoleId', 'name permissions').sort({ lastLogin: -1 }).lean();
         // Ticket collegati e consegne download per ogni utente: Mattia
         // li vede nell'elenco utenti e carica il file sul cliente.
         const [tickets, deliveries] = await Promise.all([
@@ -1849,19 +1933,38 @@ app.post('/api/admin/hard-reset', verifyToken, isAdmin, async (req, res) => {
     }
 });
 
-// 2FA Setup
-app.post('/api/auth/2fa/setup', verifyToken, async (req, res) => {
-    const userId = req.userId;
+// Stato 2FA per la dashboard (Profilo -> Sicurezza / 2FA)
+app.get('/api/auth/2fa/status', verifyToken, async (req, res) => {
     try {
-        const user = await User.findById(userId);
+        const user = await User.findById(req.userId);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
-        if (!user.email) return res.status(400).json({ message: "Email utente non configurata." });
+        res.json({
+            enabled: !!user.isTwoFactorEnabled,
+            backupCodesCount: (user.twoFactorBackupCodes || []).length,
+            hasPassword: !!user.passwordHash,
+            email: user.email || null,
+        });
+    } catch (error) {
+        res.status(500).json({ message: "Errore lettura stato 2FA" });
+    }
+});
 
+// 2FA Setup: crea un secret IN ATTESA. Non tocca mai quello
+// attivo; se la 2FA e' gia' attiva il setup e' bloccato.
+app.post('/api/auth/2fa/setup', verifyToken, async (req, res) => {
+    try {
+        const user = await User.findById(req.userId);
+        if (!user) return res.status(404).json({ message: "Utente non trovato" });
+        if (user.isTwoFactorEnabled) {
+            return res.status(409).json({ message: "La 2FA e' gia' attiva su questo account. Per cambiarla, prima disattivala con password e codice." });
+        }
+        const label = user.email || user.phone || String(user._id);
         const secret = authenticator.generateSecret();
-        const otpauth = authenticator.keyuri(user.email, 'Matty47ghigo Studios', secret);
+        const otpauth = authenticator.keyuri(label, 'Matty47ghigo Studios', secret);
         const qrCode = await QRCode.toDataURL(otpauth);
 
-        user.twoFactorSecret = secret;
+        user.twoFactorPendingSecret = secret;
+        user.twoFactorPendingExpires = new Date(Date.now() + 15 * 60 * 1000);
         await user.save();
 
         res.json({ secret, qrCode });
@@ -1871,83 +1974,123 @@ app.post('/api/auth/2fa/setup', verifyToken, async (req, res) => {
     }
 });
 
-// 2FA Verify & Enable
+// 2FA Verify & Enable: conferma col codice del secret in attesa,
+// solo allora diventa attivo. Codici backup restituiti una volta
+// sola e salvati hashata.
 app.post('/api/auth/2fa/verify', verifyToken, async (req, res) => {
-    const { token } = req.body; const userId = req.userId;
     try {
-        const user = await User.findById(userId);
+        const user = await User.findById(req.userId);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
-
-        // Ensure we're using the right secret
-        if (!user.twoFactorSecret) return res.status(400).json({ message: "Nessun segreto 2FA configurato" });
-
-        // Sanitize token: remove spaces, ensure it's numeric
-        const cleanToken = String(token || '').replace(/\s/g, '');
+        if (user.isTwoFactorEnabled) {
+            return res.status(409).json({ message: "La 2FA e' gia' attiva su questo account." });
+        }
+        if (!user.twoFactorPendingSecret
+            || (user.twoFactorPendingExpires && user.twoFactorPendingExpires <= Date.now())) {
+            return res.status(400).json({ message: "Setup 2FA scaduto: ricomincia dalla dashboard." });
+        }
+        const cleanToken = String(req.body.token || '').replace(/\s/g, '');
         if (!/^\d{6}$/.test(cleanToken)) {
             return res.status(400).json({ message: "Il codice deve essere composto da 6 cifre numeriche." });
         }
-
-        // Verify using authenticator
-        // authenticator.verify uses the options.window defined globally
-        const isValid = authenticator.check(cleanToken, user.twoFactorSecret);
-
+        let isValid = false;
+        try { isValid = authenticator.check(cleanToken, user.twoFactorPendingSecret); } catch { isValid = false; }
         if (!isValid) {
             return res.status(400).json({ message: "Codice non valido. Verifica che l'ora del dispositivo sia sincronizzata con Internet." });
         }
-
+        const backupCodes = generateBackupCodes();
+        user.twoFactorSecret = user.twoFactorPendingSecret;
+        user.twoFactorPendingSecret = undefined;
+        user.twoFactorPendingExpires = undefined;
         user.isTwoFactorEnabled = true;
-        // Generate backup codes
-        const backupCodes = Array.from({ length: 5 }, () => crypto.randomBytes(4).toString('hex').toUpperCase());
-        user.twoFactorBackupCodes = backupCodes;
+        user.twoFactorBackupCodes = backupCodes.map(hashBackupCode);
         await user.save();
 
-        res.json({ message: "Two-Factor Authentication abilitata!", backupCodes });
+        res.json({ message: "Autenticazione a due fattori abilitata!", backupCodes });
     } catch (error) {
         console.error("2FA Verify Error:", error);
         res.status(500).json({ message: "Errore interno durante la verifica 2FA" });
     }
 });
 
-// 2FA Disable
-app.post('/api/auth/2fa/disable', verifyToken, async (req, res) => {
-    const { password } = req.body; const userId = req.userId;
-    if (!password || password.length < 8) return res.status(400).json({ message: 'La password deve avere almeno 8 caratteri.' });
+// Rigenera codici backup: richiede password + codice attuale.
+// I vecchi codici smettono di funzionare subito.
+app.post('/api/auth/2fa/backup-codes', verifyToken, async (req, res) => {
     try {
-        const user = await User.findById(userId);
+        const user = await User.findById(req.userId);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
-
-        if (!user.passwordHash) return res.status(400).json({ message: 'Imposta prima una password dal profilo per disattivare la 2FA.' });
-        const isMatch = await bcrypt.compare(password || '', user.passwordHash);
+        if (!user.isTwoFactorEnabled) {
+            return res.status(400).json({ message: "La 2FA non e' attiva su questo account." });
+        }
+        if (!user.passwordHash) {
+            return res.status(400).json({ message: 'Imposta prima una password dal profilo per rigenerare i codici backup.' });
+        }
+        const isMatch = await bcrypt.compare(String(req.body.password || ''), user.passwordHash);
         if (!isMatch) return res.status(401).json({ message: "Password non corretta" });
+        const check = checkSecondFactor(user, req.body.token);
+        if (!check.ok) return res.status(401).json({ message: "Codice di sicurezza non valido" });
+
+        const backupCodes = generateBackupCodes();
+        user.twoFactorBackupCodes = backupCodes.map(hashBackupCode);
+        await user.save();
+        res.json({ message: "Nuovi codici backup generati: salvali, i vecchi non funzionano piu'.", backupCodes });
+    } catch (error) {
+        res.status(500).json({ message: "Errore rigenerazione codici backup" });
+    }
+});
+
+// 2FA Disable: richiede password + codice attuale.
+app.post('/api/auth/2fa/disable', verifyToken, async (req, res) => {
+    try {
+        const user = await User.findById(req.userId);
+        if (!user) return res.status(404).json({ message: "Utente non trovato" });
+        if (!user.isTwoFactorEnabled) {
+            return res.status(400).json({ message: "La 2FA non e' attiva su questo account." });
+        }
+        if (!user.passwordHash) {
+            return res.status(400).json({ message: 'Imposta prima una password dal profilo per disattivare la 2FA.' });
+        }
+        const isMatch = await bcrypt.compare(String(req.body.password || ''), user.passwordHash);
+        if (!isMatch) return res.status(401).json({ message: "Password non corretta" });
+        const check = checkSecondFactor(user, req.body.token);
+        if (!check.ok) return res.status(401).json({ message: "Codice di sicurezza non valido" });
 
         user.isTwoFactorEnabled = false;
         user.twoFactorSecret = undefined;
+        user.twoFactorPendingSecret = undefined;
+        user.twoFactorPendingExpires = undefined;
         user.twoFactorBackupCodes = [];
         await user.save();
 
-        res.json({ message: "Two-Factor Authentication disabilitata" });
+        res.json({ message: "Autenticazione a due fattori disabilitata" });
     } catch (error) {
         res.status(500).json({ message: "Errore durante la disabilitazione" });
     }
 });
 
-// Send 2FA code via email (5 min expiry)
+// Codice 2FA via email: solo dentro una challenge valida creata
+// dopo il primo fattore. Codice hashata, scadenza 5 minuti,
+// max 3 invii per challenge.
 app.post('/api/auth/2fa/send-email-code', async (req, res) => {
-    const { userId } = req.body;
     try {
-        const user = await User.findById(userId);
-        if (!user) return res.status(404).json({ message: "Utente non trovato" });
-        if (!user.email) return res.status(400).json({ message: "Email non configurata" });
-        if (!user.isTwoFactorEnabled) return res.status(400).json({ message: 'La verifica in due passaggi non è attiva per questo account.' });
-        // Generate 6-digit code
-        const code = Math.floor(100000 + Math.random() * 900000).toString();
-
-        user.tempAuthCode = code;
-        user.tempAuthCodeExpires = Date.now() + 5 * 60 * 1000; // 5 minutes
-        await user.save();
+        const challenge = await loadTwoFactorChallenge(req.body.tempId);
+        if (!challenge) {
+            return res.status(401).json({ message: 'Sessione di verifica scaduta. Rifai il login e riprova.' });
+        }
+        const user = await User.findById(challenge.userId);
+        if (!user || !user.isTwoFactorEnabled) {
+            return res.status(401).json({ message: 'Sessione di verifica non valida. Rifai il login.' });
+        }
+        if (!user.email) return res.status(400).json({ message: "Email non configurata su questo account: usa l'app authenticator o un codice backup." });
+        if (challenge.emailCodeSends >= 3) {
+            return res.status(429).json({ message: "Troppi codici email richiesti. Aspetta e rifai il login." });
+        }
+        const code = String(crypto.randomInt(100000, 1000000));
+        challenge.emailCodeHash = sha256Hex(code);
+        challenge.emailCodeExpires = new Date(Date.now() + 5 * 60 * 1000);
+        challenge.emailCodeSends += 1;
+        await challenge.save();
 
         await send2FACodeEmail(user.email, user.name, code);
-
         res.json({ message: "Codice inviato via email. Verifica la tua casella di posta." });
     } catch (error) {
         console.error("Send 2FA Email Error:", error);

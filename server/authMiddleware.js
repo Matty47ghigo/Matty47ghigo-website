@@ -143,7 +143,10 @@ const sanitizeUser = (user, access = null) => {
         phone: !!userObj.phone,
     };
     delete userObj.passwordHash;
+    userObj.twoFactorBackupCodesCount = Array.isArray(userObj.twoFactorBackupCodes) ? userObj.twoFactorBackupCodes.length : 0;
     delete userObj.twoFactorSecret;
+    delete userObj.twoFactorPendingSecret;
+    delete userObj.twoFactorPendingExpires;
     delete userObj.twoFactorBackupCodes;
     delete userObj.tempAuthCode;
     delete userObj.tempAuthCodeExpires;

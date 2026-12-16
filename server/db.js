@@ -88,7 +88,14 @@ const UserSchema = new mongoose.Schema({
         brand: String
     }],
     twoFactorSecret: String,
+    // Secret di setup in attesa di conferma: non sostituisce mai
+    // quello attivo finche' l'utente non conferma col codice.
+    twoFactorPendingSecret: String,
+    twoFactorPendingExpires: Date,
     isTwoFactorEnabled: { type: Boolean, default: false },
+    // Codici backup salvati come hash SHA-256 (prefisso sha256:).
+    // I vecchi codici in chiaro restano accettati e vengono
+    // migrati a hash al primo login 2FA riuscito.
     twoFactorBackupCodes: [String],
     twoFactorType: { type: String, enum: ['totp', 'email', 'sms'], default: 'totp' },
     tempAuthCode: String,
@@ -385,6 +392,24 @@ const StaffRoleSchema = new mongoose.Schema({
     updatedAt: { type: Date, default: Date.now }
 });
 
+// Challenge 2FA pre-login: creata solo dopo il primo fattore
+// (password/social/Telegram), monouso, scadenza 5 minuti.
+// Nel DB sta solo l'hash SHA-256 del token di challenge e
+// dell'eventuale codice email, mai i valori in chiaro.
+const TwoFactorChallengeSchema = new mongoose.Schema({
+    tokenHash: { type: String, required: true, unique: true, index: true },
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    attempts: { type: Number, default: 0 },
+    emailCodeHash: { type: String, default: null },
+    emailCodeExpires: Date,
+    emailCodeSends: { type: Number, default: 0 },
+    ipHash: { type: String, default: '', index: true },
+    expiresAt: { type: Date, required: true },
+    usedAt: Date,
+    createdAt: { type: Date, default: Date.now }
+});
+TwoFactorChallengeSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 3600 });
+
 // Login Telegram tramite bot: token monouso generato dal sito,
 // confermato quando l'utente preme Avvia sul bot (/start login_<token>).
 // Nel DB sta solo l'hash SHA-256 del token, mai il token in chiaro.
@@ -425,6 +450,7 @@ const Delivery = mongoose.model('Delivery', DeliverySchema);
 const DeliveryChunk = mongoose.model('DeliveryChunk', DeliveryChunkSchema);
 const StaffRole = mongoose.model('StaffRole', StaffRoleSchema);
 const TelegramLoginToken = mongoose.model('TelegramLoginToken', TelegramLoginTokenSchema);
+const TwoFactorChallenge = mongoose.model('TwoFactorChallenge', TwoFactorChallengeSchema);
 const MaintenanceAttempt = mongoose.model('MaintenanceAttempt', MaintenanceAttemptSchema);
 const LoginAttempt = mongoose.model('LoginAttempt', LoginAttemptSchema);
 
@@ -646,6 +672,7 @@ module.exports = {
     DeliveryChunk,
     StaffRole,
     TelegramLoginToken,
+    TwoFactorChallenge,
     MaintenanceAttempt,
     LoginAttempt,
     PERMISSIONS,
