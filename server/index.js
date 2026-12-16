@@ -6,7 +6,7 @@ const axios = require('axios');
 const crypto = require('crypto');
 const cookieParser = require('cookie-parser');
 const { OAuth2Client } = require('google-auth-library');
-const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles } = require('./db');
+const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, TelegramLoginToken, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles } = require('./db');
 const { sendVerificationEmail, sendTicketClosedEmail, sendAdminNotification, send2FACodeEmail } = require('./email');
 const shopRoutes = require('./shopRoutes');
 const downloadRoutes = require('./downloadRoutes');
@@ -65,7 +65,7 @@ app.use('/api/newsletter', newsletterRoutes);
 
 // --- Middleware ---
 app.use(async (req, res, next) => {
-    if (req.path.startsWith('/api')) {
+    if (req.path.startsWith('/api') && !req.path.startsWith('/api/auth/telegram/bot/')) {
         const isLogged = req.headers.authorization || req.headers['x-user-id']; // Simple heuristic
         await incrementVisitors(!!isLogged);
     }
@@ -608,6 +608,223 @@ app.post('/api/auth/telegram', async (req, res) => {
     } catch (error) {
         console.error("Telegram Auth Error:", error.message);
         res.status(500).json({ message: `Errore Telegram: ${error.message}` });
+    }
+});
+
+// --- Login Telegram tramite bot (alternativa al widget) ---
+// Il widget oauth.telegram.org manda un messaggio di conferma che a
+// volte non arriva. Qui il sito genera un token monouso, l'utente apre
+// il bot con link profondo t.me/<bot>?start=login_<token> e preme
+// Avvia: il webhook del bot conferma il token, il sito in polling
+// completa il login con lo stesso upsert/2FA/cookie del widget.
+const TELEGRAM_LOGIN_TTL_MS = 10 * 60 * 1000;
+let telegramBotInfoCache = null; // { username, webhookReady, checkedAt }
+
+const telegramApi = async (method, payload = {}) => {
+    const res = await axios.post(
+        `https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/${method}`,
+        payload,
+        { timeout: 8000 },
+    );
+    return res.data;
+};
+
+// Secret del webhook derivato dal token del bot: deterministico,
+// niente da salvare in env/DB, mai esposto al client.
+const telegramWebhookSecret = () => crypto
+    .createHmac('sha256', process.env.TELEGRAM_BOT_TOKEN || '')
+    .update('telegram-login-webhook')
+    .digest('hex');
+
+const telegramWebhookUrl = () => {
+    const base = (process.env.APP_URL || 'https://matty47ghigo-studios.vercel.app').replace(/\/$/, '');
+    return `${base}/api/auth/telegram/bot/webhook`;
+};
+
+// Username del bot da getMe (o env) + webhook: se il bot ha gia' un
+// webhook verso un altro URL NON lo tocchiamo (potrebbe servire ad
+// altro) e segnaliamo il conflitto; se non ne ha, lo impostiamo noi.
+const ensureTelegramBot = async () => {
+    if (!process.env.TELEGRAM_BOT_TOKEN) {
+        const err = new Error('Configurazione Telegram mancante');
+        err.status = 500;
+        throw err;
+    }
+    if (telegramBotInfoCache && Date.now() - telegramBotInfoCache.checkedAt < 5 * 60 * 1000) {
+        return telegramBotInfoCache;
+    }
+    let username = (process.env.TELEGRAM_BOT_USERNAME || '').replace(/^@/, '');
+    if (!username) {
+        const me = await telegramApi('getMe');
+        username = me?.result?.username || '';
+    }
+    if (!username) {
+        const err = new Error('Bot Telegram non configurato correttamente');
+        err.status = 500;
+        throw err;
+    }
+    const info = await telegramApi('getWebhookInfo');
+    const currentUrl = info?.result?.url || '';
+    const ourUrl = telegramWebhookUrl();
+    if (currentUrl && currentUrl !== ourUrl) {
+        const err = new Error('Il bot Telegram ha gia\' un webhook attivo verso un altro servizio: login via bot non attivato per non rompere quel servizio.');
+        err.status = 409;
+        err.code = 'TELEGRAM_WEBHOOK_CONFLICT';
+        throw err;
+    }
+    if (currentUrl !== ourUrl) {
+        await telegramApi('setWebhook', {
+            url: ourUrl,
+            secret_token: telegramWebhookSecret(),
+            allowed_updates: ['message'],
+            drop_pending_updates: false,
+        });
+    }
+    telegramBotInfoCache = { username, webhookReady: true, checkedAt: Date.now() };
+    return telegramBotInfoCache;
+};
+
+const hashLoginToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+
+// 1) Il sito chiede un token e il link profondo al bot.
+app.post('/api/auth/telegram/bot/start', async (req, res) => {
+    try {
+        const { username } = await ensureTelegramBot();
+        // Rate limit ragionevole: max 5 token al minuto per IP.
+        const ip = String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim();
+        const ipHash = crypto.createHash('sha256').update(ip).digest('hex');
+        const recent = await TelegramLoginToken.countDocuments({
+            ipHash,
+            createdAt: { $gt: new Date(Date.now() - 60 * 1000) },
+        });
+        if (recent >= 5) {
+            return res.status(429).json({ message: 'Troppi tentativi di accesso Telegram. Aspetta un minuto e riprova.' });
+        }
+        const token = crypto.randomBytes(32).toString('base64url');
+        const expiresAt = new Date(Date.now() + TELEGRAM_LOGIN_TTL_MS);
+        await TelegramLoginToken.create({
+            tokenHash: hashLoginToken(token),
+            ipHash,
+            status: 'pending',
+            expiresAt,
+        });
+        res.json({
+            token,
+            botUsername: username,
+            deepLink: `https://t.me/${username}?start=login_${token}`,
+            expiresAt,
+        });
+    } catch (error) {
+        console.error('Telegram bot login start error:', error.code || error.message);
+        res.status(error.status || 500).json({ message: error.status ? error.message : 'Accesso Telegram non disponibile. Riprova.' });
+    }
+});
+
+// 2) Webhook del bot: /start login_<token> conferma il token.
+app.post('/api/auth/telegram/bot/webhook', async (req, res) => {
+    const secret = String(req.headers['x-telegram-bot-api-secret-token'] || '');
+    const expected = telegramWebhookSecret();
+    const a = Buffer.from(secret);
+    const b = Buffer.from(expected);
+    if (!process.env.TELEGRAM_BOT_TOKEN || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        return res.status(401).json({ message: 'Webhook non autorizzato' });
+    }
+    try {
+        const message = req.body?.message;
+        const text = String(message?.text || '').trim();
+        const from = message?.from;
+        const chatId = message?.chat?.id;
+        if (!from?.id || !chatId) return res.json({ ok: true });
+
+        const reply = async (replyText) => {
+            try { await telegramApi('sendMessage', { chat_id: chatId, text: replyText }); } catch { /* best effort */ }
+        };
+
+        const match = text.match(/^\/start(?:@\w+)?\s+login_([A-Za-z0-9_-]+)$/);
+        if (!match) {
+            if (/^\/start(?:@\w+)?$/.test(text)) {
+                await reply('Ciao! Per accedere a Matty47ghigo Studios premi il pulsante Telegram sulla pagina di login del sito, poi torna qui e premi Avvia.');
+            }
+            return res.json({ ok: true });
+        }
+
+        const record = await TelegramLoginToken.findOneAndUpdate(
+            {
+                tokenHash: hashLoginToken(match[1]),
+                status: 'pending',
+                expiresAt: { $gt: new Date() },
+            },
+            {
+                $set: {
+                    status: 'confirmed',
+                    telegramId: String(from.id),
+                    telegramUsername: from.username || '',
+                    telegramFirstName: from.first_name || '',
+                    telegramLastName: from.last_name || '',
+                    confirmedAt: new Date(),
+                },
+            },
+            { new: true },
+        );
+        if (!record) {
+            await reply('Questo link di accesso e\' scaduto o gia\' usato. Torna sul sito e premi di nuovo il pulsante Telegram.');
+            return res.json({ ok: true });
+        }
+        await reply('Accesso confermato ✅ Torna sul sito Matty47ghigo Studios: entrerai automaticamente in dashboard.');
+        return res.json({ ok: true });
+    } catch (error) {
+        console.error('Telegram bot webhook error:', error.message);
+        // 200 comunque: Telegram ritenterebbe a vuoto per errori nostri.
+        return res.json({ ok: true });
+    }
+});
+
+// 3) Polling del sito: quando confermato, completa il login (monouso).
+app.post('/api/auth/telegram/bot/poll', async (req, res) => {
+    const token = String(req.body?.token || '');
+    if (!token || token.length > 100) {
+        return res.status(400).json({ message: 'Token di accesso Telegram non valido.' });
+    }
+    try {
+        const record = await TelegramLoginToken.findOne({ tokenHash: hashLoginToken(token) });
+        if (!record) return res.status(404).json({ message: 'Token di accesso Telegram non trovato. Riprova dal pulsante Telegram.' });
+        if (record.status === 'used') return res.status(410).json({ message: 'Token di accesso Telegram gia\' usato. Riprova dal pulsante Telegram.' });
+        if (record.expiresAt <= new Date()) {
+            if (record.status !== 'expired') {
+                record.status = 'expired';
+                await record.save();
+            }
+            return res.status(410).json({ message: 'Accesso Telegram scaduto. Premi di nuovo il pulsante Telegram.' });
+        }
+        if (record.status === 'pending') return res.json({ status: 'pending' });
+
+        // Confermato: consumo atomico, cosi' il token vale una volta sola.
+        const consumed = await TelegramLoginToken.findOneAndUpdate(
+            { _id: record._id, status: 'confirmed' },
+            { $set: { status: 'used', usedAt: new Date() } },
+            { new: true },
+        );
+        if (!consumed) return res.status(410).json({ message: 'Token di accesso Telegram gia\' usato. Riprova dal pulsante Telegram.' });
+
+        const telegramEmail = `telegram_${consumed.telegramId}@telegram.user`;
+        const displayName = consumed.telegramFirstName || consumed.telegramUsername || 'Telegram';
+        const user = await upsertSocialUser({
+            name: displayName,
+            surname: consumed.telegramLastName || '',
+            email: telegramEmail,
+            picture: `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=0088cc&color=fff`,
+            provider: 'telegram',
+            externalId: consumed.telegramId,
+        });
+        const result = await handleTwoFactorCheck(user);
+        if (result.requires2FA) {
+            return res.json({ status: 'confirmed', message: '2FA_REQUIRED', userId: result.userId, tempId: result.tempId });
+        }
+        setTokenCookie(res, generateToken(result.user._id, result.user.email));
+        return res.json({ status: 'confirmed', message: 'Telegram login successful', user: result.user });
+    } catch (error) {
+        console.error('Telegram bot login poll error:', error.message);
+        return res.status(500).json({ message: 'Accesso Telegram non riuscito. Riprova.' });
     }
 });
 

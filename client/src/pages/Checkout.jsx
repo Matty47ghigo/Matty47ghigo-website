@@ -22,7 +22,8 @@ import axios from "axios";
 import { useCart } from "../context/CartContext";
 import EmailSpamNotice from "../components/EmailSpamNotice";
 import { PayPalScriptProvider, PayPalButtons } from "@paypal/react-paypal-js";
-import { startGoogleLogin, startGitHubLogin, startDiscordLogin, openTelegramLogin, parseTelegramAuthMessage } from "../utils/googleAuth";
+import { startGoogleLogin, startGitHubLogin, startDiscordLogin, parseTelegramAuthMessage } from "../utils/googleAuth";
+import TelegramBotLogin from "../components/TelegramBotLogin";
 
 const Checkout = () => {
   const navigate = useNavigate();
@@ -192,6 +193,19 @@ const Checkout = () => {
     } catch (error) {
       setError(error.response?.data?.message || "Accesso Telegram non riuscito.");
     }
+  };
+
+  // Login Telegram tramite bot: stessa risposta del widget.
+  const handleTelegramBotResult = (data) => {
+    localStorage.setItem("auth_provider", "telegram");
+    if (data.message === "2FA_REQUIRED") {
+      localStorage.setItem("tempUserId", data.userId);
+      localStorage.setItem("tempId", data.tempId);
+      navigate("/login");
+      return;
+    }
+    localStorage.setItem("user", JSON.stringify(data.user));
+    setStep("billing");
   };
 
   // Listen for Telegram OAuth postMessage
@@ -645,6 +659,12 @@ const Checkout = () => {
                           <MessageSquare size={18} />
                           Continua con Discord
                         </button>
+                        <TelegramBotLogin
+                          onResult={handleTelegramBotResult}
+                          onError={setError}
+                          label="Continua con Telegram"
+                          fullWidth
+                        />
                       </div>
 
                       <div

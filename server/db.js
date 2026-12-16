@@ -334,6 +334,26 @@ const StaffRoleSchema = new mongoose.Schema({
     updatedAt: { type: Date, default: Date.now }
 });
 
+// Login Telegram tramite bot: token monouso generato dal sito,
+// confermato quando l'utente preme Avvia sul bot (/start login_<token>).
+// Nel DB sta solo l'hash SHA-256 del token, mai il token in chiaro.
+const TelegramLoginTokenSchema = new mongoose.Schema({
+    tokenHash: { type: String, required: true, unique: true, index: true },
+    status: { type: String, enum: ['pending', 'confirmed', 'used', 'expired'], default: 'pending', index: true },
+    // Hash dell'IP che ha chiesto il token (rate limit, niente IP in chiaro).
+    ipHash: { type: String, default: '', index: true },
+    telegramId: { type: String, default: null },
+    telegramUsername: { type: String, default: '' },
+    telegramFirstName: { type: String, default: '' },
+    telegramLastName: { type: String, default: '' },
+    expiresAt: { type: Date, required: true },
+    confirmedAt: Date,
+    usedAt: Date,
+    createdAt: { type: Date, default: Date.now }
+});
+// Pulizia automatica dei token vecchi (un'ora dopo la scadenza).
+TelegramLoginTokenSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 3600 });
+
 // --- Models ---
 
 const User = mongoose.model('User', UserSchema);
@@ -349,6 +369,7 @@ const DiscountRedemption = mongoose.model('DiscountRedemption', DiscountRedempti
 const Delivery = mongoose.model('Delivery', DeliverySchema);
 const DeliveryChunk = mongoose.model('DeliveryChunk', DeliveryChunkSchema);
 const StaffRole = mongoose.model('StaffRole', StaffRoleSchema);
+const TelegramLoginToken = mongoose.model('TelegramLoginToken', TelegramLoginTokenSchema);
 
 // --- Helpers ---
 
@@ -457,6 +478,7 @@ module.exports = {
     Delivery,
     DeliveryChunk,
     StaffRole,
+    TelegramLoginToken,
     PERMISSIONS,
     getAdminStatus,
     incrementVisitors,

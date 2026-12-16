@@ -7,12 +7,12 @@ import {
   CornerDownRight,
   Eye,
   EyeOff,
-  Send,
 } from "lucide-react";
 import axios from "axios";
 import api from "../utils/api";
 import { useNavigate, Link } from "react-router-dom";
-import { startGoogleLogin, startGitHubLogin, startDiscordLogin, openTelegramLogin, parseTelegramAuthMessage } from "../utils/googleAuth";
+import { startGoogleLogin, startGitHubLogin, startDiscordLogin, parseTelegramAuthMessage } from "../utils/googleAuth";
+import TelegramBotLogin from "../components/TelegramBotLogin";
 
 const Login = () => {
   const navigate = useNavigate();
@@ -138,6 +138,20 @@ const Login = () => {
     } finally {
       setLoading(false);
     }
+  };
+
+  // Login Telegram tramite bot: stessa risposta del widget.
+  const handleTelegramBotResult = (data) => {
+    if (data.message === "2FA_REQUIRED") {
+      setRequires2FA(true);
+      setTempUserId(data.userId);
+      setTempId(data.tempId);
+      localStorage.setItem("tempUserId", data.userId);
+      localStorage.setItem("tempId", data.tempId);
+      return;
+    }
+    localStorage.setItem("user", JSON.stringify(data.user));
+    navigate("/dashboard");
   };
 
   // Make handleTelegramLogin available globally for Telegram Widget
@@ -456,7 +470,7 @@ const Login = () => {
             </button>
           </div>
 
-          {/* Telegram Login Button */}
+          {/* Telegram Login tramite bot (widget come fallback) */}
           <div
             style={{
               display: "flex",
@@ -464,20 +478,9 @@ const Login = () => {
               marginBottom: "1rem",
             }}
           >
-            <button
-              type="button"
-              onClick={() => openTelegramLogin(setError)}
-              className="btn-social"
-              style={{
-                width: "100%",
-                maxWidth: "200px",
-                borderColor: "rgba(0, 136, 204, 0.2)",
-                background:
-                  "linear-gradient(135deg, rgba(0, 136, 204, 0.1), rgba(0, 170, 238, 0.05))",
-              }}
-            >
-              <Send size={16} style={{ color: "#0088cc" }} /> Telegram
-            </button>
+            <div style={{ width: "100%", maxWidth: "320px" }}>
+              <TelegramBotLogin onResult={handleTelegramBotResult} onError={setError} fullWidth />
+            </div>
           </div>
 
           <div style={{ display: "flex", justifyContent: "center" }}>
