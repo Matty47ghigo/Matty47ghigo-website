@@ -95,6 +95,25 @@ const NewsletterAdmin = () => {
     }
   };
 
+  const handleSaveAndSendPost = async () => {
+    if (!window.confirm("Salvare le modifiche e inviare questa newsletter a tutti gli iscritti verificati?")) return;
+    setSendingId(editingPost._id);
+    try {
+      await api.put(`/api/newsletter/posts/${editingPost._id}`, {
+        title: editingPost.title,
+        content: editingPost.content,
+      });
+      const res = await api.post(`/api/newsletter/posts/${editingPost._id}/send`);
+      setEditingPost(null);
+      fetchData();
+      showStatus("success", res.data.message);
+    } catch (err) {
+      showStatus("error", err.response?.data?.message || "Errore durante l'invio");
+    } finally {
+      setSendingId(null);
+    }
+  };
+
   const handleSendPost = async (id) => {
     if (
       !window.confirm(
@@ -687,6 +706,9 @@ const NewsletterAdmin = () => {
                   </button>
                   <button type="submit" className="btn-primary" style={{ flex: 1 }}>
                     Salva Modifiche
+                  </button>
+                  <button type="button" onClick={handleSaveAndSendPost} disabled={sendingId === editingPost._id} className="btn-primary" style={{ flex: 1 }}>
+                    {sendingId === editingPost._id ? <Loader2 size={16} className="animate-spin" /> : <><Send size={14} style={{ marginRight: "0.5rem" }} /> Salva e Invia Newsletter</>}
                   </button>
                 </div>
               </form>
