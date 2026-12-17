@@ -234,6 +234,23 @@ router.get('/posts', async (req, res) => {
     }
 });
 
+// Modifica bozza: cliccando sul post in dashboard si apre l'editor.
+// Solo bozze modificabili; i post già inviati restano invariati.
+router.put('/posts/:id', verifyToken, requirePermission('newsletter.manage'), async (req, res) => {
+    const { title, content } = req.body;
+    try {
+        const post = await NewsletterPost.findById(req.params.id);
+        if (!post) return res.status(404).json({ message: 'Post non trovato' });
+        if (post.status === 'sent') return res.status(400).json({ message: 'Questo post è già stato inviato e non è modificabile' });
+        if (title !== undefined) post.title = title;
+        if (content !== undefined) post.content = content;
+        await post.save();
+        res.json(post);
+    } catch (error) {
+        res.status(500).json({ message: 'Errore modifica post' });
+    }
+});
+
 // Invio newsletter solo agli iscritti verificati.
 router.post('/posts/:id/send', verifyToken, requirePermission('newsletter.manage'), async (req, res) => {
     try {

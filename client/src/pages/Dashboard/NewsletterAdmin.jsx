@@ -39,6 +39,7 @@ const NewsletterAdmin = () => {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("subscribers"); // subscribers, posts
   const [showCreatePost, setShowCreatePost] = useState(false);
+  const [editingPost, setEditingPost] = useState(null);
 
   const [newPost, setNewPost] = useState({ title: "", content: "" });
   const [sendingId, setSendingId] = useState(null);
@@ -76,6 +77,21 @@ const NewsletterAdmin = () => {
       showStatus("success", "Post creato con successo");
     } catch (err) {
       showStatus("error", "Errore nella creazione del post");
+    }
+  };
+
+  const handleUpdatePost = async (e) => {
+    e.preventDefault();
+    try {
+      await api.put(`/api/newsletter/posts/${editingPost._id}`, {
+        title: editingPost.title,
+        content: editingPost.content,
+      });
+      setEditingPost(null);
+      fetchData();
+      showStatus("success", "Bozza aggiornata");
+    } catch (err) {
+      showStatus("error", err.response?.data?.message || "Errore nella modifica del post");
     }
   };
 
@@ -374,11 +390,14 @@ const NewsletterAdmin = () => {
                 layout
                 key={post._id}
                 className="card"
+                onClick={() => post.status !== "sent" && setEditingPost({ ...post })}
+                title={post.status !== "sent" ? "Clicca per modificare la bozza" : undefined}
                 style={{
                   padding: "2rem",
                   display: "flex",
                   flexDirection: "column",
                   gap: "1.5rem",
+                  cursor: post.status !== "sent" ? "pointer" : "default",
                 }}
               >
                 <div
@@ -393,7 +412,7 @@ const NewsletterAdmin = () => {
                   </h3>
                   <div style={{ display: "flex", gap: "0.5rem" }}>
                     <button
-                      onClick={() => handleDeletePost(post._id)}
+                      onClick={(e) => { e.stopPropagation(); handleDeletePost(post._id); }}
                       className="btn-secondary"
                       style={{
                         padding: "0.5rem",
@@ -457,7 +476,7 @@ const NewsletterAdmin = () => {
                   </div>
                   <button
                     disabled={sendingId === post._id}
-                    onClick={() => handleSendPost(post._id)}
+                    onClick={(e) => { e.stopPropagation(); handleSendPost(post._id); }}
                     className="btn-primary"
                     style={{
                       width: "auto",
@@ -599,6 +618,75 @@ const NewsletterAdmin = () => {
                     style={{ flex: 1 }}
                   >
                     Salva Bozza
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Edit Draft Modal: click sul post bozza */}
+      <AnimatePresence>
+        {editingPost && (
+          <div
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 1000,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "1.5rem",
+              background: "rgba(0,0,0,0.8)",
+              backdropFilter: "blur(8px)",
+            }}
+            onClick={() => setEditingPost(null)}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 20, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.95 }}
+              className="card liquid-glass"
+              style={{ width: "100%", maxWidth: "700px", padding: "3rem", position: "relative" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                onClick={() => setEditingPost(null)}
+                style={{ position: "absolute", top: "1.5rem", right: "1.5rem", background: "transparent", border: "none", color: "var(--text-dim)", cursor: "pointer" }}
+              >
+                <X size={24} />
+              </button>
+              <h2 className="title" style={{ fontSize: "2rem", marginBottom: "2rem" }}>
+                Modifica <span className="text-gradient">Bozza</span>
+              </h2>
+              <form onSubmit={handleUpdatePost} className="flex-col gap-6">
+                <div className="input-group">
+                  <label className="input-label">Titolo Oggetto Email</label>
+                  <input
+                    type="text"
+                    className="input-field"
+                    value={editingPost.title}
+                    onChange={(e) => setEditingPost({ ...editingPost, title: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="input-group">
+                  <label className="input-label">Contenuto (HTML supportato)</label>
+                  <textarea
+                    className="input-field"
+                    style={{ minHeight: "300px", resize: "vertical" }}
+                    value={editingPost.content}
+                    onChange={(e) => setEditingPost({ ...editingPost, content: e.target.value })}
+                    required
+                  />
+                </div>
+                <div style={{ display: "flex", gap: "1rem", marginTop: "1rem" }}>
+                  <button type="button" onClick={() => setEditingPost(null)} className="btn-secondary" style={{ flex: 1 }}>
+                    Annulla
+                  </button>
+                  <button type="submit" className="btn-primary" style={{ flex: 1 }}>
+                    Salva Modifiche
                   </button>
                 </div>
               </form>
