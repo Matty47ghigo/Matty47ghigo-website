@@ -1,2 +1,4 @@
 User-agent: *
 Allow: /
+
+Sitemap: https://matty47ghigo-studios.it/sitemap.xml

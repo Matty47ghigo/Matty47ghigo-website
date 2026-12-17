@@ -79,14 +79,14 @@ const sendOrderConfirmation = async (order) => {
                     <div style="margin-top: 30px; padding: 20px; background-color: #f8f9fa; border-radius: 8px; border-left: 4px solid #00d2ff;">
                         <h3 style="margin: 0 0 10px; font-size: 16px; color: #333;">Prossimi Passaggi:</h3>
                         <p style="margin: 0; font-size: 14px; color: #555; line-height: 1.6;">
-                            Per iniziare a lavorare sul tuo progetto, ti chiediamo gentilmente di <strong>aprire un ticket di assistenza</strong> nella tua <a href="${process.env.APP_URL || 'https://matty47ghigo-studios.vercel.app'}/dashboard/support" style="color: #3a7bd5; text-decoration: none;">dashboard personale</a> per spiegarci i dettagli e le tue esigenze.
+                            Per iniziare a lavorare sul tuo progetto, ti chiediamo gentilmente di <strong>aprire un ticket di assistenza</strong> nella tua <a href="${process.env.APP_URL || 'https://matty47ghigo-studios.it'}/dashboard/support" style="color: #3a7bd5; text-decoration: none;">dashboard personale</a> per spiegarci i dettagli e le tue esigenze.
                         </p>
                     </div>
 
                     <div style="margin-top: 24px; padding: 16px 20px; background-color: #fffbeb; border-radius: 8px; border-left: 4px solid #f59e0b;"><p style="margin: 0; font-size: 14px; color: #92400e; line-height: 1.6;"><strong>Controlla Spam e Promozioni:</strong> le nostre email partono da un mittente Gmail/Google, non da un dominio ufficiale, quindi potrebbero finire in Spam o Promozioni. Controlla sempre anche quelle cartelle e, se trovi una nostra email lì, segna «Non è spam» così le prossime arriveranno in posta in arrivo.</p></div>
 
                     <div style="margin-top: 30px; text-align: center;">
-                        <a href="${process.env.APP_URL || 'https://matty47ghigo-studios.vercel.app'}/dashboard/orders" style="background-color: #333; color: white; padding: 12px 25px; border-radius: 50px; text-decoration: none; font-weight: bold; display: inline-block;">Visualizza Ordine</a>
+                        <a href="${process.env.APP_URL || 'https://matty47ghigo-studios.it'}/dashboard/orders" style="background-color: #333; color: white; padding: 12px 25px; border-radius: 50px; text-decoration: none; font-weight: bold; display: inline-block;">Visualizza Ordine</a>
                     </div>
                 </div>
                 
@@ -132,7 +132,7 @@ const sendNewOrderAdminNotification = async (order) => {
         || billingInfo.fullName || 'Cliente';
     const orderDate = new Date(completedAt || createdAt || Date.now());
     const orderDateLabel = orderDate.toLocaleString('it-IT', { timeZone: 'Europe/Rome', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-    const appUrl = process.env.APP_URL || 'https://matty47ghigo-studios.vercel.app';
+    const appUrl = process.env.APP_URL || 'https://matty47ghigo-studios.it';
 
     const itemsHtml = items.map(item => {
         const options = item.options && Object.keys(item.options).length > 0

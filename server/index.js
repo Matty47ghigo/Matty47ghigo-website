@@ -43,7 +43,7 @@ app.use(express.static(clientDistPath));
 
 // Restrict CORS to only allow requests from the frontend
 const corsOptions = {
-    origin: process.env.APP_URL || 'https://matty47ghigo-studios.vercel.app',
+    origin: process.env.APP_URL || 'https://matty47ghigo-studios.it',
     credentials: true,  // Allow cookies to be sent
     optionsSuccessStatus: 200
 };
@@ -189,7 +189,7 @@ const loadTwoFactorChallenge = async (tempId) => {
 };
 
 const allowedCallback = (uri) => new Set([
-    'https://matty47ghigo-studios.vercel.app/callback',
+    'https://matty47ghigo-studios.it/callback',
     'http://localhost:5173/callback',
     ...(process.env.APP_URL ? [`${process.env.APP_URL.replace(/\/$/, '')}/callback`] : []),
 ]).has(uri);
@@ -280,7 +280,7 @@ app.get('/api/auth/verify', async (req, res) => {
             <div style="font-family: sans-serif; text-align: center; padding: 50px;">
                 <h1 style="color: #00e5ff;">Account Attivato! 🚀</h1>
                 <p>Il tuo account è stato verificato con successo. Ora puoi chiudere questa pagina e accedere al sito.</p>
-                <a href="https://matty47ghigo-studios.vercel.app/login" style="display: inline-block; padding: 10px 20px; background: #00e5ff; color: #000; text-decoration: none; border-radius: 5px; font-weight: bold;">Accedi a Matty47ghigo</a>
+                <a href="https://matty47ghigo-studios.it/login" style="display: inline-block; padding: 10px 20px; background: #00e5ff; color: #000; text-decoration: none; border-radius: 5px; font-weight: bold;">Accedi a Matty47ghigo</a>
             </div>
         `);
     } catch (error) {
@@ -434,6 +434,40 @@ const findByLinkedIdentity = (provider, externalId) => (
     externalId ? User.findOne({ [`linkedAccounts.${provider}`]: String(externalId) }) : null
 );
 
+// Bug account orfano: vecchi login social potevano creare un account
+// separato senza email reale (o con email sintetica), con la sola
+// identita' social collegata. Se quell'identita' torna con email
+// verificata di un altro account, il conflitto bloccava anche il
+// login nell'account orfano: impossibile scollegarla dal Profilo.
+// In quel caso, e solo se l'orfano non ha password, ruolo admin,
+// altri provider collegati ne' dati (ordini/ticket/consegne/sconti),
+// il collegamento si sposta sull'account con email verificata e
+// l'orfano vuoto viene rimosso. Altrimenti resta il conflitto.
+const isOrphanSocialAccount = async (user, provider) => {
+    if (!user || user.passwordHash || user.isAdmin) return false;
+    const email = normalizeEmail(user.email);
+    const realEmail = email && !email.endsWith('.user') && !email.endsWith('@telegram.user');
+    if (realEmail) return false;
+    const linked = user.linkedAccounts || {};
+    const others = ['google', 'github', 'discord', 'telegram'].filter(
+        (p) => p !== provider && linked[p],
+    );
+    if (others.length) return false;
+    const [orders, tickets, deliveries, discounts] = await Promise.all([
+        Order.countDocuments({ userId: user._id }),
+        Ticket.countDocuments({ userId: user._id }),
+        Delivery.countDocuments({ userId: user._id }),
+        DiscountRedemption.countDocuments({ userId: user._id }),
+    ]);
+    return !orders && !tickets && !deliveries && !discounts;
+};
+
+const releaseOrphanIdentity = async (orphan, provider) => {
+    if (!await isOrphanSocialAccount(orphan, provider)) return false;
+    await User.deleteOne({ _id: orphan._id });
+    return true;
+};
+
 // Telefono letto da un social (Telegram condiviso col bot, altri
 // provider se lo forniscono): si salva solo se l'account non ne ha
 // gia' uno. Numero di un altro account o diverso da quello salvato:
@@ -473,7 +507,9 @@ const upsertSocialUser = async (profile) => {
         : (syntheticEmail ? await User.findOne({ email }) : null);
 
     if (byIdentity && byEmail && String(byIdentity._id) !== String(byEmail._id)) {
-        throw socialConflict(profile.provider);
+        if (!await releaseOrphanIdentity(byIdentity, profile.provider)) {
+            throw socialConflict(profile.provider);
+        }
     }
 
     // Numero letto dal social gia' salvato su un account (es.
@@ -560,7 +596,9 @@ const linkSocialToCurrentUser = async (req, profile) => {
     const externalId = profile.externalId ? String(profile.externalId) : null;
     const other = await findByLinkedIdentity(profile.provider, externalId);
     if (other && String(other._id) !== String(user._id)) {
-        throw socialConflict(profile.provider);
+        if (!await releaseOrphanIdentity(other, profile.provider)) {
+            throw socialConflict(profile.provider);
+        }
     }
     // Email verificata del provider gia' usata da un altro account:
     // conflitto, non unione silenziosa di due account con dati propri.
@@ -776,7 +814,7 @@ app.post('/api/auth/google', async (req, res) => {
         const googleError = error.response?.data?.error;
         console.error("Google Auth Error:", googleError || error.message);
         const messages = {
-            redirect_uri_mismatch: "Redirect Google non autorizzato: aggiungi https://matty47ghigo-studios.vercel.app/callback in Google Cloud Console.",
+            redirect_uri_mismatch: "Redirect Google non autorizzato: aggiungi https://matty47ghigo-studios.it/callback in Google Cloud Console.",
             invalid_grant: "Codice Google scaduto o già usato. Riprova l'accesso.",
             invalid_client: "Configurazione Google server non valida.",
         };
@@ -836,7 +874,7 @@ app.post('/api/auth/discord', async (req, res) => {
         return res.status(500).json({ message: "Configurazione Discord mancante" });
     }
 
-    const redirectUri = requestedRedirect || 'https://matty47ghigo-studios.vercel.app/callback';
+    const redirectUri = requestedRedirect || 'https://matty47ghigo-studios.it/callback';
     if (!allowedCallback(redirectUri)) return res.status(400).json({ message: 'Redirect Discord non valido.' });
 
     try {
@@ -1004,7 +1042,7 @@ const telegramWebhookSecret = () => crypto
     .digest('hex');
 
 const telegramWebhookUrl = () => {
-    const base = (process.env.APP_URL || 'https://matty47ghigo-studios.vercel.app').replace(/\/$/, '');
+    const base = (process.env.APP_URL || 'https://matty47ghigo-studios.it').replace(/\/$/, '');
     return `${base}/api/auth/telegram/bot/webhook`;
 };
 
