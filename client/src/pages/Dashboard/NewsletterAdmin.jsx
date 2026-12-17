@@ -96,7 +96,6 @@ const NewsletterAdmin = () => {
   };
 
   const handleSaveAndSendPost = async () => {
-    if (!window.confirm("Salvare le modifiche e inviare questa newsletter a tutti gli iscritti verificati?")) return;
     setSendingId(editingPost._id);
     try {
       await api.put(`/api/newsletter/posts/${editingPost._id}`, {
@@ -115,12 +114,6 @@ const NewsletterAdmin = () => {
   };
 
   const handleSendPost = async (id) => {
-    if (
-      !window.confirm(
-        "Sei sicuro di voler inviare questa newsletter a tutti gli iscritti verificati?",
-      )
-    )
-      return;
 
     setSendingId(id);
     try {
