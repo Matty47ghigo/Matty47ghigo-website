@@ -105,7 +105,7 @@ router.get('/maintenance/status', async (req, res) => {
 
 // Verifica password con rate limit: max 5 errori / 15 minuti per IP.
 router.post('/maintenance/verify', express.json(), async (req, res) => {
-    const code = String(req.body?.code || '');
+    const code = String(req.body?.code || '').trim();
     if (!code) return res.status(400).json({ message: 'Inserisci la password di manutenzione.' });
     try {
         const config = await getMaintenanceConfig(true);
@@ -115,19 +115,22 @@ router.post('/maintenance/verify', express.json(), async (req, res) => {
         }
         const ip = String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim();
         const ipHash = crypto.createHash('sha256').update(ip).digest('hex');
-        const failures = await MaintenanceAttempt.countDocuments({
-            ipHash,
-            createdAt: { $gt: new Date(Date.now() - 15 * 60 * 1000) },
-        });
+        let failures = 0;
+        try {
+            failures = await MaintenanceAttempt.countDocuments({
+                ipHash,
+                createdAt: { $gt: new Date(Date.now() - 15 * 60 * 1000) },
+            });
+        } catch (e) { console.error('MaintenanceAttempt count:', e.message); }
         if (failures >= 5) {
             return res.status(429).json({ message: 'Troppi tentativi sbagliati. Aspetta 15 minuti e riprova.' });
         }
         const ok = await bcrypt.compare(code, config.maintenance.codeHash);
         if (!ok) {
-            await MaintenanceAttempt.create({ ipHash });
+            try { await MaintenanceAttempt.create({ ipHash }); } catch (e) {}
             return res.status(401).json({ message: 'Password sbagliata.' });
         }
-        await MaintenanceAttempt.deleteMany({ ipHash });
+        try { await MaintenanceAttempt.deleteMany({ ipHash }); } catch (e) {}
         // Attivazioni vecchie senza sessionId: crealo ora, cosi' il
         // bypass resta legato a questa attivazione.
         if (!config.maintenance.sessionId) {
@@ -207,7 +210,7 @@ router.put('/admin/maintenance', verifyToken, requirePermission('maintenance.man
 // Cambiarla mentre e' attiva fa uscire tutti i browser: nuova
 // sessionId, ognuno deve rimettere la nuova password.
 router.put('/admin/maintenance/code', verifyToken, isAdmin, express.json(), async (req, res) => {
-    const code = String(req.body?.code || '');
+    const code = String(req.body?.code || '').trim();
     if (code.length < 6) {
         return res.status(400).json({ message: 'La password deve avere almeno 6 caratteri.' });
     }
