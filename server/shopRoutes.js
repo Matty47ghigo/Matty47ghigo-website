@@ -13,12 +13,12 @@ const { sendOrderConfirmation, sendNewOrderAdminNotification } = require('./serv
 const payPalService = require('./services/payPalService');
 const { parseConsultationGiftCode, isIssuableGiftCode, MAX_FREE_CONSULTATION_HOURS, isConsultationItem, validateConsultationHours } = require('./utils/consultationGifts');
 
-// Calendly: un tipo di evento "Consulenza 1 o 2 ore" con
+// Cal.com: un tipo di evento "Consulenza 1 o 2 ore" con
 // duration_options [60, 120] (il piano permette un solo tipo attivo).
-// La durata va selezionata su Calendly in base alle ore del checkout.
+// La durata va selezionata su Cal.com in base alle ore del checkout.
 const CALENDLY_LINKS = {
-    1: 'https://calendly.com/mattiaghigo60/consulenza-1-o-2-ore',
-    2: 'https://calendly.com/mattiaghigo60/consulenza-1-o-2-ore'
+    1: 'https://cal.com/matty47ghigo/consulenza-1-ora',
+    2: 'https://cal.com/matty47ghigo/consulenza-2-ore'
 };
 const normalizeReceiptEmail = (body) => {
     if (!body || typeof body !== 'object') return null;
@@ -220,7 +220,7 @@ function validateCouponRules(items, code) {
     }
 }
 
-const defaultCalendlyUrlForOrder = (order) => {
+const defaultCal.comUrlForOrder = (order) => {
     const item = (order?.items || []).find(
         (entry) => (entry.options && entry.options.ore) || /consulenza/i.test(entry.name || '')
     );
@@ -801,8 +801,8 @@ router.get('/checkout/verify-session/:sessionId', async (req, res) => {
 
         // Articoli dell'ordine: servono alla pagina di conferma per calcolare
         // le ore di consulenza acquistate (options.ore / quantity) e quindi
-        // quale pulsante Calendly mostrare (1 ora o 2 ore; l'evento
-        // Calendly unico ha duration_options 60/120).
+        // quale pulsante Cal.com mostrare (1 ora o 2 ore; l'evento
+        // Cal.com unico ha duration_options 60/120).
         res.json({
             status: session.payment_status,
             customerEmail: session.customer_details?.email,
@@ -1151,11 +1151,11 @@ router.patch('/orders/:id/status', verifyToken, requirePermission('orders.manage
     }
 });
 
-// Salva la prenotazione Calendly di un ordine (admin).
-// Il server non ha un token Calendly: la prenotazione va verificata in Calendly
+// Salva la prenotazione Cal.com di un ordine (admin).
+// Il server non ha un token Cal.com: la prenotazione va verificata in Cal.com
 // (evento + invitato + link Google Meet) e registrata qui dall'admin.
-// Il link Meet si trova nell'evento Calendly (location.join_url) e
-// nell'email di conferma Calendly; nome/email invitato da /invitees.
+// Il link Meet si trova nell'evento Cal.com (location.join_url) e
+// nell'email di conferma Cal.com; nome/email invitato da /invitees.
 router.patch('/orders/:id/booking', verifyToken, requirePermission('orders.manage'), async (req, res) => {
     try {
         const { calendlyUrl, calendlyEventUri, meetUrl, inviteeName, inviteeEmail, startTime, endTime, status, slotsBooked } = req.body || {};
@@ -1168,7 +1168,7 @@ router.patch('/orders/:id/booking', verifyToken, requirePermission('orders.manag
                 && !calendlyUrl.includes('/consulenza-1-ora')
                 && !calendlyUrl.includes('/consulenza-2-ore')
                 ? calendlyUrl
-                : defaultCalendlyUrlForOrder(existingOrder),
+                : defaultCal.comUrlForOrder(existingOrder),
             calendlyEventUri: calendlyEventUri || null,
             meetUrl: meetUrl || null,
             inviteeName: inviteeName || null,
