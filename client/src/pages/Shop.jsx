@@ -1160,7 +1160,7 @@ const Shop = () => {
                     <Link to="/privacy" style={{ color: 'var(--text-muted)', textDecoration: 'none', fontSize: '0.8rem' }}>Privacy</Link>
                     <Link to="/refund" style={{ color: 'var(--text-muted)', textDecoration: 'none', fontSize: '0.8rem' }}>Reso</Link>
                     <Link to="/terms" style={{ color: 'var(--text-muted)', textDecoration: 'none', fontSize: '0.8rem' }}>Termini</Link>
-                    <a href="https://matty47ghigo-studios.betteruptime.com" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--text-muted)', textDecoration: 'none', fontSize: '0.8rem' }}>Stato servizi</a>
+                    <a href="https://status.matty47ghigo-studios.it" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--text-muted)', textDecoration: 'none', fontSize: '0.8rem' }}>Stato servizi</a>
                 </div>
             </footer>
         </div>
