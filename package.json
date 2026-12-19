@@ -29,6 +29,7 @@
     "express-session": "^1.19.0",
     "google-auth-library": "^10.5.0",
     "googleapis": "^171.2.0",
+    "jsonwebtoken": "^9.0.3",
     "lucide-react": "^0.563.0",
     "mongodb": "^7.1.0",
     "mongoose": "^9.1.5",
