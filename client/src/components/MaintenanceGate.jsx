@@ -155,6 +155,11 @@ const MaintenanceGate = ({ children }) => {
         <p style={{ color: "#a1a1aa", fontSize: "0.95rem", lineHeight: 1.6 }}>
           {state.message || "Stiamo facendo manutenzione per migliorare il sito. Riprova tra poco."}
         </p>
+        <p style={{ marginTop: "1rem", fontSize: "0.9rem" }}>
+          <a href="https://status.matty47ghigo-studios.it" target="_blank" rel="noreferrer" style={{ color: "#38bdf8", fontWeight: 700 }}>
+            Stato servizi
+          </a>
+        </p>
 
         <form onSubmit={verify} style={{ marginTop: "2rem", display: "flex", flexDirection: "column", gap: "0.75rem" }}>
           <label style={{ fontSize: "0.8rem", color: "#a1a1aa" }}>
