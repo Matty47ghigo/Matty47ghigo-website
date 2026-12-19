@@ -209,7 +209,7 @@ const NewsletterVerify = () => {
               {gift === "gratis"
                 ? `Aggiungi ${giftHours} ${giftHours === 1 ? "ora" : "ore"} di ${
                     GIFT_PRODUCT_LABELS[giftProduct] || "consulenza"
-                  } al carrello e usa il codice: il totale diventa €0. Il codice vale solo per quella consulenza e quelle ore. Poi prenota l'appuntamento su Calendly.`
+                  } al carrello e usa il codice: il totale diventa €0. Il codice vale solo per quella consulenza e quelle ore. Poi prenota l'appuntamento su Cal.com.`
                 : "Usa il codice al checkout per €30 di sconto su qualsiasi servizio o prodotto dello store. Attenzione: lo sconto di 30€ vale solo per il sito e non per le consulenze."}
             </p>
 
