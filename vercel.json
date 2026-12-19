@@ -5,6 +5,10 @@
   "outputDirectory": "client/dist",
   "routes": [
     {
+      "src": "/api/cron/heartbeats",
+      "dest": "/api/cron/heartbeats.js"
+    },
+    {
       "src": "/api/(.*)",
       "dest": "/api/index.js"
     },
