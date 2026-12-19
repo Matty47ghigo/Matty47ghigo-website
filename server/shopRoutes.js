@@ -220,7 +220,7 @@ function validateCouponRules(items, code) {
     }
 }
 
-const defaultCal.comUrlForOrder = (order) => {
+const defaultCalcomUrlForOrder = (order) => {
     const item = (order?.items || []).find(
         (entry) => (entry.options && entry.options.ore) || /consulenza/i.test(entry.name || '')
     );
@@ -1168,7 +1168,7 @@ router.patch('/orders/:id/booking', verifyToken, requirePermission('orders.manag
                 && !calendlyUrl.includes('/consulenza-1-ora')
                 && !calendlyUrl.includes('/consulenza-2-ore')
                 ? calendlyUrl
-                : defaultCal.comUrlForOrder(existingOrder),
+                : defaultCalcomUrlForOrder(existingOrder),
             calendlyEventUri: calendlyEventUri || null,
             meetUrl: meetUrl || null,
             inviteeName: inviteeName || null,
