@@ -1862,7 +1862,7 @@ const Home = () => {
                   Termini
                 </Link>
                 <a
-                  href="https://matty47ghigo-studios.betteruptime.com"
+                  href="https://status.matty47ghigo-studios.it"
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{ color: "var(--text-dim)", textDecoration: "none" }}
