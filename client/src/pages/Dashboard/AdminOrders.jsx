@@ -25,13 +25,13 @@ import { Link } from "react-router-dom";
 import DeliveryManager from "../../components/DeliveryManager";
 import { STRIPE_DASHBOARD_URL } from "../../utils/links";
 
-// Calendly: un tipo di evento "Consulenza 1 o 2 ore" con
+// Cal.com: un tipo di evento "Consulenza 1 o 2 ore" con
 // duration_options [60, 120] (il piano permette un solo tipo attivo).
-// Il pulsante dipende dalle ore acquistate; su Calendly va selezionata
+// Il pulsante dipende dalle ore acquistate; su Cal.com va selezionata
 // la durata corrispondente al checkout: 1 ora o 2 ore.
 const CALENDLY_LINKS = {
-  1: "https://calendly.com/mattiaghigo60/consulenza-1-o-2-ore",
-  2: "https://calendly.com/mattiaghigo60/consulenza-1-o-2-ore",
+  1: "https://cal.com/matty47ghigo/consulenza-1-ora",
+  2: "https://cal.com/matty47ghigo/consulenza-2-ore",
 };
 const getConsultationBookings = (order) =>
   (order?.items || [])
@@ -181,7 +181,7 @@ const AdminOrders = () => {
   };
 
   // Consulenze: le ore acquistate sono in items[].options.ore (la quantità
-  // nel carrello è uguale alle ore, 1-2 per consulenza). Su Calendly c'è
+  // nel carrello è uguale alle ore, 1-2 per consulenza). Su Cal.com c'è
   // l'evento "Consulenza 1 o 2 ore" (duration_options 60/120): il
   // pulsante dipende dalle ore acquistate e la durata va selezionata lì.
   const getConsultationHours = (order) =>
@@ -197,11 +197,11 @@ const AdminOrders = () => {
       );
   const isConsultationOrder = (order) => getConsultationHours(order) > 0;
 
-  // Registra/aggiorna la prenotazione Calendly dell'ordine. I dati vanno
-  // verificati in Calendly: il link Google Meet è nel campo
+  // Registra/aggiorna la prenotazione Cal.com dell'ordine. I dati vanno
+  // verificati in Cal.com: il link Google Meet è nel campo
   // location.join_url dell'evento (GET /scheduled_events/{uuid}) e
   // nome/email dell'invitato da GET /scheduled_events/{uuid}/invitees.
-  // Il server non ha un token Calendly, quindi non può leggerli da solo.
+  // Il server non ha un token Cal.com, quindi non può leggerli da solo.
   const saveBooking = async () => {
     if (!selectedOrder || !bookingForm) return;
     try {
@@ -1164,7 +1164,7 @@ const AdminOrders = () => {
                   </div>
                 </div>
 
-                {/* Prenotazione Calendly (solo consulenze) */}
+                {/* Prenotazione Cal.com (solo consulenze) */}
                 {isConsultationOrder(selectedOrder) && (
                   <div style={{ marginBottom: "1.5rem" }}>
                     <h4
@@ -1177,7 +1177,7 @@ const AdminOrders = () => {
                         letterSpacing: "0.05em",
                       }}
                     >
-                      Prenotazione Calendly
+                      Prenotazione Cal.com
                     </h4>
                     <div className="card" style={{ padding: "1rem" }}>
                       <p
@@ -1192,7 +1192,7 @@ const AdminOrders = () => {
                         {getConsultationHours(selectedOrder) === 1
                           ? "ora"
                           : "ore"}
-                        : il cliente deve prenotare su Calendly selezionando
+                        : il cliente deve prenotare su Cal.com selezionando
                         la durata acquistata al checkout (1 ora o 2 ore)
                         {getConsultationBookings(selectedOrder).length > 1
                           ? ", un appuntamento per ciascuna consulenza"
@@ -1221,7 +1221,7 @@ const AdminOrders = () => {
                                 textDecoration: "none",
                               }}
                             >
-                              Link Calendly {booking.hours}{" "}
+                              Link Cal.com {booking.hours}{" "}
                               {booking.hours === 1 ? "ora" : "ore"}
                               {getConsultationBookings(selectedOrder).length >
                               1
@@ -1232,7 +1232,7 @@ const AdminOrders = () => {
                           ),
                         )}
                         <a
-                          href="https://calendly.com/app/scheduled_events"
+                          href="https://app.cal.com/bookings/upcoming"
                           target="_blank"
                           rel="noopener noreferrer"
                           style={{
@@ -1242,7 +1242,7 @@ const AdminOrders = () => {
                             textDecoration: "none",
                           }}
                         >
-                          Vedi le prenotazioni su Calendly ↗
+                          Vedi le prenotazioni su Cal.com ↗
                         </a>
                       </div>
                       {selectedOrder.booking?.meetUrl ||
@@ -1342,7 +1342,7 @@ const AdminOrders = () => {
                           }}
                         >
                           Nessuna prenotazione registrata per questo ordine.
-                          Verificala su Calendly e registrala qui sotto.
+                          Verificala su Cal.com e registrala qui sotto.
                         </p>
                       )}
                       {bookingForm && (
@@ -1355,7 +1355,7 @@ const AdminOrders = () => {
                           }}
                         >
                           <input
-                            placeholder="Link Calendly prenotazione"
+                            placeholder="Link Cal.com prenotazione"
                             value={bookingForm.calendlyUrl}
                             onChange={(e) =>
                               setBookingForm({
