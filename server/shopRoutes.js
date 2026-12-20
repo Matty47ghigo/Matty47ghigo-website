@@ -9,7 +9,7 @@ const { verifyToken, requirePermission } = require('./authMiddleware');
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || 'sk_live_placeholder');
 
 // ============ STRIPE CHECKOUT ROUTES ============
-const { sendOrderConfirmation, sendNewOrderAdminNotification } = require('./services/emailService');
+const { sendOrderConfirmation, sendInvoicePdfEmail, sendNewOrderAdminNotification } = require('./services/emailService');
 const payPalService = require('./services/payPalService');
 const { parseConsultationGiftCode, isIssuableGiftCode, MAX_FREE_CONSULTATION_HOURS, isConsultationItem, validateConsultationHours } = require('./utils/consultationGifts');
 
@@ -279,6 +279,41 @@ async function resolveCatalogItems(items) {
 }
 
 // Helper to get or create Stripe customer
+// Collega una fattura Stripe all'ordine: link hosted + PDF da allegare
+// all'email al cliente.
+const linkStripeInvoice = (order, invoice) => {
+    if (!order || !invoice) return false;
+    let changed = false;
+    const fields = {
+        invoiceId: invoice.id,
+        invoiceUrl: invoice.hosted_invoice_url,
+        invoicePdfUrl: invoice.invoice_pdf,
+        invoiceNumber: invoice.number
+    };
+    for (const [key, value] of Object.entries(fields)) {
+        if (value && order[key] !== value) { order[key] = value; changed = true; }
+    }
+    return changed;
+};
+
+// Invia il PDF della fattura via email se non e' gia' stato inviato per
+// questa fattura (conferma ordine o email separata): niente doppioni,
+// ma un rinnovo con nuovo id fattura viene inviato di nuovo.
+const ensureInvoicePdfEmailed = async (order) => {
+    if (!order || order.status !== 'completed') return false;
+    if (!order.invoiceId || !order.invoicePdfUrl) return false;
+    if (order.invoicePdfEmailedId === order.invoiceId) return false;
+    const invoiceId = order.invoiceId;
+    const result = await sendInvoicePdfEmail(order);
+    if (!result.success) {
+        console.error(`Invoice PDF email failed for order ${order.orderNumber}:`, result.error);
+        return false;
+    }
+    order.invoicePdfEmailedId = invoiceId;
+    await order.save();
+    return true;
+};
+
 // Finalizza un ordine pagato: conferma al cliente + notifica all'admin.
 // Punto unico di finalizzazione (webhook Stripe, verify-session, capture
 // PayPal, ordini gratuiti a 0 euro): si attiva solo con status 'completed',
@@ -296,8 +331,20 @@ const finalizeOrder = async (order) => {
         const result = await sendOrderConfirmation(order);
         if (result.success) {
             order.emailSent = true;
+            // PDF gia' allegato alla conferma: il webhook invoice.paid
+            // non deve rimandarlo in una seconda email.
+            if (result.invoiceAttached && order.invoiceId) {
+                order.invoicePdfEmailedId = order.invoiceId;
+            }
             changed = true;
         }
+    }
+    // Fattura arrivata dopo la conferma (o allegato fallito): PDF in
+    // email separata. Gli ordini importati da Stripe non vengono
+    // disturbati da finalizeOrder; i loro rinnovi passano dal webhook.
+    if (order.emailSent && !order.importedFromStripe) {
+        try { await ensureInvoicePdfEmailed(order); }
+        catch (e) { console.error('Invoice PDF email error:', e); }
     }
     if (!order.adminEmailSent) {
         console.log(`Sending new-order admin notification for order ${order.orderNumber}`);
@@ -818,6 +865,23 @@ router.get('/checkout/verify-session/:sessionId', async (req, res) => {
             }, { new: true });
 
             if (order && order.status === 'completed') {
+                // Collega la fattura Stripe (link + PDF) prima della
+                // conferma, cosi' il PDF finisce allegato all'email.
+                try {
+                    let invoiceId = session.invoice || null;
+                    if (!invoiceId && session.subscription) {
+                        const subId = typeof session.subscription === 'string'
+                            ? session.subscription : session.subscription.id;
+                        const sub = await stripe.subscriptions.retrieve(subId);
+                        invoiceId = sub.latest_invoice || null;
+                    }
+                    if (invoiceId) {
+                        const invoice = await stripe.invoices.retrieve(invoiceId);
+                        if (linkStripeInvoice(order, invoice)) await order.save();
+                    }
+                } catch (invoiceError) {
+                    console.error(`Invoice link failed for order ${order.orderNumber}:`, invoiceError.message);
+                }
                 // Send confirmation email if not already sent
                 console.log(`Finalizing order ${order.orderNumber} via success page verification`);
                 await finalizeOrder(order);
@@ -889,10 +953,7 @@ router.post('/webhook/stripe', async (req, res) => {
                         }
                         if (invoiceId) {
                             const invoice = await stripe.invoices.retrieve(invoiceId);
-                            if (invoice.hosted_invoice_url) {
-                                order.invoiceUrl = invoice.hosted_invoice_url;
-                                await order.save();
-                            }
+                            if (linkStripeInvoice(order, invoice)) await order.save();
                         }
                     } catch (invoiceError) {
                         console.error(`Invoice link failed for order ${order.orderNumber}:`, invoiceError.message);
@@ -937,7 +998,7 @@ router.post('/webhook/stripe', async (req, res) => {
         case 'invoice.payment_succeeded': {
             const invoice = event.data.object;
             console.log('Invoice paid:', invoice.id);
-            if (invoice.hosted_invoice_url) {
+            {
                 const linkedOrder = await Order.findOne({
                     $or: [
                         ...(invoice.metadata?.orderId ? [{ _id: invoice.metadata.orderId }] : []),
@@ -945,9 +1006,16 @@ router.post('/webhook/stripe', async (req, res) => {
                         ...(invoice.subscription ? [{ paymentId: invoice.subscription }] : [])
                     ]
                 }).catch(() => null);
-                if (linkedOrder && linkedOrder.invoiceUrl !== invoice.hosted_invoice_url) {
-                    linkedOrder.invoiceUrl = invoice.hosted_invoice_url;
-                    await linkedOrder.save();
+                if (linkedOrder) {
+                    if (linkStripeInvoice(linkedOrder, invoice)) await linkedOrder.save();
+                    // Se la conferma e' gia' partita senza PDF (o e' un
+                    // rinnovo), il PDF parte ora in email separata. Se
+                    // l'ordine non e' ancora completato, lo alleghera'
+                    // finalizeOrder alla conferma.
+                    if (linkedOrder.emailSent) {
+                        try { await ensureInvoicePdfEmailed(linkedOrder); }
+                        catch (e) { console.error('Invoice PDF email error:', e); }
+                    }
                 }
             }
             break;

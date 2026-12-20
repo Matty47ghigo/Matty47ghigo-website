@@ -24,6 +24,39 @@ const getConsultationBookings = (items = []) => items
         return bookings;
     });
 
+// Scarica il PDF della fattura Stripe da allegare all'email al cliente.
+// Solo URL Stripe, dimensione limitata e controllo magic bytes %PDF:
+// se qualcosa non va restituisce null e l'email parte comunque con il link.
+const downloadInvoicePdfAttachment = async (order) => {
+    if (!order || !order.invoicePdfUrl) return null;
+    const url = new URL(order.invoicePdfUrl);
+    if (url.protocol !== 'https:' || !(url.hostname === 'stripe.com' || url.hostname.endsWith('.stripe.com'))) {
+        throw new Error(`URL PDF fattura non Stripe: ${url.hostname}`);
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+        const response = await fetch(url, { redirect: 'follow', signal: controller.signal });
+        if (!response.ok) throw new Error(`Download PDF fattura HTTP ${response.status}`);
+        const buffer = Buffer.from(await response.arrayBuffer());
+        if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
+            throw new Error(`PDF fattura dimensione non valida: ${buffer.length} byte`);
+        }
+        if (buffer.subarray(0, 4).toString('latin1') !== '%PDF') {
+            throw new Error('Il file scaricato non e\' un PDF');
+        }
+        const label = String(order.invoiceNumber || order.orderNumber || 'ordine')
+            .replace(/[^A-Za-z0-9._-]+/g, '-');
+        return {
+            filename: `fattura-${label}.pdf`,
+            content: buffer,
+            contentType: 'application/pdf'
+        };
+    } finally {
+        clearTimeout(timeout);
+    }
+};
+
 const transporter = nodemailer.createTransport({
     service: 'gmail',
     auth: {
@@ -38,6 +71,14 @@ const transporter = nodemailer.createTransport({
  */
 const sendOrderConfirmation = async (order) => {
     const { items, total, billingInfo, orderNumber } = order;
+
+    // Fattura Stripe in PDF allegata direttamente a questa email.
+    let invoiceAttachment = null;
+    try {
+        invoiceAttachment = await downloadInvoicePdfAttachment(order);
+    } catch (error) {
+        console.error(`Invoice PDF attachment failed for order ${orderNumber}:`, error.message);
+    }
 
     const itemsHtml = items.map(item => `
         <div style="padding: 10px 0; border-bottom: 1px solid #eee;">
@@ -78,7 +119,7 @@ const sendOrderConfirmation = async (order) => {
 
                     <div style="margin-top: 30px; padding: 20px; background-color: #f0fdf4; border-radius: 8px; border-left: 4px solid #22c55e;">
                         <h3 style="margin: 0 0 10px; font-size: 16px; color: #333;">Fattura</h3>
-                        <p style="margin: 0; font-size: 14px; color: #555; line-height: 1.6;">La fattura Stripe del tuo acquisto ti viene inviata via email all'indirizzo usato al checkout${order.invoiceUrl ? ` e puoi scaricarla anche da qui: <a href="${order.invoiceUrl}" style="color: #16a34a; font-weight: bold; text-decoration: none;">Apri la fattura</a>` : ''}.</p>
+                        <p style="margin: 0; font-size: 14px; color: #555; line-height: 1.6;">${invoiceAttachment ? 'La fattura Stripe del tuo acquisto è <strong>allegata a questa email in PDF</strong>' : 'La fattura Stripe del tuo acquisto ti viene inviata via email in PDF all\'indirizzo usato al checkout'}${order.invoiceUrl ? ` e puoi aprirla anche da qui: <a href="${order.invoiceUrl}" style="color: #16a34a; font-weight: bold; text-decoration: none;">Apri la fattura</a>` : ''}.</p>
                     </div>
 
                     <div style="margin-top: 30px; padding: 20px; background-color: #f8f9fa; border-radius: 8px; border-left: 4px solid #00d2ff;">
@@ -99,13 +140,14 @@ const sendOrderConfirmation = async (order) => {
                     &copy; ${new Date().getFullYear()} Matty47ghigo Studios. Tutti i diritti riservati.
                 </div>
             </div>
-        `
+        `,
+        ...(invoiceAttachment ? { attachments: [invoiceAttachment] } : {})
     };
 
     try {
         await transporter.sendMail(mailOptions);
-        console.log(`Confirmation email sent for order ${orderNumber}`);
-        return { success: true };
+        console.log(`Confirmation email sent for order ${orderNumber}${invoiceAttachment ? ' with invoice PDF attached' : ''}`);
+        return { success: true, invoiceAttached: Boolean(invoiceAttachment) };
     } catch (error) {
         console.error('Email sending failed:', error);
         return { success: false, error: error.message };
@@ -219,5 +261,60 @@ const sendNewOrderAdminNotification = async (order) => {
     }
 };
 
-module.exports = { sendOrderConfirmation,
+/**
+ * Invia al cliente la fattura Stripe in PDF come allegato email.
+ * Usata quando la fattura diventa disponibile dopo la conferma ordine
+ * (webhook invoice.paid) e per i rinnovi degli abbonamenti.
+ * @param {Object} order - The order document from MongoDB.
+ */
+const sendInvoicePdfEmail = async (order) => {
+    const billingInfo = order.billingInfo || {};
+    const to = order.receiptEmail || billingInfo.receiptEmail || billingInfo.email;
+    if (!to) return { success: false, error: 'Email cliente mancante' };
+    let invoiceAttachment;
+    try {
+        invoiceAttachment = await downloadInvoicePdfAttachment(order);
+    } catch (error) {
+        console.error(`Invoice PDF download failed for order ${order.orderNumber}:`, error.message);
+        return { success: false, error: error.message };
+    }
+    if (!invoiceAttachment) return { success: false, error: 'PDF fattura non disponibile' };
+
+    const invoiceLabel = order.invoiceNumber ? ` ${order.invoiceNumber}` : '';
+    const mailOptions = {
+        from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
+        to,
+        subject: `Fattura${invoiceLabel} - Ordine #${order.orderNumber} - Matty47ghigo Studios`,
+        html: `
+            <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e0e0e0; border-radius: 12px; overflow: hidden; background-color: #ffffff;">
+                <div style="background: linear-gradient(135deg, #00d2ff 0%, #3a7bd5 100%); padding: 30px; text-align: center; color: white;">
+                    <h1 style="margin: 0; font-size: 24px;">La tua fattura</h1>
+                    <p style="margin: 10px 0 0; opacity: 0.9;">Ordine #${order.orderNumber} - Matty47ghigo Studios</p>
+                </div>
+                <div style="padding: 30px;">
+                    <p style="margin: 0; font-size: 14px; color: #555; line-height: 1.6;">
+                        In allegato trovi la fattura Stripe${invoiceLabel} del tuo acquisto, già in PDF.
+                        ${order.invoiceUrl ? `Puoi aprirla anche da qui: <a href="${order.invoiceUrl}" style="color: #16a34a; font-weight: bold; text-decoration: none;">Apri la fattura</a>.` : ''}
+                    </p>
+                    <p style="margin: 16px 0 0; font-size: 14px; color: #555; line-height: 1.6;">Grazie per il tuo acquisto!</p>
+                </div>
+                <div style="padding: 20px; text-align: center; color: #999; font-size: 12px; border-top: 1px solid #eee;">
+                    &copy; ${new Date().getFullYear()} Matty47ghigo Studios. Tutti i diritti riservati.
+                </div>
+            </div>
+        `,
+        attachments: [invoiceAttachment]
+    };
+
+    try {
+        await transporter.sendMail(mailOptions);
+        console.log(`Invoice PDF email sent for order ${order.orderNumber}`);
+        return { success: true, invoiceAttached: true };
+    } catch (error) {
+        console.error('Invoice PDF email sending failed:', error);
+        return { success: false, error: error.message };
+    }
+};
+
+module.exports = { sendOrderConfirmation, sendInvoicePdfEmail,
     sendNewOrderAdminNotification };

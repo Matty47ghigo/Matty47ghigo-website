@@ -200,6 +200,15 @@ const OrderSchema = new mongoose.Schema({
         slotsBooked: Number
     },
     invoiceUrl: String,
+    // Fattura Stripe collegata all'ordine: PDF da allegare all'email
+    // al cliente (conferma ordine o email separata se arriva dopo).
+    invoiceId: String,
+    invoicePdfUrl: String,
+    invoiceNumber: String,
+    // Id dell'ultima fattura il cui PDF e' gia' stato inviato via email
+    // al cliente: evita doppioni tra conferma e webhook invoice.paid,
+    // ma un rinnovo (nuovo id) viene inviato di nuovo.
+    invoicePdfEmailedId: String,
     notes: String,
     expiresAt: Date,
     completedAt: Date,
