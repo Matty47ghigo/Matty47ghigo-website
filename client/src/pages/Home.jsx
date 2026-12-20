@@ -35,6 +35,23 @@ import profileAbout from "../assets/profile-about.webp";
 const Home = () => {
   const [showAccessMenu, setShowAccessMenu] = React.useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = React.useState(false);
+  // Utente loggato (stesso storage usato da Shop/Dashboard): serve al
+  // menu hamburger per mostrare "Vai alla Dashboard" invece di "Accedi".
+  const [currentUser, setCurrentUser] = React.useState(() => {
+    try { return JSON.parse(localStorage.getItem("user") || "null"); }
+    catch { return null; }
+  });
+  React.useEffect(() => {
+    if (!isMobileMenuOpen) return;
+    try { setCurrentUser(JSON.parse(localStorage.getItem("user") || "null")); }
+    catch { setCurrentUser(null); }
+  }, [isMobileMenuOpen]);
+  const isLoggedIn = !!(currentUser && (currentUser.email || currentUser.name || currentUser.id || currentUser._id));
+  const handleMobileLogout = () => {
+    localStorage.removeItem("user");
+    setCurrentUser(null);
+    setIsMobileMenuOpen(false);
+  };
   const [newsletterEmail, setNewsletterEmail] = React.useState("");
   const [newsletterLoading, setNewsletterLoading] = React.useState(false);
   const [newsletterStatus, setNewsletterStatus] = React.useState({
@@ -609,10 +626,11 @@ const Home = () => {
               top: 0,
               right: 0,
               width: "100%",
-              height: "100vh",
+              height: "100dvh",
+              overflowY: "auto",
               background: "#0d0e1b",
               zIndex: 200,
-              padding: "2rem",
+              padding: "1.1rem 1.5rem 1.5rem",
               display: "flex",
               flexDirection: "column",
             }}
@@ -621,7 +639,7 @@ const Home = () => {
               style={{
                 display: "flex",
                 justifyContent: "flex-end",
-                marginBottom: "3rem",
+                marginBottom: "0.9rem",
               }}
             >
               <button
@@ -633,7 +651,7 @@ const Home = () => {
                   cursor: "pointer",
                 }}
               >
-                <X size={32} />
+                <X size={26} />
               </button>
             </div>
 
@@ -641,8 +659,8 @@ const Home = () => {
               style={{
                 display: "flex",
                 flexDirection: "column",
-                gap: "2rem",
-                fontSize: "1.5rem",
+                gap: "0.85rem",
+                fontSize: "1.15rem",
                 fontWeight: 700,
               }}
             >
@@ -693,61 +711,75 @@ const Home = () => {
                 style={{
                   height: "1px",
                   background: "var(--border-subtle)",
-                  margin: "1rem 0",
+                  margin: "0.35rem 0",
                 }}
               />
 
-              <button
-                onClick={() => {
-                  setShowAccessMenu(!showAccessMenu);
-                  // If we toggle access menu here, it might be better to just show the login buttons directly on mobile
-                }}
-                style={{
-                  background: "transparent",
-                  border: "none",
-                  color: "var(--text-dim)",
-                  textAlign: "left",
-                  fontSize: "1rem",
-                  fontWeight: 600,
-                  textTransform: "uppercase",
-                  letterSpacing: "0.1em",
-                }}
-              >
-                Accesso Platform
-              </button>
-
-              <button
+              {isLoggedIn ? (
+                <>
+                  {(currentUser.name || currentUser.email) && (
+                    <div style={{ fontSize: "0.8rem", color: "var(--text-dim)", fontWeight: 600 }}>
+                      {currentUser.name || currentUser.email}
+                    </div>
+                  )}
+                  <Link
+                    to="/dashboard"
+                    onClick={() => setIsMobileMenuOpen(false)}
+                    className="btn-primary"
+                    style={{ textAlign: "center", padding: "0.75rem 1rem", fontSize: "1rem", textDecoration: "none" }}
+                  >
+                    Vai alla Dashboard
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={handleMobileLogout}
+                    className="btn-secondary"
+                    style={{ padding: "0.6rem 1rem", fontSize: "0.9rem" }}
+                  >
+                    Esci
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Link
+                    to="/login"
+                    onClick={() => setIsMobileMenuOpen(false)}
+                    className="btn-primary"
+                    style={{ textAlign: "center", padding: "0.75rem 1rem", fontSize: "1rem", textDecoration: "none" }}
+                  >
+                    Accedi
+                  </Link>
+                  <button
                     type="button"
                     onClick={() => googleLogin()}
                     className="btn-social"
-                    style={{ width: "100%", justifyContent: "center" }}
+                    style={{ width: "100%", justifyContent: "center", padding: "0.65rem 1rem", fontSize: "0.9rem" }}
                   >
                     <Chrome size={16} /> Continua con Google
                   </button>
-
-              <button
-                onClick={handleGitHubLogin}
-                className="btn-social"
-                style={{ padding: "1rem" }}
-              >
-                <Github size={20} /> Authenticate with GitHub
-              </button>
-
-              <button
-                className="btn-social"
-                onClick={handleDiscordLogin}
-                style={{ padding: "1rem" }}
-              >
-                <MessageSquare size={20} /> Access with Discord
-              </button>
-
-              <Link
-                to="/login"
-                className="btn-secondary"
-                style={{ marginTop: "1rem", textAlign: "center" }}
-              >
-                Area Amministratore
-              </Link>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.6rem" }}>
+                    <button
+                      type="button"
+                      onClick={handleGitHubLogin}
+                      className="btn-social"
+                      style={{ justifyContent: "center", padding: "0.6rem 0.5rem", fontSize: "0.85rem" }}
+                    >
+                      <Github size={16} /> GitHub
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDiscordLogin}
+                      className="btn-social"
+                      style={{ justifyContent: "center", padding: "0.6rem 0.5rem", fontSize: "0.85rem" }}
+                    >
+                      <MessageSquare size={16} /> Discord
+                    </button>
+                  </div>
+                  <div style={{ fontSize: "0.75rem", color: "var(--text-dim)", fontWeight: 600, textAlign: "center" }}>
+                    Email, telefono e Telegram nella pagina Accedi
+                  </div>
+                </>
+              )}
             </div>
           </motion.div>
         )}
