@@ -2578,8 +2578,9 @@ app.post('/api/auth/2fa/methods', verifyToken, async (req, res) => {
                 return res.status(401).json({ message: 'Sessione di verifica non valida.' });
             }
             const check = await checkAnySecondFactor(user, req.body.token, challenge);
-            if (!check.ok) return res.status(401).json({ message: "Codice di sicurezza attuale non valido" });
-            if (challenge) { challenge.usedAt = new Date(); await challenge.save(); }
+            if (!check.ok) return res.status(401).json({ message: req.body.tempId && !challenge
+                ? "Codice email/SMS scaduto o gia' usato: richiedine uno nuovo con Invia codice, oppure usa l'app autenticazione."
+                : "Codice di sicurezza attuale non valido: controlla password e codice app/email/SMS e riprova." });
             // Singoli metodi scollegabili/riabilitabili dall'utente.
             // Mai zero metodi con 2FA accesa: per spegnere tutto
             // serve disable esplicito. Scollegare un metodo non
@@ -2611,6 +2612,7 @@ app.post('/api/auth/2fa/methods', verifyToken, async (req, res) => {
             user.twoFactorMethods = requested;
             user.isTwoFactorEnabled = true;
             await user.save();
+            if (challenge) { challenge.usedAt = new Date(); await challenge.save(); }
             return res.json({
                 message: 'Metodi 2FA aggiornati: al login scegli tra quelli attivi.',
                 methods: effectiveTwoFactorMethods(user),
@@ -2764,11 +2766,13 @@ app.post('/api/auth/2fa/backup-codes', verifyToken, async (req, res) => {
             return res.status(401).json({ message: 'Sessione di verifica non valida.' });
         }
         const check = await checkAnySecondFactor(user, req.body.token, challenge);
-        if (!check.ok) return res.status(401).json({ message: "Codice di sicurezza non valido" });
-        if (challenge) { challenge.usedAt = new Date(); await challenge.save(); }
+        if (!check.ok) return res.status(401).json({ message: req.body.tempId && !challenge
+            ? "Codice email/SMS scaduto o gia' usato: richiedine uno nuovo con Invia codice, oppure usa l'app autenticazione."
+            : "Codice di sicurezza non valido: usa il codice attuale dell'app, il codice email appena ricevuto, SMS o un codice backup." });
         const backupCodes = generateBackupCodes();
         user.twoFactorBackupCodes = backupCodes.map(hashBackupCode);
         await user.save();
+        if (challenge) { challenge.usedAt = new Date(); await challenge.save(); }
         res.json({ message: "Nuovi codici backup generati: salvali, i vecchi non funzionano piu'.", backupCodes });
     } catch (error) {
         res.status(500).json({ message: "Errore rigenerazione codici backup" });
@@ -2790,8 +2794,9 @@ app.post('/api/auth/2fa/disable', verifyToken, async (req, res) => {
             return res.status(401).json({ message: 'Sessione di verifica non valida.' });
         }
         const check = await checkAnySecondFactor(user, req.body.token, challenge);
-        if (!check.ok) return res.status(401).json({ message: "Codice di sicurezza non valido" });
-        if (challenge) { challenge.usedAt = new Date(); await challenge.save(); }
+        if (!check.ok) return res.status(401).json({ message: req.body.tempId && !challenge
+            ? "Codice email/SMS scaduto o gia' usato: richiedine uno nuovo con Invia codice, oppure usa l'app autenticazione."
+            : "Codice di sicurezza non valido: usa il codice attuale dell'app, il codice email appena ricevuto, SMS o un codice backup." });
         user.isTwoFactorEnabled = false;
         user.twoFactorMethods = [];
         user.twoFactorSecret = undefined;
@@ -2799,6 +2804,7 @@ app.post('/api/auth/2fa/disable', verifyToken, async (req, res) => {
         user.twoFactorPendingExpires = undefined;
         user.twoFactorBackupCodes = [];
         await user.save();
+        if (challenge) { challenge.usedAt = new Date(); await challenge.save(); }
         res.json({ message: "Autenticazione a due fattori disabilitata" });
     } catch (error) {
         res.status(500).json({ message: "Errore durante la disabilitazione" });

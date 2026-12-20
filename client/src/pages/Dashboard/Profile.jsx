@@ -41,6 +41,9 @@ const Profile = () => {
   const [securityCode, setSecurityCode] = useState("");
   const [twoFactorStatus, setTwoFactorStatus] = useState(null);
   const [securityTempId, setSecurityTempId] = useState("");
+  const [securityMessage, setSecurityMessage] = useState(null);
+  const [pendingSecurityAction, setPendingSecurityAction] = useState(null);
+  const showSecurity = (text, ok = false) => setSecurityMessage({ text, ok });
   const [emailDraft, setEmailDraft] = useState("");
   const [emailVerification, setEmailVerification] = useState({ token: "", verified: false });
 
@@ -199,12 +202,10 @@ const Profile = () => {
     }
   };
 
-  const disable2FA = async () => {
-    if (!securityCode.trim()) {
-      alert("Inserisci il codice 2FA attuale per disattivare.");
-      return;
-    }
-    if (!confirm("Disattivare l'autenticazione a due fattori?")) return;
+  const disable2FA = async (confirmed = false) => {
+    if (!securityCode.trim()) { showSecurity("Inserisci il codice 2FA attuale per disattivare."); return; }
+    if (!confirmed) { setPendingSecurityAction({ kind: "disable" }); showSecurity("Conferma qui sotto per disattivare la 2FA."); return; }
+    setPendingSecurityAction(null);
     setLoading(true);
     try {
       const res = await api.post("/api/auth/2fa/disable", {
@@ -219,20 +220,29 @@ const Profile = () => {
       const updatedUser = { ...user, isTwoFactorEnabled: false };
       localStorage.setItem("user", JSON.stringify(updatedUser));
       setUser(updatedUser);
-      alert(res.data.message);
+      showSecurity(res.data.message, true);
     } catch (err) {
-      alert(err.response?.data?.message || "Password o codice errati");
+      showSecurity(err.response?.data?.message || "Password o codice errati");
     } finally {
       setLoading(false);
     }
   };
 
-  const regenerateBackupCodes = async () => {
+  const regenerateBackupCodes = async (confirmed = false) => {
+    if (twoFactorStatus?.hasPassword && !securityPassword) {
+      showSecurity("Inserisci prima la password account qui sopra.");
+      document.getElementById("security-password")?.focus(); return;
+    }
     if (!securityCode.trim()) {
-      alert("Inserisci il codice 2FA attuale per rigenerare i codici backup.");
+      showSecurity("Inserisci il codice 2FA attuale: app autenticazione, codice email appena ricevuto, SMS o un codice backup.");
+      document.getElementById("security-code")?.focus(); return;
+    }
+    if (!confirmed) {
+      setPendingSecurityAction({ kind: "backup" });
+      showSecurity("Premi Conferma qui sotto: genero nuovi codici backup e i vecchi smettono di funzionare.");
       return;
     }
-    if (!confirm("Rigenerare i codici backup? I vecchi smetteranno di funzionare subito.")) return;
+    setPendingSecurityAction(null);
     setLoading(true);
     try {
       const res = await api.post("/api/auth/2fa/backup-codes", {
@@ -243,9 +253,11 @@ const Profile = () => {
       setBackupCodesCount((res.data.backupCodes || []).length);
       setSecurityPassword("");
       setSecurityCode("");
+      setSecurityTempId("");
       setShow2FAModal(true);
+      showSecurity("Nuovi codici backup generati: salvali ora, si vedono una volta sola.", true);
     } catch (err) {
-      alert(err.response?.data?.message || "Password o codice errati");
+      showSecurity(err.response?.data?.message || "Password o codice errati: controlla e riprova.");
     } finally {
       setLoading(false);
     }
@@ -255,9 +267,10 @@ const Profile = () => {
     try {
       const res = await api.post("/api/auth/2fa/send-method-code", { method });
       setSecurityTempId(res.data.tempId || "");
-      alert(res.data.message);
+      showSecurity(`${res.data.message} Inseriscilo nel campo codice qui sopra entro 5 minuti, poi premi l'azione che vuoi fare.`, true);
+      document.getElementById("security-code")?.focus();
     } catch (err) {
-      alert(err.response?.data?.message || "Invio codice non riuscito");
+      showSecurity(err.response?.data?.message || "Invio codice non riuscito");
     }
   };
 
@@ -271,25 +284,31 @@ const Profile = () => {
     if (!active && method === "totp") { setup2FA(); return; }
     const next = active ? methods.filter((m) => m !== method) : [...methods, method];
     if (is2FAEnabled && !next.length) {
-      alert("Lascia almeno un metodo attivo, oppure spegni la 2FA con il pulsante dedicato.");
+      showSecurity("Lascia almeno un metodo attivo, oppure spegni la 2FA con il pulsante dedicato.");
       return;
     }
     if (!active && method !== "totp" && !status?.available?.[method]) {
-      alert(method === "sms"
+      showSecurity(method === "sms"
         ? "Per aggiungere SMS collega e verifica prima il numero nella sezione Telefono qui sopra, poi riprova."
         : "Per aggiungere email serve un indirizzo email verificato.");
       return;
     }
     if (is2FAEnabled && ((status?.hasPassword && !securityPassword) || !securityCode.trim())) {
-      alert("Prima inserisci password account e codice 2FA attuale nei campi sotto i metodi, poi premi di nuovo Aggiungi.");
+      showSecurity("Prima inserisci password account e codice 2FA attuale nei campi sotto i metodi, poi premi di nuovo Aggiungi.");
       const field = document.getElementById(status?.hasPassword && !securityPassword ? "security-password" : "security-code");
       field?.scrollIntoView({ behavior: "smooth", block: "center" });
       setTimeout(() => field?.focus(), 350);
       return;
     }
-    if (!confirm(active
-      ? "Scollegare questo metodo dalla 2FA? Email/numero restano collegati all'account."
-      : "Aggiungere questo metodo alla 2FA?")) return;
+    if (pendingSecurityAction?.kind !== "toggle" || pendingSecurityAction?.method !== method) {
+      setPendingSecurityAction({ kind: "toggle", method });
+      showSecurity(active
+        ? "Premi Conferma qui sotto per scollegare questo metodo dalla 2FA. Email/numero restano collegati all'account."
+        : "Premi Conferma qui sotto per aggiungere questo metodo alla 2FA.");
+      document.getElementById("security-confirm")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    setPendingSecurityAction(null);
     setLoading(true);
     try {
       const res = await api.post("/api/auth/2fa/methods", {
@@ -306,9 +325,9 @@ const Profile = () => {
       setSecurityCode("");
       setSecurityTempId("");
       await refresh2FAStatus();
-      alert(res.data.message);
+      showSecurity(res.data.message, true);
     } catch (err) {
-      alert(err.response?.data?.message || "Modifica metodi 2FA non riuscita");
+      showSecurity(err.response?.data?.message || "Modifica metodi 2FA non riuscita");
     } finally { setLoading(false); }
   };
 
@@ -978,12 +997,33 @@ const Profile = () => {
                       </button>
                     )}
                   </div>
+                  {securityMessage && (
+                    <p role="alert" style={{ fontSize: "0.8rem", lineHeight: 1.5, color: securityMessage.ok ? "#4ade80" : "#f87171" }}>
+                      {securityMessage.text}
+                    </p>
+                  )}
+                  {pendingSecurityAction && (
+                    <div id="security-confirm" style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                      <button type="button" disabled={loading} className="btn-primary" style={{ fontSize: "0.8rem" }}
+                        onClick={() => {
+                          if (pendingSecurityAction.kind === "backup") regenerateBackupCodes(true);
+                          else if (pendingSecurityAction.kind === "disable") disable2FA(true);
+                          else toggleTwoFactorMethod(pendingSecurityAction.method);
+                        }}>
+                        Conferma
+                      </button>
+                      <button type="button" disabled={loading} className="btn-secondary" style={{ fontSize: "0.8rem" }}
+                        onClick={() => { setPendingSecurityAction(null); setSecurityMessage(null); }}>
+                        Annulla
+                      </button>
+                    </div>
+                  )}
                   <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-                    <button onClick={regenerateBackupCodes} disabled={loading} className="btn-primary" style={{ fontSize: "0.75rem" }}>
+                    <button onClick={() => regenerateBackupCodes()} disabled={loading} className="btn-primary" style={{ fontSize: "0.75rem" }}>
                       Rigenera codici backup
                     </button>
                     <button
-                      onClick={disable2FA}
+                      onClick={() => disable2FA()}
                       disabled={loading}
                       className="btn-secondary"
                       style={{ borderColor: "rgba(239, 68, 68, 0.2)", color: "#f87171", fontSize: "0.75rem" }}
@@ -1113,6 +1153,23 @@ const Profile = () => {
                         {code}
                       </div>
                     ))}
+                  </div>
+                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", justifyContent: "center" }}>
+                    <button type="button" className="btn-secondary"
+                      onClick={() => navigator.clipboard?.writeText(backupCodes.join("\n"))}>
+                      Copia codici
+                    </button>
+                    <button type="button" className="btn-secondary"
+                      onClick={() => {
+                        const blob = new Blob([backupCodes.join("\n")], { type: "text/plain" });
+                        const a = document.createElement("a");
+                        a.href = URL.createObjectURL(blob);
+                        a.download = "codici-backup-2fa.txt";
+                        a.click();
+                        URL.revokeObjectURL(a.href);
+                      }}>
+                      Scarica codici
+                    </button>
                   </div>
                   <button
                     onClick={() => setShow2FAModal(false)}
