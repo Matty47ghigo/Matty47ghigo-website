@@ -426,6 +426,7 @@ const QuoteRequestSchema = new mongoose.Schema({
     threadCode: { type: String, unique: true, sparse: true, index: true },
     outboundMessageIds: [{ type: String }],
     inboundMessageIds: [{ type: String }],
+    inboundDedupeKeys: [{ type: String }],
     unreadClientMessages: { type: Number, default: 0 },
     lastClientReplyAt: Date,
     messages: [{
@@ -434,6 +435,7 @@ const QuoteRequestSchema = new mongoose.Schema({
         authorName: { type: String, default: '' },
         content: { type: String, required: true, maxlength: 8000 },
         emailMessageId: { type: String, default: '' },
+        dedupeKey: { type: String, default: '' },
         date: { type: Date, default: Date.now }
     }],
     // Notifica email immediata a business.matty47ghigo@gmail.com.

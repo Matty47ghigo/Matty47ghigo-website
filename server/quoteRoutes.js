@@ -26,6 +26,7 @@ const serializeQuote = (quote) => {
     delete obj.notificationEmailError;
     delete obj.outboundMessageIds;
     delete obj.inboundMessageIds;
+    delete obj.inboundDedupeKeys;
     return obj;
 };
 

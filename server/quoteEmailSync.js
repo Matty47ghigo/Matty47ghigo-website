@@ -5,11 +5,25 @@
 // via IMAP Gmail con la stessa app password gia' usata per SMTP
 // (EMAIL_USER/EMAIL_PASSWORD su Vercel, mai esposta) e agganciamo
 // ogni risposta al suo preventivo per codice univoco o threading
-// Message-ID/In-Reply-To/References. Dedupe per Message-ID.
+// Message-ID/In-Reply-To/References.
+//
+// Deduplica robusta e idempotente anche tra istanze serverless
+// concorrenti: l'import e' un unico findOneAndUpdate atomico che
+// riesce solo se Message-ID normalizzato e hash
+// mittente+data+testo pulito non sono gia' presenti su quel
+// preventivo. Le citazioni storiche vengono rimosse prima.
 const { ImapFlow } = require('imapflow');
 const { simpleParser } = require('mailparser');
 const { QuoteRequest } = require('./db');
 const { sendQuoteClientReplyNotificationEmail } = require('./email');
+const {
+    normalizeMessageId,
+    messageIdVariants,
+    stripQuotedHistory,
+    buildDedupeKeys,
+    cleanQuoteMessages,
+    buildAtomicImport,
+} = require('./quoteEmailUtils');
 
 const BUSINESS_EMAIL = 'business.matty47ghigo@gmail.com';
 const SYNC_THROTTLE_MS = 60 * 1000;
@@ -21,30 +35,66 @@ const extractThreadCode = (text) => {
     return match ? match[0].toUpperCase() : null;
 };
 
-const stripQuotedHistory = (text) => {
-    const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
-    const kept = [];
-    for (const line of lines) {
-        const trimmed = line.trim();
-        if (
-            /^On .+ wrote:$/.test(trimmed) ||
-            /^Il giorno .+ ha scritto:$/.test(trimmed) ||
-            /^Il .+ <.+> ha scritto:$/.test(trimmed) ||
-            /^-{2,}\s*(Original Message|Messaggio originale)/i.test(trimmed) ||
-            /^_{10,}$/.test(trimmed)
-        ) break;
-        if (trimmed.startsWith('>')) continue;
-        kept.push(line);
-    }
-    return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 8000);
-};
-
 const addressText = (value) => {
     if (!value) return '';
     if (typeof value === 'string') return value;
     if (Array.isArray(value)) return value.map(addressText).join(' ');
     return [value.text, ...(value.value || []).map((v) => v.address || '')].filter(Boolean).join(' ');
 };
+
+// Pulizia una tantum/idempotente dei doppioni gia' importati e
+// delle citazioni rimaste nei messaggi cliente via email. Non
+// tocca descrizione iniziale, messaggi staff o messaggi unici.
+async function cleanupExistingQuoteMessages() {
+    let removed = 0;
+    const quotes = await QuoteRequest.find({
+        'messages.emailMessageId': { $exists: true, $ne: '' },
+    }).limit(500);
+
+    for (const quote of quotes) {
+        const cleaned = cleanQuoteMessages(quote.messages, quote._id);
+        const inboundMessageIds = [...new Set(
+            (quote.inboundMessageIds || []).map(normalizeMessageId).filter(Boolean)
+        )];
+        const inboundDedupeKeys = new Set(quote.inboundDedupeKeys || []);
+        for (const message of cleaned.messages) {
+            if (message.sender !== 'client' || !message.emailMessageId) continue;
+            buildDedupeKeys({
+                quoteId: quote._id,
+                authorName: message.authorName,
+                date: message.date,
+                content: message.content,
+                messageId: message.emailMessageId,
+            }).forEach((key) => inboundDedupeKeys.add(key));
+            if (!inboundMessageIds.includes(message.emailMessageId)) {
+                inboundMessageIds.push(message.emailMessageId);
+            }
+        }
+        const nextKeys = [...inboundDedupeKeys];
+        const idsChanged = JSON.stringify(inboundMessageIds) !== JSON.stringify(quote.inboundMessageIds || []);
+        const keysChanged = JSON.stringify(nextKeys) !== JSON.stringify(quote.inboundDedupeKeys || []);
+        if (!cleaned.changed && !idsChanged && !keysChanged) continue;
+
+        // Update condizionato alla versione letta: se un'altra
+        // istanza ha gia' pulito/importato, non sovrascriviamo.
+        const updated = await QuoteRequest.findOneAndUpdate(
+            { _id: quote._id, __v: quote.__v },
+            {
+                $set: {
+                    messages: cleaned.messages,
+                    inboundMessageIds,
+                    inboundDedupeKeys: nextKeys,
+                    unreadClientMessages: Math.max(0, (quote.unreadClientMessages || 0) - cleaned.removed),
+                    updatedAt: new Date(),
+                },
+                $inc: { __v: 1 },
+            },
+            { new: true }
+        );
+        if (updated) removed += cleaned.removed;
+    }
+    return removed;
+}
 
 async function syncQuoteEmails({ force = false } = {}) {
     const now = Date.now();
@@ -55,9 +105,13 @@ async function syncQuoteEmails({ force = false } = {}) {
 
     syncInFlight = (async () => {
         lastSyncAt = Date.now();
+        const cleanedDuplicates = await cleanupExistingQuoteMessages().catch((error) => {
+            console.error('Quote cleanup error:', error.message);
+            return 0;
+        });
         const user = process.env.EMAIL_USER || BUSINESS_EMAIL;
         const pass = (process.env.EMAIL_PASSWORD || process.env.EMAIL_PASS || '').replace(/\s+/g, '');
-        if (!pass) return { skipped: true, imported: 0, error: 'EMAIL_PASSWORD mancante' };
+        if (!pass) return { skipped: true, imported: 0, cleanedDuplicates, error: 'EMAIL_PASSWORD mancante' };
 
         const client = new ImapFlow({
             host: 'imap.gmail.com',
@@ -87,12 +141,7 @@ async function syncQuoteEmails({ force = false } = {}) {
                     if (from.includes(BUSINESS_EMAIL)) continue;
                     if (/nuova risposta preventivo|nuovo preventivo da/i.test(subject)) continue;
 
-                    const messageId = String(parsed.messageId || '').trim();
-                    if (messageId) {
-                        const already = await QuoteRequest.exists({ inboundMessageIds: messageId });
-                        if (already) continue;
-                    }
-
+                    const messageId = normalizeMessageId(parsed.messageId);
                     const haystack = [
                         addressText(parsed.to),
                         addressText(parsed.cc),
@@ -106,7 +155,7 @@ async function syncQuoteEmails({ force = false } = {}) {
                         const refs = [
                             parsed.inReplyTo,
                             ...(Array.isArray(parsed.references) ? parsed.references : [parsed.references]),
-                        ].filter(Boolean).map((r) => String(r).trim());
+                        ].filter(Boolean).flatMap(messageIdVariants);
                         if (refs.length) {
                             quote = await QuoteRequest.findOne({
                                 $or: [
@@ -126,25 +175,28 @@ async function syncQuoteEmails({ force = false } = {}) {
                     const content = stripQuotedHistory(parsed.text || '');
                     if (!content) continue;
 
-                    quote.messages.push({
-                        sender: 'client',
-                        authorName: quote.name,
+                    // Import atomico: se la stessa risposta e' gia'
+                    // stata importata (sync ripetuta o concorrente),
+                    // il filtro non matcha e non nasce alcun doppione,
+                    // ne' badge/notifica doppi.
+                    const atomic = buildAtomicImport({
+                        quote,
+                        fromEmail,
                         content,
-                        emailMessageId: messageId,
+                        messageId,
                         date: parsed.date || new Date(),
                     });
-                    if (messageId) quote.inboundMessageIds.push(messageId);
-                    quote.status = 'new';
-                    quote.unreadClientMessages = (quote.unreadClientMessages || 0) + 1;
-                    quote.lastClientReplyAt = parsed.date || new Date();
-                    quote.lastMessageAt = parsed.date || new Date();
-                    quote.updatedAt = new Date();
-                    await quote.save();
+                    const updatedQuote = await QuoteRequest.findOneAndUpdate(
+                        atomic.filter,
+                        atomic.update,
+                        { new: true }
+                    );
+                    if (!updatedQuote) continue;
                     imported += 1;
 
                     // Notifica email a Mattia (badge dashboard a parte).
                     try {
-                        await sendQuoteClientReplyNotificationEmail(quote, content);
+                        await sendQuoteClientReplyNotificationEmail(updatedQuote, atomic.content);
                     } catch (notifyError) {
                         console.error('Quote client reply notification error:', notifyError.message);
                     }
@@ -155,7 +207,7 @@ async function syncQuoteEmails({ force = false } = {}) {
         } finally {
             await client.logout().catch(() => {});
         }
-        return { skipped: false, imported };
+        return { skipped: false, imported, cleanedDuplicates };
     })();
 
     try {
@@ -168,4 +220,4 @@ async function syncQuoteEmails({ force = false } = {}) {
     }
 }
 
-module.exports = { syncQuoteEmails, extractThreadCode, stripQuotedHistory };
+module.exports = { syncQuoteEmails, extractThreadCode, stripQuotedHistory, cleanupExistingQuoteMessages };
