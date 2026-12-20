@@ -76,6 +76,11 @@ const sendOrderConfirmation = async (order) => {
 
                     ${calendlyHtml}
 
+                    <div style="margin-top: 30px; padding: 20px; background-color: #f0fdf4; border-radius: 8px; border-left: 4px solid #22c55e;">
+                        <h3 style="margin: 0 0 10px; font-size: 16px; color: #333;">Fattura</h3>
+                        <p style="margin: 0; font-size: 14px; color: #555; line-height: 1.6;">La fattura Stripe del tuo acquisto ti viene inviata via email all'indirizzo usato al checkout${order.invoiceUrl ? ` e puoi scaricarla anche da qui: <a href="${order.invoiceUrl}" style="color: #16a34a; font-weight: bold; text-decoration: none;">Apri la fattura</a>` : ''}.</p>
+                    </div>
+
                     <div style="margin-top: 30px; padding: 20px; background-color: #f8f9fa; border-radius: 8px; border-left: 4px solid #00d2ff;">
                         <h3 style="margin: 0 0 10px; font-size: 16px; color: #333;">Prossimi Passaggi:</h3>
                         <p style="margin: 0; font-size: 14px; color: #555; line-height: 1.6;">

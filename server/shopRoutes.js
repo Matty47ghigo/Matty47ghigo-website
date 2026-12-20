@@ -479,13 +479,32 @@ router.post('/checkout/create-session', async (req, res) => {
             locale: 'it',
             success_url: `${process.env.APP_URL || 'https://matty47ghigo-studios.it'}/checkout/success?session_id={CHECKOUT_SESSION_ID}&order_id=${order._id}`,
             cancel_url: `${process.env.APP_URL || 'https://matty47ghigo-studios.it'}/checkout/cancel?order_id=${order._id}`,
-            ...(stripeCustomerId ? { customer: stripeCustomerId } : { customer_email: billingInfo.email }),
+            ...(stripeCustomerId ? { customer: stripeCustomerId, customer_update: { name: 'auto', address: 'auto' } } : { customer_email: billingInfo.email, customer_creation: 'always' }),
             metadata: {
                 orderId: order._id.toString(),
                 orderNumber: orderNumber,
                 ...(prepared.code ? { couponCode: prepared.code, userId: String(authUserId), per_user_one_time: 'true' } : {})
             },
             billing_address_collection: 'required',
+            // Fattura Stripe OBBLIGATORIA per ogni acquisto (non opzionale):
+            // Stripe crea sempre la fattura pagata e ne invia il riepilogo
+            // con PDF all'email del cliente (receipt_email qui sotto).
+            invoice_creation: {
+                enabled: true,
+                invoice_data: {
+                    description: `Ordine ${orderNumber} - Matty47ghigo Studios`,
+                    metadata: { orderId: order._id.toString(), orderNumber },
+                    footer: 'Grazie per il tuo acquisto su Matty47ghigo Studios.'
+                }
+            },
+            // P.IVA facoltativa per le aziende: finisce sulla fattura.
+            tax_id_collection: { enabled: true },
+            ...(total > 0 ? {
+                payment_intent_data: {
+                    receipt_email: req.body.receiptEmail || billingInfo.receiptEmail || billingInfo.email,
+                    metadata: { orderId: order._id.toString(), orderNumber }
+                }
+            } : {}),
             // Niente allow_promotion_codes: un codice inserito direttamente
             // su Stripe bypasserebbe la regola una-tantum per utente.
             ...(prepared.promo ? {
@@ -599,7 +618,7 @@ router.post('/checkout/create-subscription', async (req, res) => {
             mode: 'subscription',
             success_url: `${process.env.APP_URL || 'https://matty47ghigo-studios.it'}/checkout/success?session_id={CHECKOUT_SESSION_ID}&order_id=${order._id}`,
             cancel_url: `${process.env.APP_URL || 'https://matty47ghigo-studios.it'}/checkout/cancel?order_id=${order._id}`,
-            ...(stripeCustomerId ? { customer: stripeCustomerId } : { customer_email: billingInfo.email }),
+            ...(stripeCustomerId ? { customer: stripeCustomerId, customer_update: { name: 'auto', address: 'auto' } } : { customer_email: billingInfo.email, customer_creation: 'always' }),
             metadata: {
                 orderId: order._id.toString(),
                 orderNumber: orderNumber,
@@ -607,6 +626,12 @@ router.post('/checkout/create-subscription', async (req, res) => {
                 ...(prepared.code ? { couponCode: prepared.code, userId: String(authUserId), per_user_one_time: 'true' } : {})
             },
             billing_address_collection: 'required',
+            // Abbonamenti: Stripe emette fattura a ogni rinnovo (obbligatoria);
+            // P.IVA facoltativa per le aziende, finisce sulla fattura.
+            tax_id_collection: { enabled: true },
+            subscription_data: {
+                metadata: { orderId: order._id.toString(), orderNumber }
+            },
             ...(prepared.promo ? {
                 discounts: [{ promotion_code: prepared.promo.id }]
             } : prepared.coupon ? {
@@ -854,6 +879,24 @@ router.post('/webhook/stripe', async (req, res) => {
 
                 if (order) {
                     console.log(`Order ${order.orderNumber} marked as completed (Event: ${event.type})`);
+                    // Collega la fattura Stripe obbligatoria all'ordine, cosi
+                    // il link finisce anche nell'email di conferma al cliente.
+                    try {
+                        let invoiceId = session.invoice || null;
+                        if (!invoiceId && session.subscription) {
+                            const sub = await stripe.subscriptions.retrieve(session.subscription);
+                            invoiceId = sub.latest_invoice || null;
+                        }
+                        if (invoiceId) {
+                            const invoice = await stripe.invoices.retrieve(invoiceId);
+                            if (invoice.hosted_invoice_url) {
+                                order.invoiceUrl = invoice.hosted_invoice_url;
+                                await order.save();
+                            }
+                        }
+                    } catch (invoiceError) {
+                        console.error(`Invoice link failed for order ${order.orderNumber}:`, invoiceError.message);
+                    }
                     await finalizeOrder(order);
                 }
             }
@@ -890,10 +933,25 @@ router.post('/webhook/stripe', async (req, res) => {
             console.log('Subscription canceled:', canceledSub.id);
             break;
 
-        case 'invoice.payment_succeeded':
+        case 'invoice.paid':
+        case 'invoice.payment_succeeded': {
             const invoice = event.data.object;
             console.log('Invoice paid:', invoice.id);
+            if (invoice.hosted_invoice_url) {
+                const linkedOrder = await Order.findOne({
+                    $or: [
+                        ...(invoice.metadata?.orderId ? [{ _id: invoice.metadata.orderId }] : []),
+                        { paymentId: invoice.id },
+                        ...(invoice.subscription ? [{ paymentId: invoice.subscription }] : [])
+                    ]
+                }).catch(() => null);
+                if (linkedOrder && linkedOrder.invoiceUrl !== invoice.hosted_invoice_url) {
+                    linkedOrder.invoiceUrl = invoice.hosted_invoice_url;
+                    await linkedOrder.save();
+                }
+            }
             break;
+        }
 
         case 'invoice.payment_failed':
             const failedInvoice = event.data.object;
