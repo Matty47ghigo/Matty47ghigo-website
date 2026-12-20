@@ -155,7 +155,8 @@ const Profile = () => {
       setIs2FAEnabled(!!res.data.enabled);
       setBackupCodesCount(res.data.backupCodesCount);
       setTwoFactorStatus(res.data);
-    } catch { /* stato gia' noto dall'utente */ }
+      return res.data;
+    } catch { /* stato gia' noto dall'utente */ return null; }
   };
 
   const setup2FA = async () => {
@@ -261,7 +262,11 @@ const Profile = () => {
   };
 
   const toggleTwoFactorMethod = async (method) => {
-    const methods = twoFactorStatus?.methods || [];
+    // Stato fresco: se il numero e' stato appena collegato/verificato
+    // in questa pagina, SMS deve risultare subito disponibile.
+    const fresh = await refresh2FAStatus();
+    const status = fresh || twoFactorStatus;
+    const methods = status?.methods || [];
     const active = methods.includes(method);
     if (!active && method === "totp") { setup2FA(); return; }
     const next = active ? methods.filter((m) => m !== method) : [...methods, method];
@@ -269,8 +274,17 @@ const Profile = () => {
       alert("Lascia almeno un metodo attivo, oppure spegni la 2FA con il pulsante dedicato.");
       return;
     }
-    if (is2FAEnabled && !securityCode.trim()) {
-      alert("Inserisci password e codice 2FA attuale qui sotto per modificare i metodi.");
+    if (!active && method !== "totp" && !status?.available?.[method]) {
+      alert(method === "sms"
+        ? "Per aggiungere SMS collega e verifica prima il numero nella sezione Telefono qui sopra, poi riprova."
+        : "Per aggiungere email serve un indirizzo email verificato.");
+      return;
+    }
+    if (is2FAEnabled && ((status?.hasPassword && !securityPassword) || !securityCode.trim())) {
+      alert("Prima inserisci password account e codice 2FA attuale nei campi sotto i metodi, poi premi di nuovo Aggiungi.");
+      const field = document.getElementById(status?.hasPassword && !securityPassword ? "security-password" : "security-code");
+      field?.scrollIntoView({ behavior: "smooth", block: "center" });
+      setTimeout(() => field?.focus(), 350);
       return;
     }
     if (!confirm(active
@@ -403,8 +417,9 @@ const Profile = () => {
       setUser(updatedUser);
       setPhone(updatedUser.phone || "");
       localStorage.setItem("user", JSON.stringify(updatedUser));
+      await refresh2FAStatus();
       alert(value
-        ? "Numero salvato: ora puoi accedere anche col telefono e la stessa password."
+        ? "Numero salvato e verificato: ora puoi accedere anche col telefono. Per la 2FA via SMS vai in Sicurezza, inserisci password e codice attuale, poi premi Aggiungi accanto a SMS."
         : "Numero rimosso dall'account.");
     } catch (err) {
       alert(err.response?.data?.message || "Errore salvataggio numero");
@@ -428,6 +443,7 @@ const Profile = () => {
       setUser(data.user);
       localStorage.setItem("user", JSON.stringify(data.user));
     }
+    refresh2FAStatus();
     alert("Account Telegram collegato a questo account.");
   };
 
@@ -890,6 +906,13 @@ const Profile = () => {
                 scollegare un metodo non scollega email/numero dall'account.
                 Per riabilitare l'app serve una nuova configurazione con QR.
               </p>
+              {is2FAEnabled && (
+                <p className="text-muted" style={{ fontSize: "0.75rem", lineHeight: 1.5 }}>
+                  Per aggiungere o scollegare un metodo: prima inserisci
+                  password account e codice 2FA attuale nei campi sotto,
+                  poi premi Aggiungi o Scollega accanto al metodo.
+                </p>
+              )}
               <div className="flex-col gap-3">
                 {[
                   { id: "totp", label: "App autenticazione" },
@@ -905,7 +928,7 @@ const Profile = () => {
                         {!active && !available && method.id === "sms" ? " · collega e verifica prima il numero" : ""}
                         {!active && !available && method.id === "email" ? " · serve email verificata" : ""}
                       </span>
-                      <button type="button" disabled={loading || (!active && !available)}
+                      <button type="button" disabled={loading}
                         onClick={() => toggleTwoFactorMethod(method.id)}
                         style={{ fontSize: "0.7rem", background: "none", border: "none", color: active ? "#f87171" : "#4ade80", textDecoration: "underline", cursor: "pointer", opacity: !active && !available ? 0.5 : 1 }}>
                         {active ? "Scollega" : method.id === "totp" ? "Configura con QR" : "Aggiungi"}
@@ -925,6 +948,7 @@ const Profile = () => {
               ) : (
                 <div className="flex-col gap-3">
                   <input
+                    id="security-password"
                     type="password"
                     autoComplete="current-password"
                     placeholder="Password account"
@@ -933,7 +957,9 @@ const Profile = () => {
                     className="input-field"
                   />
                   <input
+                    id="security-code"
                     type="text"
+                    inputMode="numeric"
                     autoComplete="one-time-code"
                     placeholder="Codice 2FA attuale o codice backup"
                     value={securityCode}
