@@ -14,7 +14,13 @@ const axios = require('axios');
 const TOPSMS_BASE_URL = 'https://www.topsms.cz';
 const BRAND = 'Matty47ghigo Studios';
 
-const getApiKey = () => String(process.env.TOPSMS_API_KEY || '').trim();
+// Normalizza la env: tollera virgolette, prefisso "Bearer " e spazi/a
+// capo incollati per errore da dashboard. Formato atteso clientId:secret.
+const getApiKey = () => String(process.env.TOPSMS_API_KEY || '')
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .replace(/^Bearer\s+/i, '')
+    .replace(/\s+/g, '');
 
 // Attiva solo con chiave nel formato clientId:secret.
 const isSmsVerificationConfigured = () => {
@@ -77,7 +83,8 @@ const callTopSms = async (pathName, body, { idempotencyKey = null, httpClient = 
         // Log diagnostico sanitizzato: solo endpoint, HTTP status e
         // codice macchina provider. Mai chiave, numero, codice o body.
         const providerCode = String(data?.code || 'none').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
-        console.error(`TopSMS ${pathName} failed: http=${response.status} providerCode=${providerCode}`);
+        const keyParts = getApiKey().split(':');
+        console.error(`TopSMS ${pathName} failed: http=${response.status} providerCode=${providerCode} keyParts=${keyParts.length} clientLen=${(keyParts[0] || '').length} secretLen=${(keyParts[1] || '').length}`);
         throw mapProviderError(response.status, data);
     }
     return data;
