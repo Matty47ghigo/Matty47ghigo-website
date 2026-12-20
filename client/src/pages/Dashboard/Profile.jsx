@@ -203,8 +203,20 @@ const Profile = () => {
   };
 
   const disable2FA = async (confirmed = false) => {
-    if (!securityCode.trim()) { showSecurity("Inserisci il codice 2FA attuale per disattivare."); return; }
-    if (!confirmed) { setPendingSecurityAction({ kind: "disable" }); showSecurity("Conferma qui sotto per disattivare la 2FA."); return; }
+    if (twoFactorStatus?.hasPassword && !securityPassword) {
+      showSecurity("Inserisci prima la password account qui sopra.");
+      document.getElementById("security-password")?.focus(); return;
+    }
+    if (!securityCode.trim()) {
+      showSecurity("Inserisci il codice 2FA attuale: app autenticazione, codice email appena ricevuto, SMS o un codice backup.");
+      document.getElementById("security-code")?.focus(); return;
+    }
+    if (!confirmed) {
+      setPendingSecurityAction({ kind: "disable" });
+      showSecurity("Premi Conferma qui sotto per disattivare completamente la 2FA.");
+      document.getElementById("security-confirm")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
     setPendingSecurityAction(null);
     setLoading(true);
     try {
@@ -220,9 +232,11 @@ const Profile = () => {
       const updatedUser = { ...user, isTwoFactorEnabled: false };
       localStorage.setItem("user", JSON.stringify(updatedUser));
       setUser(updatedUser);
+      setSecurityTempId("");
+      await refresh2FAStatus();
       showSecurity(res.data.message, true);
     } catch (err) {
-      showSecurity(err.response?.data?.message || "Password o codice errati");
+      showSecurity(err.response?.data?.message || "Password o codice errati: controlla e riprova.");
     } finally {
       setLoading(false);
     }
