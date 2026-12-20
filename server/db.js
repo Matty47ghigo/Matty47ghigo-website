@@ -722,14 +722,34 @@ const applySocialPicture = (user, provider, picture) => {
     return refreshEffectivePicture(user);
 };
 
-mongoose.connect(MONGODB_URI)
-    .then(async () => {
-        console.log('Connected to MongoDB');
-        await fixAdminRoles();
-        await logAccountDuplicates();
-        await seedProducts();
-    })
-    .catch(err => console.error('MongoDB connection error:', err));
+let mongoConnectPromise = null;
+let mongoStartupDone = false;
+function ensureMongoConnection() {
+    if (mongoose.connection.readyState === 1) return Promise.resolve(mongoose.connection);
+    if (!mongoConnectPromise) {
+        mongoConnectPromise = mongoose.connect(MONGODB_URI, {
+            serverSelectionTimeoutMS: 8000,
+            connectTimeoutMS: 8000,
+            maxPoolSize: 5,
+            family: 4,
+        }).then(async () => {
+            console.log('Connected to MongoDB');
+            if (!mongoStartupDone) {
+                mongoStartupDone = true;
+                await fixAdminRoles();
+                await logAccountDuplicates();
+                await seedProducts();
+            }
+            return mongoose.connection;
+        }).catch(err => {
+            mongoConnectPromise = null;
+            console.error('MongoDB connection error:', err.message);
+            throw err;
+        });
+    }
+    return mongoConnectPromise;
+}
+ensureMongoConnection().catch(() => {});
 
 module.exports = {
     User,
@@ -759,5 +779,6 @@ module.exports = {
     cleanPicture,
     refreshEffectivePicture,
     applySocialPicture,
-    mongoose
+    mongoose,
+    ensureMongoConnection
 };

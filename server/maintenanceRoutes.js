@@ -23,7 +23,7 @@ const express = require('express');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { AdminConfig, MaintenanceAttempt } = require('./db');
+const { AdminConfig, MaintenanceAttempt, ensureMongoConnection } = require('./db');
 const { verifyToken, isAdmin, requirePermission, getAccess } = require('./authMiddleware');
 
 const router = express.Router();
@@ -35,14 +35,28 @@ const DEFAULT_MESSAGE = 'Stiamo facendo manutenzione per migliorare il sito. Rip
 let configCache = null;
 let configCacheAt = 0;
 
+const CONFIG_CACHE_MS = 30000;
 async function getMaintenanceConfig(force = false) {
-    if (!force && configCache && Date.now() - configCacheAt < 3000) return configCache;
-    let config = await AdminConfig.findOne();
-    if (!config) config = await AdminConfig.create({});
-    if (!config.maintenance) config.maintenance = { enabled: false, message: '', codeHash: '', sessionId: '' };
-    configCache = config;
-    configCacheAt = Date.now();
-    return config;
+    if (!force && configCache && Date.now() - configCacheAt < CONFIG_CACHE_MS) return configCache;
+    try {
+        await Promise.race([
+            ensureMongoConnection(),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('MongoDB connection timeout')), 9000)),
+        ]);
+        let config = await AdminConfig.findOne().maxTimeMS(5000);
+        if (!config) config = await AdminConfig.create({});
+        if (!config.maintenance) config.maintenance = { enabled: false, message: '', codeHash: '', sessionId: '' };
+        configCache = config;
+        configCacheAt = Date.now();
+        return config;
+    } catch (error) {
+        // Un errore DB NON deve inventare una manutenzione attiva:
+        // usa l'ultimo stato noto; senza cache, stato disattivato.
+        console.error('Maintenance config unavailable, using last known state:', error.message);
+        if (force) throw error;
+        if (configCache) return configCache;
+        return { maintenance: { enabled: false, message: '', codeHash: '', sessionId: '' } };
+    }
 }
 
 function newSessionId() {
@@ -97,9 +111,9 @@ router.get('/maintenance/status', async (req, res) => {
         delete state.codeSet;
         res.json(state);
     } catch (error) {
-        // Fail-closed: se non possiamo verificare, pagina intera.
+        // Mai manutenzione inventata per un errore tecnico.
         console.error('Maintenance status error:', error.message);
-        res.json({ enabled: true, message: DEFAULT_MESSAGE, canBypass: false, canManage: false });
+        res.json({ enabled: false, message: DEFAULT_MESSAGE, canBypass: false, canManage: false });
     }
 });
 
@@ -253,9 +267,9 @@ async function maintenanceMiddleware(req, res, next) {
             message: config.maintenance.message || DEFAULT_MESSAGE,
         });
     } catch (error) {
-        // Fail-closed: senza verifica manutenzione, API bloccate.
+        // Un guasto DB non riattiva la manutenzione da solo.
         console.error('Maintenance middleware error:', error.message);
-        return res.status(503).json({ maintenance: true, message: DEFAULT_MESSAGE });
+        return next();
     }
 }
 
