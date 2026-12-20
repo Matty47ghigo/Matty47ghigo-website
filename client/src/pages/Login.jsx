@@ -21,6 +21,8 @@ const Login = () => {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [requires2FA, setRequires2FA] = useState(false);
+  const [twoFactorInfo, setTwoFactorInfo] = useState({ methods: ['totp', 'email'] });
+  const [codeCountdown, setCodeCountdown] = useState(0);
   const [tempUserId, setTempUserId] = useState(
     localStorage.getItem("tempUserId") || "",
   );
@@ -34,6 +36,20 @@ const Login = () => {
       setRequires2FA(true);
     }
   }, [tempUserId, tempId]);
+
+  useEffect(() => {
+    const id = tempId || localStorage.getItem("tempId");
+    if (!requires2FA || !id) return;
+    axios.post("/api/auth/2fa/challenge-info", { tempId: id })
+      .then((res) => setTwoFactorInfo(res.data))
+      .catch(() => {});
+  }, [requires2FA, tempId]);
+
+  useEffect(() => {
+    if (codeCountdown <= 0) return undefined;
+    const t = setTimeout(() => setCodeCountdown((v) => v - 1), 1000);
+    return () => clearTimeout(t);
+  }, [codeCountdown]);
 
   const handleChange = (e) => {
     setCredentials({ ...credentials, [e.target.name]: e.target.value });
@@ -97,9 +113,25 @@ const Login = () => {
       const res = await axios.post("/api/auth/2fa/send-email-code", {
         tempId: tempId || localStorage.getItem("tempId"),
       });
+      setCodeCountdown(res.data.resendAfterSeconds || 60);
       alert(res.data.message);
     } catch (err) {
       setError(err.response?.data?.message || "Errore durante l'invio dell'email. Riprova più tardi.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const requestSmsCode = async () => {
+    setLoading(true);
+    try {
+      const res = await axios.post("/api/auth/2fa/send-sms-code", {
+        tempId: tempId || localStorage.getItem("tempId"),
+      });
+      setCodeCountdown(res.data.resendAfterSeconds || 60);
+      alert(res.data.message);
+    } catch (err) {
+      setError(err.response?.data?.message || "Errore durante l'invio SMS. Riprova più tardi.");
     } finally {
       setLoading(false);
     }
@@ -128,6 +160,11 @@ const Login = () => {
         hash: user.hash,
       });
 
+      if (res.data.completionRequired) {
+        sessionStorage.setItem("completionToken", res.data.completionToken);
+        navigate("/completa-account");
+        return;
+      }
       if (res.data.message === "2FA_REQUIRED") {
         setRequires2FA(true);
         setTempUserId(res.data.userId);
@@ -150,6 +187,11 @@ const Login = () => {
 
   // Login Telegram tramite bot: stessa risposta del widget.
   const handleTelegramBotResult = (data) => {
+    if (data.completionRequired) {
+      sessionStorage.setItem("completionToken", data.completionToken);
+      navigate("/completa-account");
+      return;
+    }
     if (data.message === "2FA_REQUIRED") {
       setRequires2FA(true);
       setTempUserId(data.userId);
@@ -281,8 +323,7 @@ const Login = () => {
                     marginBottom: "1rem",
                   }}
                 >
-                  Inserisci il codice dall'app Authenticator o un codice di
-                  backup.
+                  Scegli un metodo attivo: app autenticazione, codice email, codice SMS o codice backup.
                 </p>
                 <input
                   type="text"
@@ -313,9 +354,11 @@ const Login = () => {
                   alignItems: "center",
                 }}
               >
+                {(twoFactorInfo.methods || []).includes("email") && (
                 <button
                   type="button"
                   onClick={requestEmailCode}
+                  disabled={loading || codeCountdown > 0}
                   style={{
                     background: "none",
                     border: "none",
@@ -325,8 +368,26 @@ const Login = () => {
                     textDecoration: "underline",
                   }}
                 >
-                  Usa codice via Email
+                  {codeCountdown > 0 ? `Reinvia codice tra ${codeCountdown}s` : `Usa codice via Email${twoFactorInfo.emailMasked ? ` (${twoFactorInfo.emailMasked})` : ""}`}
                 </button>
+                )}
+                {(twoFactorInfo.methods || []).includes("sms") && (
+                <button
+                  type="button"
+                  onClick={requestSmsCode}
+                  disabled={loading || codeCountdown > 0}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    color: "var(--text-dim)",
+                    fontSize: "0.75rem",
+                    cursor: "pointer",
+                    textDecoration: "underline",
+                  }}
+                >
+                  {codeCountdown > 0 ? `Reinvia codice tra ${codeCountdown}s` : `Usa codice via SMS${twoFactorInfo.phoneMasked ? ` (${twoFactorInfo.phoneMasked})` : ""}`}
+                </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setRequires2FA(false)}

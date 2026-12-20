@@ -7,7 +7,7 @@ import api from "../utils/api";
 // numero continua come prima: onStateChange({ enabled:false }).
 // Quando e' attiva, onStateChange riporta token+numero verificato;
 // se numero/email cambiano dopo, la verifica si azzera.
-const PhoneVerification = ({ purpose, phone, email = "", onStateChange }) => {
+const PhoneVerification = ({ purpose, phone, email = "", completionToken = "", onStateChange }) => {
   const [enabled, setEnabled] = useState(null);
   const [token, setToken] = useState("");
   const [code, setCode] = useState("");
@@ -63,7 +63,7 @@ const PhoneVerification = ({ purpose, phone, email = "", onStateChange }) => {
     setError("");
     setMessage("");
     try {
-      const res = await api.post("/api/auth/phone-verification/send", { purpose, phone, email });
+      const res = await api.post("/api/auth/phone-verification/send", { purpose, phone, email, completionToken });
       setToken(res.data.phoneVerificationToken || "");
       setSentTo(binding);
       setVerifiedFor("");
@@ -87,6 +87,7 @@ const PhoneVerification = ({ purpose, phone, email = "", onStateChange }) => {
       const res = await api.post("/api/auth/phone-verification/check", {
         phoneVerificationToken: token,
         code,
+        completionToken,
       });
       setVerifiedFor(binding);
       setMessage(res.data.message || "Numero verificato.");

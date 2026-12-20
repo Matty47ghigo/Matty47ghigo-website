@@ -24,6 +24,7 @@ import api from "../../utils/api";
 import CreditCardForm from "../../components/CreditCard";
 import TelegramBotLogin from "../../components/TelegramBotLogin";
 import PhoneVerification from "../../components/PhoneVerification";
+import EmailVerification from "../../components/EmailVerification";
 
 const Profile = () => {
   const [user, setUser] = useState(
@@ -38,6 +39,10 @@ const Profile = () => {
   const [backupCodesCount, setBackupCodesCount] = useState(user.twoFactorBackupCodesCount ?? null);
   const [securityPassword, setSecurityPassword] = useState("");
   const [securityCode, setSecurityCode] = useState("");
+  const [twoFactorStatus, setTwoFactorStatus] = useState(null);
+  const [securityTempId, setSecurityTempId] = useState("");
+  const [emailDraft, setEmailDraft] = useState("");
+  const [emailVerification, setEmailVerification] = useState({ token: "", verified: false });
 
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [newSocialPassword, setNewSocialPassword] = useState("");
@@ -149,6 +154,7 @@ const Profile = () => {
       const res = await api.get("/api/auth/2fa/status");
       setIs2FAEnabled(!!res.data.enabled);
       setBackupCodesCount(res.data.backupCodesCount);
+      setTwoFactorStatus(res.data);
     } catch { /* stato gia' noto dall'utente */ }
   };
 
@@ -179,7 +185,8 @@ const Profile = () => {
     try {
       const response = await api.post("/api/auth/2fa/verify", { token: code });
       setBackupCodes(response.data.backupCodes || []);
-      setBackupCodesCount((response.data.backupCodes || []).length);
+      if ((response.data.backupCodes || []).length) setBackupCodesCount(response.data.backupCodes.length);
+      refresh2FAStatus();
       setIs2FAEnabled(true);
       const updatedUser = { ...user, isTwoFactorEnabled: true };
       localStorage.setItem("user", JSON.stringify(updatedUser));
@@ -192,8 +199,8 @@ const Profile = () => {
   };
 
   const disable2FA = async () => {
-    if (!securityPassword || !securityCode.trim()) {
-      alert("Inserisci password e codice 2FA attuale per disattivare.");
+    if (!securityCode.trim()) {
+      alert("Inserisci il codice 2FA attuale per disattivare.");
       return;
     }
     if (!confirm("Disattivare l'autenticazione a due fattori?")) return;
@@ -201,9 +208,10 @@ const Profile = () => {
     try {
       const res = await api.post("/api/auth/2fa/disable", {
         password: securityPassword,
-        token: securityCode.trim(),
+        token: securityCode.trim(), tempId: securityTempId || undefined,
       });
       setIs2FAEnabled(false);
+      setTwoFactorStatus((prev) => prev ? { ...prev, enabled: false, methods: [] } : prev);
       setBackupCodesCount(0);
       setSecurityPassword("");
       setSecurityCode("");
@@ -219,8 +227,8 @@ const Profile = () => {
   };
 
   const regenerateBackupCodes = async () => {
-    if (!securityPassword || !securityCode.trim()) {
-      alert("Inserisci password e codice 2FA attuale per rigenerare i codici backup.");
+    if (!securityCode.trim()) {
+      alert("Inserisci il codice 2FA attuale per rigenerare i codici backup.");
       return;
     }
     if (!confirm("Rigenerare i codici backup? I vecchi smetteranno di funzionare subito.")) return;
@@ -228,7 +236,7 @@ const Profile = () => {
     try {
       const res = await api.post("/api/auth/2fa/backup-codes", {
         password: securityPassword,
-        token: securityCode.trim(),
+        token: securityCode.trim(), tempId: securityTempId || undefined,
       });
       setBackupCodes(res.data.backupCodes || []);
       setBackupCodesCount((res.data.backupCodes || []).length);
@@ -239,6 +247,70 @@ const Profile = () => {
       alert(err.response?.data?.message || "Password o codice errati");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const sendSecurityCode = async (method) => {
+    try {
+      const res = await api.post("/api/auth/2fa/send-method-code", { method });
+      setSecurityTempId(res.data.tempId || "");
+      alert(res.data.message);
+    } catch (err) {
+      alert(err.response?.data?.message || "Invio codice non riuscito");
+    }
+  };
+
+  const toggleTwoFactorMethod = async (method) => {
+    const methods = twoFactorStatus?.methods || [];
+    const active = methods.includes(method);
+    if (!active && method === "totp") { setup2FA(); return; }
+    const next = active ? methods.filter((m) => m !== method) : [...methods, method];
+    if (is2FAEnabled && !next.length) {
+      alert("Lascia almeno un metodo attivo, oppure spegni la 2FA con il pulsante dedicato.");
+      return;
+    }
+    if (is2FAEnabled && !securityCode.trim()) {
+      alert("Inserisci password e codice 2FA attuale qui sotto per modificare i metodi.");
+      return;
+    }
+    if (!confirm(active
+      ? "Scollegare questo metodo dalla 2FA? Email/numero restano collegati all'account."
+      : "Aggiungere questo metodo alla 2FA?")) return;
+    setLoading(true);
+    try {
+      const res = await api.post("/api/auth/2fa/methods", {
+        methods: next,
+        password: securityPassword,
+        token: securityCode.trim(),
+        tempId: securityTempId || undefined,
+      });
+      if (res.data.backupCodes?.length) {
+        setBackupCodes(res.data.backupCodes);
+        setBackupCodesCount(res.data.backupCodes.length);
+        setShow2FAModal(true);
+      }
+      setSecurityCode("");
+      setSecurityTempId("");
+      await refresh2FAStatus();
+      alert(res.data.message);
+    } catch (err) {
+      alert(err.response?.data?.message || "Modifica metodi 2FA non riuscita");
+    } finally { setLoading(false); }
+  };
+
+  const saveVerifiedEmail = async () => {
+    if (!emailVerification.verified) { alert("Verifica la email con il codice prima di salvarla."); return; }
+    try {
+      const res = await api.post("/api/auth/profile/email", {
+        email: emailDraft,
+        emailVerificationToken: emailVerification.token,
+      });
+      setUser(res.data.user);
+      localStorage.setItem("user", JSON.stringify(res.data.user));
+      alert(res.data.message);
+      refresh2FAStatus();
+    } catch (err) {
+      alert(err.response?.data?.message || "Salvataggio email non riuscito");
     }
   };
 
@@ -564,6 +636,20 @@ const Profile = () => {
                       ? `Email associata da: ${sourceLabel[user.emailSource] || user.emailSource}`
                       : "Email associata all'account."}
                 </p>
+                {user.contactCompletion?.needsEmail && (
+                  <div style={{ marginTop: "0.75rem" }}>
+                    <p className="text-muted" style={{ fontSize: "0.75rem" }}>
+                      Completa il tuo account: aggiungi e verifica la tua email con un codice.
+                    </p>
+                    <input type="email" value={emailDraft} onChange={(e) => setEmailDraft(e.target.value)}
+                      placeholder="nome@esempio.com" className="input-field" style={{ marginTop: "0.5rem" }} />
+                    <EmailVerification purpose="profile" email={emailDraft} name={user.name} onStateChange={setEmailVerification} />
+                    <button type="button" onClick={saveVerifiedEmail} className="btn-primary"
+                      style={{ marginTop: "0.5rem", padding: "0.6rem 1rem", fontSize: "0.75rem" }}>
+                      Salva email verificata
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-4">
@@ -718,6 +804,9 @@ const Profile = () => {
                     )}
                   </div>
                   <p className="text-muted" style={{ fontSize: "0.7rem", marginBottom: "0.5rem" }}>
+                    {user.contactCompletion?.needsPhone
+                      ? "Completa il tuo account: collega e verifica il numero con un codice SMS. "
+                      : ""}
                     Salva il tuo numero per accedere anche col telefono,
                     con la stessa password dell'account.
                     {user.phone && user.phoneSource
@@ -795,15 +884,44 @@ const Profile = () => {
                   : ""}
               </p>
               <p className="text-muted" style={{ fontSize: "0.75rem", lineHeight: 1.5 }}>
-                Con la 2FA attiva, a ogni accesso — email, telefono,
-                Google, GitHub, Discord o Telegram — ti viene chiesto
-                anche il codice dell'app authenticator, un codice backup
-                o un codice via email.
+                Con la 2FA attiva, a ogni accesso scegli tu il metodo:
+                app autenticazione, codice email o codice SMS al numero
+                verificato. Puoi scollegare o riabilitare singoli metodi;
+                scollegare un metodo non scollega email/numero dall'account.
+                Per riabilitare l'app serve una nuova configurazione con QR.
               </p>
+              <div className="flex-col gap-3">
+                {[
+                  { id: "totp", label: "App autenticazione" },
+                  { id: "email", label: `Email${twoFactorStatus?.emailMasked ? ` (${twoFactorStatus.emailMasked})` : ""}` },
+                  { id: "sms", label: `SMS${twoFactorStatus?.phoneMasked ? ` (${twoFactorStatus.phoneMasked})` : ""}` },
+                ].map((method) => {
+                  const active = (twoFactorStatus?.methods || []).includes(method.id);
+                  const available = method.id === "totp" ? true : !!twoFactorStatus?.available?.[method.id];
+                  return (
+                    <div key={method.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "rgba(255,255,255,0.02)", padding: "0.75rem", borderRadius: "0.75rem", gap: "0.75rem" }}>
+                      <span style={{ fontSize: "0.8rem" }}>
+                        {method.label} · <strong style={{ color: active ? "#4ade80" : "var(--text-dim)" }}>{active ? "Attivo" : "Non attivo"}</strong>
+                        {!active && !available && method.id === "sms" ? " · collega e verifica prima il numero" : ""}
+                        {!active && !available && method.id === "email" ? " · serve email verificata" : ""}
+                      </span>
+                      <button type="button" disabled={loading || (!active && !available)}
+                        onClick={() => toggleTwoFactorMethod(method.id)}
+                        style={{ fontSize: "0.7rem", background: "none", border: "none", color: active ? "#f87171" : "#4ade80", textDecoration: "underline", cursor: "pointer", opacity: !active && !available ? 0.5 : 1 }}>
+                        {active ? "Scollega" : method.id === "totp" ? "Configura con QR" : "Aggiungi"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
               {!is2FAEnabled ? (
-                <button onClick={setup2FA} disabled={loading} className="btn-primary">
-                  <ShieldCheck size={18} /> Attiva 2FA
-                </button>
+                <div className="flex-col gap-3">
+                  <input type="password" autoComplete="current-password" placeholder="Password account (per attivare email/SMS)"
+                    value={securityPassword} onChange={(e) => setSecurityPassword(e.target.value)} className="input-field" />
+                  <button onClick={setup2FA} disabled={loading} className="btn-primary">
+                  <ShieldCheck size={18} /> Attiva 2FA con app (QR)
+                  </button>
+                </div>
               ) : (
                 <div className="flex-col gap-3">
                   <input
@@ -822,6 +940,18 @@ const Profile = () => {
                     onChange={(e) => setSecurityCode(e.target.value)}
                     className="input-field"
                   />
+                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                    {(twoFactorStatus?.methods || []).includes("email") && (
+                      <button type="button" onClick={() => sendSecurityCode("email")} className="btn-secondary" style={{ fontSize: "0.7rem" }}>
+                        Invia codice email
+                      </button>
+                    )}
+                    {(twoFactorStatus?.methods || []).includes("sms") && (
+                      <button type="button" onClick={() => sendSecurityCode("sms")} className="btn-secondary" style={{ fontSize: "0.7rem" }}>
+                        Invia codice SMS
+                      </button>
+                    )}
+                  </div>
                   <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
                     <button onClick={regenerateBackupCodes} disabled={loading} className="btn-primary" style={{ fontSize: "0.75rem" }}>
                       Rigenera codici backup

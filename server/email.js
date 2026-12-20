@@ -415,11 +415,16 @@ const sendJobApplicationConfirmationEmail = async (application, position) => {
     });
 };
 
+// Codice verifica email (registrazione/completamento/profilo):
+// stessa email del codice 2FA, testo gia' generico.
+const sendEmailVerificationCodeEmail = async (email, name, code) => send2FACodeEmail(email, name || 'utente', code);
+
 module.exports = {
     sendVerificationEmail,
     sendTicketClosedEmail,
     sendAdminNotification,
     send2FACodeEmail,
+    sendEmailVerificationCodeEmail,
     sendPasswordResetEmail,
     sendNewsletterVerificationEmail,
     sendNewsletterWelcomeEmail,

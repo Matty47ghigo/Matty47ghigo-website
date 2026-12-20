@@ -35,6 +35,7 @@ axios.interceptors.request.use(
 import Callback from "./pages/Callback";
 import UserDashboard from "./pages/UserDashboard";
 import Register from "./pages/Register";
+import CompleteAccount from "./pages/CompleteAccount";
 import Verify from "./pages/Verify";
 import Feedback from "./pages/Feedback";
 import ForgotPassword from "./pages/ForgotPassword";
@@ -88,6 +89,7 @@ function App() {
           <Route path="/terms" element={<Terms />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
+          <Route path="/completa-account" element={<CompleteAccount />} />
           <Route path="/verify" element={<Verify />} />
           <Route path="/feedback" element={<Feedback />} />
           <Route path="/newsletter-verify" element={<NewsletterVerify />} />

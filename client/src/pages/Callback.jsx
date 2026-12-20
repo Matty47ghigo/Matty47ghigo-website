@@ -48,6 +48,13 @@ const Callback = () => {
             : { code };
           const res = await axios.post(`/api/auth/${provider}`, payload);
 
+          if (res.data.completionRequired) {
+            sessionStorage.setItem("completionToken", res.data.completionToken);
+            setStatus("Completa email e numero verificati...");
+            navigate("/completa-account");
+            return;
+          }
+
           // Check if 2FA is required
           if (res.data.message === "2FA_REQUIRED") {
             localStorage.setItem("tempUserId", res.data.userId);

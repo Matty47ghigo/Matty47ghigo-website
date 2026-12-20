@@ -81,6 +81,7 @@ const UserSchema = new mongoose.Schema({
     // Ruolo personale assegnato dal proprietario (null = cliente normale).
     staffRoleId: { type: mongoose.Schema.Types.ObjectId, ref: 'StaffRole', default: null },
     isVerified: { type: Boolean, default: false },
+    emailVerifiedAt: { type: Date, default: null },
     verificationToken: String,
     isBanned: { type: Boolean, default: false },
     linkedAccounts: {
@@ -105,6 +106,11 @@ const UserSchema = new mongoose.Schema({
     // migrati a hash al primo login 2FA riuscito.
     twoFactorBackupCodes: [String],
     twoFactorType: { type: String, enum: ['totp', 'email', 'sms'], default: 'totp' },
+    // Metodi 2FA attivi: l'utente puo' abilitarli tutti e tre
+    // (app, email, SMS) e scegliere al login. Array vuoto su
+    // account vecchi con 2FA attiva = app + email (comportamento
+    // precedente), risolto in effectiveTwoFactorMethods.
+    twoFactorMethods: [{ type: String, enum: ['totp', 'email', 'sms'] }],
     tempAuthCode: String,
     tempAuthCodeExpires: Date,
     resetPasswordToken: String,
@@ -136,9 +142,10 @@ const LoginAttemptSchema = new mongoose.Schema({
 const PhoneVerificationSchema = new mongoose.Schema({
     tokenHash: { type: String, required: true, unique: true, index: true },
     providerVerificationId: { type: String, required: true },
-    purpose: { type: String, enum: ['profile', 'register'], required: true },
+    purpose: { type: String, enum: ['profile', 'register', 'complete'], required: true },
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     emailHash: { type: String, default: null, index: true },
+    completionTokenHash: { type: String, default: null, index: true },
     phone: { type: String, required: true },
     phoneHash: { type: String, required: true, index: true },
     ipHash: { type: String, default: '', index: true },
@@ -148,6 +155,63 @@ const PhoneVerificationSchema = new mongoose.Schema({
     verifiedExpiresAt: { type: Date, default: null },
     consumedAt: { type: Date, default: null },
     createdAt: { type: Date, default: Date.now, expires: 86400 }
+});
+
+// Verifica email con codice (registrazione, completamento social,
+// aggiunta email dal Profilo). Nel DB solo hash del codice e del
+// token che lega la verifica a scopo/email/utente/completamento.
+const EmailVerificationSchema = new mongoose.Schema({
+    tokenHash: { type: String, required: true, unique: true, index: true },
+    purpose: { type: String, enum: ['register', 'profile', 'complete'], required: true },
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
+    completionTokenHash: { type: String, default: null, index: true },
+    email: { type: String, required: true },
+    emailHash: { type: String, required: true, index: true },
+    codeHash: { type: String, required: true },
+    ipHash: { type: String, default: '', index: true },
+    checkAttempts: { type: Number, default: 0 },
+    expiresAt: { type: Date, required: true },
+    verifiedAt: { type: Date, default: null },
+    verifiedExpiresAt: { type: Date, default: null },
+    consumedAt: { type: Date, default: null },
+    createdAt: { type: Date, default: Date.now, expires: 86400 }
+});
+
+// Nuovo utente social in attesa di completamento obbligatorio
+// (email e numero verificati): l'account NON viene creato finche'
+// manca qualcosa. Token monouso hashato, scadenza 30 minuti.
+const SocialCompletionSchema = new mongoose.Schema({
+    tokenHash: { type: String, required: true, unique: true, index: true },
+    provider: { type: String, required: true },
+    externalId: { type: String, default: null },
+    name: String,
+    surname: String,
+    email: { type: String, default: null },
+    emailVerified: { type: Boolean, default: false },
+    phone: { type: String, default: null },
+    phoneVerifiedMethod: { type: String, default: null },
+    picture: { type: String, default: null },
+    expiresAt: { type: Date, required: true },
+    consumedAt: { type: Date, default: null },
+    createdAt: { type: Date, default: Date.now, expires: 86400 }
+});
+
+// Backup numeri scollegati dalla migrazione una tantum del
+// 20/12/2026 (richiesta Mattia): solo lato DB, mai esposto da API.
+const PhoneUnlinkBackupSchema = new mongoose.Schema({
+    batchId: { type: String, required: true, index: true },
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    phone: { type: String, required: true },
+    phoneSource: { type: String, default: null },
+    phoneVerifiedAt: { type: Date, default: null },
+    phoneVerificationMethod: { type: String, default: null },
+    unlinkedAt: { type: Date, default: Date.now }
+});
+const MigrationMarkerSchema = new mongoose.Schema({
+    key: { type: String, required: true, unique: true, index: true },
+    accountsWithPhone: { type: Number, default: 0 },
+    accountsUnlinked: { type: Number, default: 0 },
+    completedAt: { type: Date, default: Date.now }
 });
 
 const TicketSchema = new mongoose.Schema({
@@ -567,6 +631,12 @@ const TwoFactorChallengeSchema = new mongoose.Schema({
     emailCodeHash: { type: String, default: null },
     emailCodeExpires: Date,
     emailCodeSends: { type: Number, default: 0 },
+    emailCodeLastSentAt: Date,
+    // Codice SMS 2FA via TopSMS Verify: qui solo id provider,
+    // mai il codice. Max invii limitati lato endpoint.
+    smsVerificationId: { type: String, default: null },
+    smsCodeSends: { type: Number, default: 0 },
+    smsCodeLastSentAt: Date,
     ipHash: { type: String, default: '', index: true },
     expiresAt: { type: Date, required: true },
     usedAt: Date,
@@ -622,6 +692,10 @@ const TwoFactorChallenge = mongoose.model('TwoFactorChallenge', TwoFactorChallen
 const MaintenanceAttempt = mongoose.model('MaintenanceAttempt', MaintenanceAttemptSchema);
 const LoginAttempt = mongoose.model('LoginAttempt', LoginAttemptSchema);
 const PhoneVerification = mongoose.model('PhoneVerification', PhoneVerificationSchema);
+const EmailVerification = mongoose.model('EmailVerification', EmailVerificationSchema);
+const SocialCompletion = mongoose.model('SocialCompletion', SocialCompletionSchema);
+const PhoneUnlinkBackup = mongoose.model('PhoneUnlinkBackup', PhoneUnlinkBackupSchema);
+const MigrationMarker = mongoose.model('MigrationMarker', MigrationMarkerSchema);
 
 // --- Helpers ---
 
@@ -817,6 +891,48 @@ const applySocialPicture = (user, provider, picture) => {
     return refreshEffectivePicture(user);
 };
 
+// Migrazione una tantum 20/12/2026 richiesta da Mattia: scollega
+// il numero da tutti gli account esistenti DOPO il deploy della
+// nuova verifica, cosi' puo' ricollegarlo con codice SMS dal
+// Profilo. Backup solo lato DB, mai esposto. Solo Production:
+// preview/locali con stesso DB non devono eseguirla.
+const PHONE_UNLINK_BATCH = '2026-12-20-phone-unlink-v1';
+async function runPhoneUnlinkMigrationOnce() {
+    if (process.env.VERCEL_ENV !== 'production') return;
+    const existing = await MigrationMarker.findOne({ key: PHONE_UNLINK_BATCH });
+    if (existing) return;
+    const users = await User.find({ phone: { $exists: true, $nin: [null, ''] } })
+        .select('_id phone phoneSource phoneVerifiedAt phoneVerificationMethod twoFactorMethods');
+    const accountsWithPhone = users.length;
+    if (users.length) {
+        await PhoneUnlinkBackup.insertMany(users.map((u) => ({
+            batchId: PHONE_UNLINK_BATCH,
+            userId: u._id,
+            phone: u.phone,
+            phoneSource: u.phoneSource || null,
+            phoneVerifiedAt: u.phoneVerifiedAt || null,
+            phoneVerificationMethod: u.phoneVerificationMethod || null,
+        })));
+        for (const u of users) {
+            u.phone = null;
+            u.phoneSource = null;
+            u.phoneUpdatedAt = new Date();
+            u.phoneVerifiedAt = null;
+            u.phoneVerificationMethod = null;
+            if (Array.isArray(u.twoFactorMethods)) {
+                u.twoFactorMethods = u.twoFactorMethods.filter((m) => m !== 'sms');
+            }
+            await u.save();
+        }
+    }
+    await MigrationMarker.create({
+        key: PHONE_UNLINK_BATCH,
+        accountsWithPhone,
+        accountsUnlinked: accountsWithPhone,
+    });
+    console.log(`Phone unlink migration: ${accountsWithPhone} accounts unlinked`);
+}
+
 let mongoConnectPromise = null;
 let mongoStartupDone = false;
 function ensureMongoConnection() {
@@ -832,6 +948,7 @@ function ensureMongoConnection() {
             if (!mongoStartupDone) {
                 mongoStartupDone = true;
                 await fixAdminRoles();
+                await runPhoneUnlinkMigrationOnce();
                 await logAccountDuplicates();
                 await seedProducts();
             }
@@ -869,6 +986,10 @@ module.exports = {
     MaintenanceAttempt,
     LoginAttempt,
     PhoneVerification,
+    EmailVerification,
+    SocialCompletion,
+    PhoneUnlinkBackup,
+    MigrationMarker,
     PERMISSIONS,
     getAdminStatus,
     incrementVisitors,

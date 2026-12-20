@@ -7,9 +7,10 @@ const crypto = require('crypto');
 const cookieParser = require('cookie-parser');
 const jwt = require('jsonwebtoken');
 const { OAuth2Client } = require('google-auth-library');
-const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, TelegramLoginToken, TwoFactorChallenge, LoginAttempt, PhoneVerification, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles, cleanPicture, refreshEffectivePicture, applySocialPicture } = require('./db');
+const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, TelegramLoginToken, TwoFactorChallenge, LoginAttempt, PhoneVerification, EmailVerification, SocialCompletion, PhoneUnlinkBackup, MigrationMarker, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles, cleanPicture, refreshEffectivePicture, applySocialPicture } = require('./db');
 const { isSmsVerificationConfigured, sendPhoneVerificationCode, checkPhoneVerificationCode } = require('./topsmsVerify');
-const { sendVerificationEmail, sendTicketClosedEmail, sendAdminNotification, send2FACodeEmail } = require('./email');
+const { sendVerificationEmail, sendTicketClosedEmail, sendAdminNotification, send2FACodeEmail, sendEmailVerificationCodeEmail } = require('./email');
+const { TWO_FACTOR_METHODS, isRealEmail, effectiveTwoFactorMethods, emailIsVerified, twoFactorAvailability, maskEmail, maskPhone, contactCompletion } = require('./authVerification');
 const shopRoutes = require('./shopRoutes');
 const downloadRoutes = require('./downloadRoutes');
 const newsletterRoutes = require('./newsletterRoutes');
@@ -162,18 +163,44 @@ const checkSecondFactor = (user, token, challenge = null) => {
     const clean = String(token || '').trim();
     const backupIndex = findBackupCodeIndex(user, clean);
     if (backupIndex >= 0) return { ok: true, backupIndex };
-    if (/^\d{6}$/.test(clean) && user.twoFactorSecret) {
+    const methods = effectiveTwoFactorMethods(user);
+    if (/^\d{6}$/.test(clean) && methods.includes('totp') && user.twoFactorSecret) {
         try {
             if (authenticator.check(clean, user.twoFactorSecret)) return { ok: true, backupIndex: -1 };
         } catch { /* secret non valido: continua */ }
     }
-    if (challenge && challenge.emailCodeHash && /^\d{6}$/.test(clean)
+    if (methods.includes('email') && challenge && challenge.emailCodeHash && /^\d{6}$/.test(clean)
         && challenge.emailCodeExpires && challenge.emailCodeExpires > Date.now()
         && sha256Hex(clean) === challenge.emailCodeHash) {
         return { ok: true, backupIndex: -1, emailCode: true };
     }
     return { ok: false, backupIndex: -1 };
 };
+// Codice SMS 2FA: controllo presso TopSMS solo se un codice SMS
+// e' stato davvero inviato in questa challenge e il metodo SMS
+// e' attivo. Mai loggare il codice.
+const checkSmsSecondFactor = async (user, token, challenge) => {
+    const clean = String(token || '').trim();
+    if (!/^\d{6}$/.test(clean) || !challenge?.smsVerificationId) return { ok: false };
+    if (!effectiveTwoFactorMethods(user).includes('sms')) return { ok: false };
+    try {
+        const result = await checkPhoneVerificationCode(challenge.smsVerificationId, clean);
+        return { ok: !!result.valid, smsCode: !!result.valid, attemptsLeft: result.attemptsLeft };
+    } catch {
+        return { ok: false };
+    }
+};
+const checkAnySecondFactor = async (user, token, challenge = null) => {
+    const local = checkSecondFactor(user, token, challenge);
+    if (local.ok) return local;
+    return checkSmsSecondFactor(user, token, challenge);
+};
+const twoFactorChallengeInfo = (user) => ({
+    methods: effectiveTwoFactorMethods(user),
+    emailMasked: maskEmail(user.email),
+    phoneMasked: maskPhone(user.phone),
+    smsConfigured: isSmsVerificationConfigured(),
+});
 const TWO_FACTOR_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const TWO_FACTOR_MAX_ATTEMPTS = 5;
 const createTwoFactorChallenge = async (user, req) => {
@@ -218,7 +245,7 @@ const optionalAuthUserId = (req) => {
 };
 // Token nostro (mai il codice SMS) che lega una verifica riuscita
 // a scopo + utente/email + numero, monouso e con scadenza.
-const findVerifiedPhoneRecord = async (token, { purpose, phone, userId = null, email = null }) => {
+const findVerifiedPhoneRecord = async (token, { purpose, phone, userId = null, email = null, completionToken = null }) => {
     const clean = String(token || '').trim();
     if (!/^[a-f0-9]{64}$/i.test(clean)) return null;
     const record = await PhoneVerification.findOne({ tokenHash: sha256Hex(clean) });
@@ -227,8 +254,191 @@ const findVerifiedPhoneRecord = async (token, { purpose, phone, userId = null, e
     if (record.purpose !== purpose || record.phone !== phone) return null;
     if (purpose === 'profile' && String(record.userId || '') !== String(userId || '')) return null;
     if (purpose === 'register' && record.emailHash !== sha256Hex(normalizeEmail(email))) return null;
+    if (purpose === 'complete' && record.completionTokenHash !== sha256Hex(String(completionToken || ''))) return null;
     return record;
 };
+
+
+// --- Verifica email con codice ---
+// Obbligatoria in registrazione (insieme a SMS), nel completamento
+// nuovi account social senza email verificata dal provider e per
+// aggiungere l'email dal Profilo. Codice 6 cifre, 5 minuti, hash
+// a riposo, tentativi e invii limitati.
+const EMAIL_CODE_TTL_MS = 5 * 60 * 1000;
+const EMAIL_VERIFIED_TOKEN_TTL_MS = 15 * 60 * 1000;
+const loadSocialCompletion = async (token) => {
+    const clean = String(token || '').trim();
+    if (!/^[a-f0-9]{64}$/i.test(clean)) return null;
+    const record = await SocialCompletion.findOne({ tokenHash: sha256Hex(clean) });
+    if (!record || record.consumedAt || record.expiresAt <= new Date()) return null;
+    return record;
+};
+const findVerifiedEmailRecord = async (token, { purpose, email, userId = null, completionToken = null }) => {
+    const clean = String(token || '').trim();
+    if (!/^[a-f0-9]{64}$/i.test(clean)) return null;
+    const record = await EmailVerification.findOne({ tokenHash: sha256Hex(clean) });
+    if (!record || record.consumedAt || !record.verifiedAt) return null;
+    if (record.verifiedExpiresAt && record.verifiedExpiresAt <= new Date()) return null;
+    if (record.purpose !== purpose || record.email !== normalizeEmail(email)) return null;
+    if (purpose === 'profile' && String(record.userId || '') !== String(userId || '')) return null;
+    if (purpose === 'complete' && record.completionTokenHash !== sha256Hex(String(completionToken || ''))) return null;
+    return record;
+};
+
+app.post('/api/auth/email-verification/send', async (req, res) => {
+    try {
+        const purpose = ['register', 'profile', 'complete'].includes(req.body?.purpose)
+            ? req.body.purpose : 'register';
+        const email = normalizeEmail(req.body?.email);
+        if (!isRealEmail(email)) return res.status(400).json({ message: 'Inserisci un indirizzo email valido.' });
+        let userId = null;
+        let completionTokenHash = null;
+        if (purpose === 'profile') {
+            userId = optionalAuthUserId(req);
+            if (!userId) return res.status(401).json({ message: 'Accedi per verificare l\'email.' });
+            const owner = await User.findOne({ email }).select('_id');
+            if (owner && String(owner._id) !== String(userId)) {
+                return res.status(409).json({ message: 'Questa email e\' gia\' collegata a un altro account.' });
+            }
+        } else if (purpose === 'complete') {
+            const completion = await loadSocialCompletion(req.body?.completionToken);
+            if (!completion) return res.status(410).json({ message: 'Sessione di completamento scaduta: rifai l\'accesso social.' });
+            completionTokenHash = completion.tokenHash;
+            const owner = await User.findOne({ email }).select('_id');
+            if (owner) return res.status(409).json({ message: 'Esiste gia\' un account con questa email: accedi con quell\'account.' });
+        } else if (await User.findOne({ email }).select('_id')) {
+            return res.status(400).json({ message: 'Esiste gia\' un account con questa email: accedi, oppure recupera la password.' });
+        }
+        const emailHash = sha256Hex(email);
+        const ipHash = requestIpHash(req);
+        const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
+        const last = await EmailVerification.findOne({ emailHash, purpose }).sort({ createdAt: -1 }).select('createdAt');
+        if (last && Date.now() - new Date(last.createdAt).getTime() < 60 * 1000) {
+            const retryAfterSeconds = Math.ceil((60 * 1000 - (Date.now() - new Date(last.createdAt).getTime())) / 1000);
+            return res.status(429).json({ code: 'email_cooldown', retryAfterSeconds, message: `Aspetta ${retryAfterSeconds} secondi prima di chiedere un altro codice.` });
+        }
+        const [byEmail, byIp, globalDay] = await Promise.all([
+            EmailVerification.countDocuments({ emailHash, createdAt: { $gt: hourAgo } }),
+            ipHash ? EmailVerification.countDocuments({ ipHash, createdAt: { $gt: hourAgo } }) : 0,
+            EmailVerification.countDocuments({ createdAt: { $gt: new Date(Date.now() - 24 * 60 * 60 * 1000) } }),
+        ]);
+        if (byEmail >= 5 || byIp >= 10 || globalDay >= 500) {
+            return res.status(429).json({ code: 'email_rate_limited', message: 'Troppi codici richiesti: riprova tra un\'ora.' });
+        }
+        const token = crypto.randomBytes(32).toString('hex');
+        const code = String(crypto.randomInt(100000, 1000000));
+        await EmailVerification.create({
+            tokenHash: sha256Hex(token),
+            purpose,
+            userId,
+            completionTokenHash,
+            email,
+            emailHash,
+            codeHash: sha256Hex(code),
+            ipHash,
+            expiresAt: new Date(Date.now() + EMAIL_CODE_TTL_MS),
+        });
+        await sendEmailVerificationCodeEmail(email, String(req.body?.name || '').slice(0, 60), code);
+        return res.json({
+            message: 'Codice inviato via email: inseriscilo qui sotto entro 5 minuti. Controlla anche Spam/Promozioni.',
+            emailVerificationToken: token,
+            expiresInSeconds: 300,
+            resendAfterSeconds: 60,
+        });
+    } catch (error) {
+        console.error('Email verification send error:', error.message);
+        return res.status(500).json({ message: 'Invio codice email non riuscito. Riprova.' });
+    }
+});
+
+app.post('/api/auth/email-verification/check', async (req, res) => {
+    try {
+        const token = String(req.body?.emailVerificationToken || '').trim();
+        const code = String(req.body?.code || '').trim();
+        if (!/^[a-f0-9]{64}$/i.test(token) || !/^\d{6}$/.test(code)) {
+            return res.status(400).json({ message: 'Inserisci il codice email di 6 cifre.' });
+        }
+        const record = await EmailVerification.findOne({ tokenHash: sha256Hex(token) });
+        if (!record || record.consumedAt) return res.status(400).json({ message: 'Verifica non trovata: chiedi un nuovo codice email.' });
+        if (record.purpose === 'profile' && String(record.userId || '') !== String(optionalAuthUserId(req) || '')) {
+            return res.status(401).json({ message: 'Accedi per completare la verifica email.' });
+        }
+        if (record.purpose === 'complete') {
+            const completion = await loadSocialCompletion(req.body?.completionToken);
+            if (!completion || completion.tokenHash !== record.completionTokenHash) {
+                return res.status(410).json({ message: 'Sessione di completamento scaduta: rifai l\'accesso social.' });
+            }
+        }
+        if (record.verifiedAt) return res.json({ verified: true, message: 'Email gia\' verificata.' });
+        if (record.expiresAt <= new Date()) return res.status(410).json({ code: 'email_code_expired', message: 'Codice scaduto: chiedine uno nuovo.' });
+        if (record.checkAttempts >= 5) return res.status(429).json({ code: 'email_attempts_exceeded', message: 'Troppi tentativi: chiedi un nuovo codice email.' });
+        if (sha256Hex(code) !== record.codeHash) {
+            record.checkAttempts += 1;
+            await record.save();
+            const left = Math.max(0, 5 - record.checkAttempts);
+            return res.status(400).json({
+                code: 'email_code_invalid',
+                attemptsLeft: left,
+                message: left > 0 ? `Codice sbagliato: ti restano ${left} tentativi.` : 'Codice sbagliato e tentativi finiti: chiedi un nuovo codice email.',
+            });
+        }
+        record.verifiedAt = new Date();
+        record.verifiedExpiresAt = new Date(Date.now() + EMAIL_VERIFIED_TOKEN_TTL_MS);
+        await record.save();
+        return res.json({ verified: true, message: 'Email verificata ✓' });
+    } catch (error) {
+        console.error('Email verification check error:', error.message);
+        return res.status(500).json({ message: 'Verifica codice non riuscita. Riprova.' });
+    }
+});
+
+// Aggiungi/verifica email dal Profilo (account esistenti, es.
+// Telegram senza email): prompt gentile, nessun blocco account.
+app.post('/api/auth/profile/email', verifyToken, async (req, res) => {
+    try {
+        const email = normalizeEmail(req.body?.email);
+        if (!isRealEmail(email)) return res.status(400).json({ message: 'Inserisci un indirizzo email valido.' });
+        const user = await User.findById(req.userId);
+        if (!user) return res.status(404).json({ message: 'Utente non trovato' });
+        const owner = await User.findOne({ email }).select('_id');
+        if (owner && String(owner._id) !== String(user._id)) {
+            return res.status(409).json({ message: 'Questa email e\' gia\' collegata a un altro account.' });
+        }
+        const record = await findVerifiedEmailRecord(req.body?.emailVerificationToken, {
+            purpose: 'profile', email, userId: user._id,
+        });
+        if (!record) return res.status(400).json({ code: 'email_verification_required', message: 'Verifica l\'email con il codice prima di salvarla.' });
+        user.email = email;
+        user.emailSource = 'profilo';
+        user.emailVerifiedAt = new Date();
+        user.isVerified = true;
+        user.isAdmin = isAdminEmail(email);
+        await user.save();
+        record.consumedAt = new Date();
+        await record.save();
+        return res.json({ message: 'Email verificata e salvata ✓', user: sanitizeUser(user) });
+    } catch (error) {
+        console.error('Profile email error:', error.message);
+        return res.status(500).json({ message: 'Salvataggio email non riuscito. Riprova.' });
+    }
+});
+
+// Stato migrazione scollegamento numeri: solo conteggi, mai numeri.
+app.get('/api/auth/phone-unlink-status', async (req, res) => {
+    try {
+        const marker = await MigrationMarker.findOne({ key: '2026-12-20-phone-unlink-v1' });
+        const accountsWithPhoneNow = await User.countDocuments({ phone: { $exists: true, $nin: [null, ''] } });
+        return res.json({
+            completed: !!marker,
+            accountsWithPhoneBefore: marker?.accountsWithPhone ?? null,
+            accountsUnlinked: marker?.accountsUnlinked ?? null,
+            completedAt: marker?.completedAt || null,
+            accountsWithPhoneNow,
+        });
+    } catch {
+        return res.status(500).json({ message: 'Stato migrazione non disponibile' });
+    }
+});
 
 app.get('/api/auth/phone-verification/status', (req, res) => {
     res.json({ enabled: isSmsVerificationConfigured() });
@@ -239,18 +449,25 @@ app.post('/api/auth/phone-verification/send', async (req, res) => {
         if (!isSmsVerificationConfigured()) {
             return res.status(503).json({ code: 'sms_not_configured', message: 'Verifica SMS non ancora attiva.' });
         }
-        const purpose = req.body?.purpose === 'register' ? 'register' : 'profile';
+        const purpose = ['register', 'complete'].includes(req.body?.purpose) ? req.body.purpose : 'profile';
         const phone = normalizePhone(req.body?.phone);
         if (!phone) return res.status(400).json({ message: 'Numero di telefono non valido: scrivilo con prefisso, es. +39 331 1234567.' });
 
         let userId = null;
         let emailHash = null;
+        let completionTokenHash = null;
         if (purpose === 'profile') {
             userId = optionalAuthUserId(req);
             if (!userId) return res.status(401).json({ message: 'Accedi per collegare il numero.' });
             const user = await User.findById(userId).select('phone');
             if (!user) return res.status(404).json({ message: 'Utente non trovato' });
             if (user.phone === phone) return res.status(400).json({ message: 'Questo numero e\' gia\' collegato al tuo account.' });
+        } else if (purpose === 'complete') {
+            const completion = await loadSocialCompletion(req.body?.completionToken);
+            if (!completion) return res.status(410).json({ message: 'Sessione di completamento scaduta: rifai l\'accesso social.' });
+            completionTokenHash = completion.tokenHash;
+            const email = normalizeEmail(req.body?.email || completion.email);
+            if (isRealEmail(email)) emailHash = sha256Hex(email);
         } else {
             const email = normalizeEmail(req.body?.email);
             if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -296,6 +513,7 @@ app.post('/api/auth/phone-verification/send', async (req, res) => {
             purpose,
             userId,
             emailHash,
+            completionTokenHash,
             phone,
             phoneHash,
             ipHash,
@@ -332,6 +550,12 @@ app.post('/api/auth/phone-verification/check', async (req, res) => {
         }
         if (record.purpose === 'profile' && String(record.userId || '') !== String(optionalAuthUserId(req) || '')) {
             return res.status(401).json({ message: 'Accedi per completare la verifica del numero.' });
+        }
+        if (record.purpose === 'complete') {
+            const completion = await loadSocialCompletion(req.body?.completionToken);
+            if (!completion || completion.tokenHash !== record.completionTokenHash) {
+                return res.status(410).json({ message: 'Sessione di completamento scaduta: rifai l\'accesso social.' });
+            }
         }
         if (record.verifiedAt) return res.json({ verified: true, message: 'Numero gia\' verificato.' });
         if (record.expiresAt <= new Date()) {
@@ -393,17 +617,21 @@ app.get('/api/auth/status', async (req, res) => {
     }
 });
 
-// Standard Registration
+// Standard Registration: email E numero obbligatori, verifica
+// con codice sia via email sia via SMS. Account creato solo
+// dopo entrambe le verifiche.
 app.post('/api/auth/register', async (req, res) => {
     const { name, surname, address, cap } = req.body; const email = normalizeEmail(req.body.email); const password = req.body.password;
     if (!name || !email || !password) return res.status(400).json({ message: 'Compila nome, email e password.' });
+    if (!isRealEmail(email)) return res.status(400).json({ message: 'Inserisci un indirizzo email valido.' });
     if (password.length < 8) return res.status(400).json({ message: 'La password deve avere almeno 8 caratteri.' });
-    // Telefono facoltativo in registrazione: se c'e', deve essere
-    // valido e libero, cosi' poi si puo' accedere anche col numero.
-    const phone = req.body.phone ? normalizePhone(req.body.phone) : null;
-    if (req.body.phone && !phone) return res.status(400).json({ message: 'Numero di telefono non valido: scrivilo con prefisso, es. +39 331 1234567.' });
+    const phone = normalizePhone(req.body.phone);
+    if (!phone) return res.status(400).json({ message: 'Il numero di telefono e\' obbligatorio: scrivilo con prefisso, es. +39 331 1234567.' });
+    if (!isSmsVerificationConfigured()) {
+        return res.status(503).json({ code: 'sms_not_configured', message: 'Registrazione temporaneamente non disponibile: verifica SMS non attiva. Riprova piu\' tardi.' });
+    }
     try {
-        if (phone && await User.findOne({ phone })) {
+        if (await User.findOne({ phone })) {
             return res.status(409).json({ message: 'Questo numero di telefono e\' gia\' collegato a un altro account: accedi con quell\'account oppure usa un altro numero.' });
         }
         const existingUser = await User.findOne({ email });
@@ -411,42 +639,41 @@ app.post('/api/auth/register', async (req, res) => {
             ? "Esiste gia' un account con questa email: accedi con email e password, oppure con Google/GitHub/Discord se l'hai collegato. E' lo stesso account."
             : "Esiste gia' un account con questa email creato con login social: accedi con Google/GitHub/Discord, poi dal Profilo puoi impostare anche una password per la stessa email." });
 
-        // Numero in registrazione: con verifica SMS attiva serve
-        // il codice TopSMS verificato per questa email+numero.
-        let phoneRecord = null;
-        if (phone && isSmsVerificationConfigured()) {
-            phoneRecord = await findVerifiedPhoneRecord(req.body.phoneVerificationToken, { purpose: 'register', phone, email });
-            if (!phoneRecord) {
-                return res.status(400).json({ code: 'sms_verification_required', message: 'Verifica il numero con il codice SMS prima di registrarti, oppure togli il telefono e collegalo dopo dal Profilo.' });
-            }
+        const [emailRecord, phoneRecord] = await Promise.all([
+            findVerifiedEmailRecord(req.body.emailVerificationToken, { purpose: 'register', email }),
+            findVerifiedPhoneRecord(req.body.phoneVerificationToken, { purpose: 'register', phone, email }),
+        ]);
+        if (!emailRecord) {
+            return res.status(400).json({ code: 'email_verification_required', message: 'Verifica l\'email con il codice che ti abbiamo inviato prima di registrarti.' });
+        }
+        if (!phoneRecord) {
+            return res.status(400).json({ code: 'sms_verification_required', message: 'Verifica il numero con il codice SMS prima di registrarti.' });
         }
 
         const salt = await bcrypt.genSalt(10);
         const passwordHash = await bcrypt.hash(password, salt);
-        const verificationToken = crypto.randomBytes(32).toString('hex');
-
         const newUser = await User.create({
             name,
             surname,
             email,
             emailSource: 'email',
+            emailVerifiedAt: new Date(),
             phone,
-            phoneSource: phone ? 'registrazione' : null,
-            phoneUpdatedAt: phone ? new Date() : undefined,
-            phoneVerifiedAt: phoneRecord ? new Date() : null,
-            phoneVerificationMethod: phoneRecord ? 'sms' : null,
+            phoneSource: 'registrazione',
+            phoneUpdatedAt: new Date(),
+            phoneVerifiedAt: new Date(),
+            phoneVerificationMethod: 'sms',
             passwordHash,
             address,
             cap,
-            verificationToken,
             provider: 'standard',
+            isVerified: true,
             isAdmin: isAdminEmail(email)
         });
-
-        try { await sendVerificationEmail(email, name, verificationToken); } catch (e) { await User.deleteOne({ _id: newUser._id }); throw e; }
-        if (phoneRecord) { phoneRecord.consumedAt = new Date(); await phoneRecord.save(); }
-
-        res.json({ message: "Registrazione completata! Controlla la tua email per attivare l'account." });
+        emailRecord.consumedAt = new Date();
+        phoneRecord.consumedAt = new Date();
+        await Promise.all([emailRecord.save(), phoneRecord.save()]);
+        res.json({ message: "Registrazione completata! Email e numero verificati: ora puoi accedere." });
     } catch (error) {
         if (error.code === 11000 && error.keyPattern?.phone) {
             return res.status(409).json({ message: 'Questo numero di telefono e\' gia\' collegato a un altro account: accedi con quell\'account oppure usa un altro numero.' });
@@ -456,7 +683,7 @@ app.post('/api/auth/register', async (req, res) => {
     }
 });
 
-// Email Verification
+// Email Verification (link vecchi account)
 app.get('/api/auth/verify', async (req, res) => {
     const { token } = req.query;
     if (!token) return res.status(400).json({ message: 'Link di verifica mancante.' });
@@ -520,6 +747,7 @@ app.post('/api/auth/login', async (req, res) => {
         await clearLoginFailures(req, identifier);
 
         const result = await handleTwoFactorCheck(user, req);
+        if (result.completionRequired) return res.json(result);
         if (result.requires2FA) {
             return res.json({
                 message: "2FA_REQUIRED",
@@ -554,7 +782,7 @@ app.post('/api/auth/2fa/login-verify', async (req, res) => {
         if (!user || !user.isTwoFactorEnabled) {
             return res.status(401).json({ message: 'Sessione di verifica non valida. Rifai il login.' });
         }
-        const check = checkSecondFactor(user, token, challenge);
+        const check = await checkAnySecondFactor(user, token, challenge);
         if (!check.ok) {
             challenge.attempts += 1;
             if (challenge.attempts >= TWO_FACTOR_MAX_ATTEMPTS) challenge.usedAt = new Date();
@@ -602,9 +830,10 @@ app.post('/api/auth/logout', (req, res) => {
 // challenge monouso e NON crea nessuna sessione. La sessione
 // nasce solo in /api/auth/2fa/login-verify col codice giusto.
 const handleTwoFactorCheck = async (user, req = null) => {
+    if (user?.completionRequired) return user;
     if (user.isTwoFactorEnabled) {
         const tempId = await createTwoFactorChallenge(user, req);
-        return { requires2FA: true, userId: user._id, tempId };
+        return { requires2FA: true, userId: user._id, tempId, ...twoFactorChallengeInfo(user) };
     }
     user.lastLogin = new Date();
     await user.save();
@@ -694,6 +923,98 @@ const applySocialPhone = async (user, profile) => {
     }
 };
 
+
+// Completamento obbligatorio nuovo account social: email e numero
+// verificati prima di creare l'account. Email garantita dal
+// provider conta come verificata; Telegram numero condiviso conta
+// come verificato. Il resto richiede codice email/SMS.
+const socialCompletionInfo = (record, token) => ({
+    completionRequired: true,
+    message: 'COMPLETION_REQUIRED',
+    completionToken: token,
+    provider: record.provider,
+    name: record.name || '',
+    email: isRealEmail(record.email) ? record.email : '',
+    emailVerified: !!record.emailVerified,
+    phoneVerified: !!record.phoneVerifiedMethod,
+    phoneMasked: maskPhone(record.phone),
+    needsEmail: !record.emailVerified,
+    needsPhone: !record.phoneVerifiedMethod,
+});
+
+app.post('/api/auth/social/completion-info', async (req, res) => {
+    const record = await loadSocialCompletion(req.body?.completionToken);
+    if (!record) return res.status(410).json({ message: 'Sessione di completamento scaduta: rifai l\'accesso social.' });
+    return res.json(socialCompletionInfo(record, req.body.completionToken));
+});
+
+app.post('/api/auth/social/complete', async (req, res) => {
+    try {
+        const completionToken = String(req.body?.completionToken || '');
+        const record = await loadSocialCompletion(completionToken);
+        if (!record) return res.status(410).json({ message: 'Sessione di completamento scaduta: rifai l\'accesso social.' });
+        const email = record.emailVerified && isRealEmail(record.email)
+            ? normalizeEmail(record.email)
+            : normalizeEmail(req.body?.email);
+        if (!isRealEmail(email)) return res.status(400).json({ message: 'Inserisci un indirizzo email valido.' });
+        const phone = record.phoneVerifiedMethod && record.phone
+            ? normalizePhone(record.phone)
+            : normalizePhone(req.body?.phone);
+        if (!phone) return res.status(400).json({ message: 'Il numero di telefono e\' obbligatorio: scrivilo con prefisso, es. +39 331 1234567.' });
+
+        let emailRecord = null;
+        let phoneRecord = null;
+        if (!record.emailVerified) {
+            emailRecord = await findVerifiedEmailRecord(req.body?.emailVerificationToken, {
+                purpose: 'complete', email, completionToken,
+            });
+            if (!emailRecord) return res.status(400).json({ code: 'email_verification_required', message: 'Verifica l\'email con il codice prima di completare.' });
+        }
+        if (!record.phoneVerifiedMethod) {
+            phoneRecord = await findVerifiedPhoneRecord(req.body?.phoneVerificationToken, {
+                purpose: 'complete', phone, completionToken,
+            });
+            if (!phoneRecord) return res.status(400).json({ code: 'sms_verification_required', message: 'Verifica il numero con il codice SMS prima di completare.' });
+        }
+        const [byIdentity, byEmail, byPhone] = await Promise.all([
+            findByLinkedIdentity(record.provider, record.externalId),
+            User.findOne({ email }),
+            User.findOne({ phone }),
+        ]);
+        if (byIdentity || byEmail || byPhone) {
+            return res.status(409).json({ message: 'Esiste gia\' un account con questa email, numero o login social: accedi con quell\'account.' });
+        }
+        const created = new User({
+            name: record.name,
+            surname: record.surname || '',
+            email,
+            emailSource: record.emailVerified ? record.provider : 'completamento',
+            emailVerifiedAt: new Date(),
+            phone,
+            phoneSource: record.phoneVerifiedMethod ? record.provider : 'completamento',
+            phoneUpdatedAt: new Date(),
+            phoneVerifiedAt: new Date(),
+            phoneVerificationMethod: record.phoneVerifiedMethod || 'sms',
+            provider: record.provider,
+            linkedAccounts: { [record.provider]: record.externalId || 'linked' },
+            isAdmin: isAdminEmail(email),
+            isVerified: true,
+            lastLogin: new Date(),
+        });
+        applySocialPicture(created, record.provider, record.picture);
+        await created.save();
+        record.consumedAt = new Date();
+        await record.save();
+        if (emailRecord) { emailRecord.consumedAt = new Date(); await emailRecord.save(); }
+        if (phoneRecord) { phoneRecord.consumedAt = new Date(); await phoneRecord.save(); }
+        setTokenCookie(res, generateToken(created._id, created.email));
+        return res.json({ message: 'Account creato: email e numero verificati ✓', user: sanitizeUser(created) });
+    } catch (error) {
+        console.error('Social complete error:', error.message);
+        return res.status(500).json({ message: 'Completamento non riuscito. Riprova.' });
+    }
+});
+
 const upsertSocialUser = async (profile) => {
     const email = normalizeEmail(profile.email);
     const externalId = profile.externalId ? String(profile.externalId) : null;
@@ -731,6 +1052,7 @@ const upsertSocialUser = async (profile) => {
         await applySocialPhone(user, profile);
         if (profile.emailVerified && !syntheticEmail && email === normalizeEmail(user.email)) {
             user.emailSource = profile.provider;
+            if (!user.emailVerifiedAt) user.emailVerifiedAt = new Date();
         }
         user.isVerified = true;
         user.lastLogin = new Date();
@@ -746,31 +1068,48 @@ const upsertSocialUser = async (profile) => {
         return user;
     }
 
-    if (!syntheticEmail && !profile.emailVerified) {
-        const err = new Error(`L'email fornita da ${profile.provider} non risulta verificata: verifica l'email sul provider o accedi con email e password.`);
-        err.status = 401;
-        throw err;
+    // Nuovo utente social: account creato SOLO con email e numero
+    // verificati. Email garantita dal provider conta; numero
+    // Telegram condiviso conta; il resto si completa con codici.
+    const providerEmailVerified = !syntheticEmail && isRealEmail(email) && !!profile.emailVerified;
+    const providerPhoneVerified = !!(socialPhone && profile.provider === 'telegram');
+    if (providerEmailVerified && providerPhoneVerified) {
+        const created = new User({
+            name: profile.name,
+            surname: profile.surname || '',
+            email,
+            emailSource: profile.provider,
+            emailVerifiedAt: new Date(),
+            phone: socialPhone,
+            phoneSource: profile.provider,
+            phoneUpdatedAt: new Date(),
+            phoneVerifiedAt: new Date(),
+            phoneVerificationMethod: 'telegram',
+            provider: profile.provider,
+            linkedAccounts: { [profile.provider]: externalId || 'linked' },
+            isAdmin: isAdminEmail(email),
+            isVerified: true,
+            lastLogin: new Date()
+        });
+        applySocialPicture(created, profile.provider, profile.picture);
+        await created.save();
+        return created;
     }
-
-    const created = new User({
+    const completionToken = crypto.randomBytes(32).toString('hex');
+    const completion = await SocialCompletion.create({
+        tokenHash: sha256Hex(completionToken),
+        provider: profile.provider,
+        externalId,
         name: profile.name,
         surname: profile.surname || '',
-        email,
-        emailSource: syntheticEmail ? null : profile.provider,
-        phone: socialPhone,
-        phoneSource: socialPhone ? profile.provider : null,
-        phoneUpdatedAt: socialPhone ? new Date() : undefined,
-        phoneVerifiedAt: socialPhone && profile.provider === 'telegram' ? new Date() : null,
-        phoneVerificationMethod: socialPhone && profile.provider === 'telegram' ? 'telegram' : null,
-        provider: profile.provider,
-        linkedAccounts: { [profile.provider]: externalId || 'linked' },
-        isAdmin: isAdminEmail(email),
-        isVerified: true,
-        lastLogin: new Date()
+        email: isRealEmail(email) ? email : null,
+        emailVerified: providerEmailVerified,
+        phone: providerPhoneVerified ? socialPhone : null,
+        phoneVerifiedMethod: providerPhoneVerified ? 'telegram' : null,
+        picture: profile.picture || null,
+        expiresAt: new Date(Date.now() + 30 * 60 * 1000),
     });
-    applySocialPicture(created, profile.provider, profile.picture);
-    await created.save();
-    return created;
+    return socialCompletionInfo(completion, completionToken);
 };
 
 // Collegamento da Profilo (utente gia' loggato): aggancia l'identita'
@@ -1007,6 +1346,7 @@ app.post('/api/auth/google', async (req, res) => {
         });
         if (req.body?.link) return res.json({ message: 'Account Google collegato', linked: true, user: sanitizeUser(user) });
         const result = await handleTwoFactorCheck(user, req);
+        if (result.completionRequired) return res.json(result);
         if (result.requires2FA) {
             return res.json({ message: "2FA_REQUIRED", userId: result.userId, tempId: result.tempId });
         }
@@ -1058,6 +1398,7 @@ app.post('/api/auth/github', async (req, res) => {
         const user = await resolveSocialUser(req, { name: nameParts[0], surname: nameParts.slice(1).join(' '), email: normalizeEmail(email), emailVerified: true, phone: userRes.data.phone || null, picture: userRes.data.avatar_url, provider: 'github', externalId: userRes.data.id.toString() });
         if (req.body?.link) return res.json({ message: 'Account GitHub collegato', linked: true, user: sanitizeUser(user) });
         const result = await handleTwoFactorCheck(user, req);
+        if (result.completionRequired) return res.json(result);
         if (result.requires2FA) return res.json({ message: "2FA_REQUIRED", userId: result.userId, tempId: result.tempId });
         setTokenCookie(res, generateToken(result.user._id, result.user.email));
         res.json({ message: "Accesso GitHub effettuato", user: result.user });
@@ -1115,6 +1456,7 @@ app.post('/api/auth/discord', async (req, res) => {
         if (req.body?.link) return res.json({ message: 'Account Discord collegato', linked: true, user: sanitizeUser(user) });
 
         const result = await handleTwoFactorCheck(user, req);
+        if (result.completionRequired) return res.json(result);
         if (result.requires2FA) {
             return res.json({
                 message: "2FA_REQUIRED",
@@ -1202,6 +1544,7 @@ app.post('/api/auth/telegram', async (req, res) => {
         if (req.body?.link) return res.json({ message: 'Account Telegram collegato', linked: true, user: sanitizeUser(user) });
 
         const result = await handleTwoFactorCheck(user, req);
+        if (result.completionRequired) return res.json(result);
         if (result.requires2FA) {
             return res.json({
                 message: "2FA_REQUIRED",
@@ -1503,6 +1846,7 @@ app.post('/api/auth/telegram/bot/poll', async (req, res) => {
             return res.json({ status: 'confirmed', message: 'Account Telegram collegato', linked: true, user: sanitizeUser(user) });
         }
         const result = await handleTwoFactorCheck(user, req);
+        if (result.completionRequired) return res.json({ status: 'confirmed', ...result });
         if (result.requires2FA) {
             return res.json({ status: 'confirmed', message: '2FA_REQUIRED', userId: result.userId, tempId: result.tempId });
         }
@@ -1820,7 +2164,9 @@ app.patch('/api/users/:id', verifyToken, requireSelfOrOwner, async (req, res) =>
         if (cap !== undefined) user.cap = cap;
         if (name !== undefined) user.name = name;
         if (surname !== undefined) user.surname = surname;
-        if (email !== undefined) user.email = email;
+        if (email !== undefined && normalizeEmail(email) !== normalizeEmail(user.email)) {
+            return res.status(400).json({ code: 'email_verification_required', message: 'Per aggiungere o cambiare email usa la verifica con codice nel Profilo.' });
+        }
 
         // Foto profilo con priorita' manuale > Google > altro social.
         refreshEffectivePicture(user);
@@ -1854,6 +2200,7 @@ app.patch('/api/users/:id', verifyToken, requireSelfOrOwner, async (req, res) =>
         let phoneRecord = null;
         if (req.body.phone !== undefined) {
             if (!String(req.body.phone || '').trim()) {
+                if (Array.isArray(user.twoFactorMethods)) user.twoFactorMethods = user.twoFactorMethods.filter((m) => m !== 'sms');
                 user.phone = null;
                 user.phoneSource = null;
                 user.phoneUpdatedAt = new Date();
@@ -1874,6 +2221,7 @@ app.patch('/api/users/:id', verifyToken, requireSelfOrOwner, async (req, res) =>
                     }
                 }
                 if (phone !== user.phone) {
+                    if (Array.isArray(user.twoFactorMethods)) user.twoFactorMethods = user.twoFactorMethods.filter((m) => m !== 'sms');
                     user.phoneVerifiedAt = phoneRecord ? new Date() : null;
                     user.phoneVerificationMethod = phoneRecord ? 'sms' : null;
                 }
@@ -2194,40 +2542,180 @@ app.post('/api/admin/hard-reset', verifyToken, isAdmin, async (req, res) => {
     }
 });
 
-// Stato 2FA per la dashboard (Profilo -> Sicurezza / 2FA)
+// Stato 2FA per la dashboard (Profilo -> Sicurezza / 2FA).
+// App + email gia' attive restano intatte: si aggiunge solo SMS.
 app.get('/api/auth/2fa/status', verifyToken, async (req, res) => {
     try {
         const user = await User.findById(req.userId);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
         res.json({
             enabled: !!user.isTwoFactorEnabled,
+            methods: effectiveTwoFactorMethods(user),
+            available: twoFactorAvailability(user, { smsConfigured: isSmsVerificationConfigured() }),
             backupCodesCount: (user.twoFactorBackupCodes || []).length,
             hasPassword: !!user.passwordHash,
             email: user.email || null,
+            emailMasked: maskEmail(user.email),
+            phoneMasked: maskPhone(user.phone),
+            phoneVerified: !!(user.phone && user.phoneVerifiedAt),
+            smsConfigured: isSmsVerificationConfigured(),
         });
     } catch (error) {
         res.status(500).json({ message: "Errore lettura stato 2FA" });
     }
 });
 
-// 2FA Setup: crea un secret IN ATTESA. Non tocca mai quello
-// attivo; se la 2FA e' gia' attiva il setup e' bloccato.
+// Info challenge login: metodi attivi tra cui scegliere.
+app.post('/api/auth/2fa/challenge-info', async (req, res) => {
+    const challenge = await loadTwoFactorChallenge(req.body.tempId);
+    if (!challenge) return res.status(401).json({ message: 'Sessione di verifica scaduta. Rifai il login.' });
+    const user = await User.findById(challenge.userId);
+    if (!user || !user.isTwoFactorEnabled) return res.status(401).json({ message: 'Sessione di verifica non valida. Rifai il login.' });
+    return res.json(twoFactorChallengeInfo(user));
+});
+
+// Aggiungi/rimuovi SOLO il metodo SMS accanto ad app+email gia'
+// attive (mai toccare metodi attivi esistenti). Se la 2FA non e'
+// attiva, consente di attivarla con email e/o SMS verificati.
+// Richiede password (se impostata) + codice attuale se gia' attiva.
+app.post('/api/auth/2fa/methods', verifyToken, async (req, res) => {
+    try {
+        const user = await User.findById(req.userId);
+        if (!user) return res.status(404).json({ message: "Utente non trovato" });
+        const requested = [...new Set((Array.isArray(req.body.methods) ? req.body.methods : [])
+            .filter((m) => TWO_FACTOR_METHODS.includes(m)))];
+        if (user.passwordHash) {
+            const isMatch = await bcrypt.compare(String(req.body.password || ''), user.passwordHash);
+            if (!isMatch) return res.status(401).json({ message: "Password non corretta" });
+        }
+        const current = effectiveTwoFactorMethods(user);
+        if (user.isTwoFactorEnabled) {
+            const challenge = req.body.tempId ? await loadTwoFactorChallenge(req.body.tempId) : null;
+            if (challenge && String(challenge.userId) !== String(user._id)) {
+                return res.status(401).json({ message: 'Sessione di verifica non valida.' });
+            }
+            const check = await checkAnySecondFactor(user, req.body.token, challenge);
+            if (!check.ok) return res.status(401).json({ message: "Codice di sicurezza attuale non valido" });
+            if (challenge) { challenge.usedAt = new Date(); await challenge.save(); }
+            // Singoli metodi scollegabili/riabilitabili dall'utente.
+            // Mai zero metodi con 2FA accesa: per spegnere tutto
+            // serve disable esplicito. Scollegare un metodo non
+            // scollega email/numero dall'account.
+            if (!requested.length) {
+                return res.status(400).json({ message: 'Lascia almeno un metodo attivo, oppure spegni la 2FA con il pulsante dedicato.' });
+            }
+            if (requested.includes('totp') && !current.includes('totp')) {
+                return res.status(400).json({ message: 'Per riabilitare l\'app autenticazione rifai la configurazione con QR qui sotto.' });
+            }
+            const available = twoFactorAvailability(user, { smsConfigured: isSmsVerificationConfigured() });
+            for (const method of requested) {
+                if (method === 'totp') continue;
+                if (!available[method]) {
+                    return res.status(400).json({
+                        message: method === 'sms'
+                            ? 'Per aggiungere SMS collega e verifica prima il numero di telefono nel Profilo.'
+                            : 'Per email serve un indirizzo email verificato.',
+                    });
+                }
+            }
+            if (current.includes('totp') && !requested.includes('totp')) {
+                // App scollegata: segreto rimosso, riabilitazione
+                // solo con nuova configurazione QR + codice.
+                user.twoFactorSecret = undefined;
+                user.twoFactorPendingSecret = undefined;
+                user.twoFactorPendingExpires = undefined;
+            }
+            user.twoFactorMethods = requested;
+            user.isTwoFactorEnabled = true;
+            await user.save();
+            return res.json({
+                message: 'Metodi 2FA aggiornati: al login scegli tra quelli attivi.',
+                methods: effectiveTwoFactorMethods(user),
+            });
+        }
+        if (!requested.length) return res.status(400).json({ message: 'Scegli almeno un metodo di verifica.' });
+        if (requested.includes('totp')) {
+            return res.status(400).json({ message: 'Per l\'app autenticazione completa prima la configurazione con QR qui sotto.' });
+        }
+        const available = twoFactorAvailability(user, { smsConfigured: isSmsVerificationConfigured() });
+        for (const method of requested) {
+            if (!available[method]) {
+                return res.status(400).json({
+                    message: method === 'sms'
+                        ? 'Per SMS collega e verifica prima il numero di telefono nel Profilo.'
+                        : 'Per email serve un indirizzo email verificato.',
+                });
+            }
+        }
+        const backupCodes = generateBackupCodes();
+        user.twoFactorMethods = requested;
+        user.isTwoFactorEnabled = true;
+        user.twoFactorBackupCodes = backupCodes.map(hashBackupCode);
+        await user.save();
+        return res.json({ message: 'Verifica in due passaggi attivata!', methods: requested, backupCodes });
+    } catch (error) {
+        console.error('2FA methods error:', error.message);
+        return res.status(500).json({ message: 'Aggiornamento metodi 2FA non riuscito.' });
+    }
+});
+
+// Codice email/SMS per confermare modifiche in Sicurezza quando
+// l'utente non usa l'app: challenge monouso legata all'account.
+app.post('/api/auth/2fa/send-method-code', verifyToken, async (req, res) => {
+    try {
+        const user = await User.findById(req.userId);
+        if (!user || !user.isTwoFactorEnabled) return res.status(400).json({ message: "La 2FA non e' attiva su questo account." });
+        const method = req.body.method === 'sms' ? 'sms' : 'email';
+        if (!effectiveTwoFactorMethods(user).includes(method)) {
+            return res.status(400).json({ message: 'Questo metodo non e\' attivo sul tuo account.' });
+        }
+        const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
+        const recent = await TwoFactorChallenge.countDocuments({ userId: user._id, createdAt: { $gt: hourAgo } });
+        if (recent >= 10) return res.status(429).json({ message: 'Troppi codici richiesti: riprova tra un\'ora.' });
+        const tempId = await createTwoFactorChallenge(user, req);
+        const challenge = await loadTwoFactorChallenge(tempId);
+        if (method === 'email') {
+            if (!emailIsVerified(user)) return res.status(400).json({ message: 'Email verificata non disponibile.' });
+            const code = String(crypto.randomInt(100000, 1000000));
+            challenge.emailCodeHash = sha256Hex(code);
+            challenge.emailCodeExpires = new Date(Date.now() + 5 * 60 * 1000);
+            challenge.emailCodeSends = 1;
+            challenge.emailCodeLastSentAt = new Date();
+            await challenge.save();
+            await send2FACodeEmail(user.email, user.name, code);
+            return res.json({ tempId, message: 'Codice inviato via email.' });
+        }
+        if (!isSmsVerificationConfigured() || !user.phone || !user.phoneVerifiedAt) {
+            return res.status(400).json({ message: 'Numero verificato non disponibile per SMS.' });
+        }
+        const sent = await sendPhoneVerificationCode(user.phone);
+        challenge.smsVerificationId = sent.verificationId;
+        challenge.smsCodeSends = 1;
+        challenge.smsCodeLastSentAt = new Date();
+        await challenge.save();
+        return res.json({ tempId, message: 'Codice SMS inviato al numero verificato.' });
+    } catch (error) {
+        console.error('2FA send method code error:', error.message);
+        return res.status(500).json({ message: 'Invio codice non riuscito. Riprova.' });
+    }
+});
+
+// 2FA Setup app: solo se l'app non e' gia' attiva. App esistente
+// intatta, nessuna riconfigurazione da qui.
 app.post('/api/auth/2fa/setup', verifyToken, async (req, res) => {
     try {
         const user = await User.findById(req.userId);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
-        if (user.isTwoFactorEnabled) {
-            return res.status(409).json({ message: "La 2FA e' gia' attiva su questo account. Per cambiarla, prima disattivala con password e codice." });
+        if (effectiveTwoFactorMethods(user).includes('totp') && user.twoFactorSecret) {
+            return res.status(409).json({ message: "L'app autenticazione e' gia' attiva e resta invariata." });
         }
         const label = user.email || user.phone || String(user._id);
         const secret = authenticator.generateSecret();
         const otpauth = authenticator.keyuri(label, 'Matty47ghigo Studios', secret);
         const qrCode = await QRCode.toDataURL(otpauth);
-
         user.twoFactorPendingSecret = secret;
         user.twoFactorPendingExpires = new Date(Date.now() + 15 * 60 * 1000);
         await user.save();
-
         res.json({ secret, qrCode });
     } catch (error) {
         console.error("2FA Setup Error:", error);
@@ -2235,15 +2723,14 @@ app.post('/api/auth/2fa/setup', verifyToken, async (req, res) => {
     }
 });
 
-// 2FA Verify & Enable: conferma col codice del secret in attesa,
-// solo allora diventa attivo. Codici backup restituiti una volta
-// sola e salvati hashata.
+// 2FA Verify app: aggiunge l'app ai metodi esistenti senza
+// toccare email/SMS gia' attivi.
 app.post('/api/auth/2fa/verify', verifyToken, async (req, res) => {
     try {
         const user = await User.findById(req.userId);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
-        if (user.isTwoFactorEnabled) {
-            return res.status(409).json({ message: "La 2FA e' gia' attiva su questo account." });
+        if (effectiveTwoFactorMethods(user).includes('totp') && user.twoFactorSecret) {
+            return res.status(409).json({ message: "L'app autenticazione e' gia' attiva e resta invariata." });
         }
         if (!user.twoFactorPendingSecret
             || (user.twoFactorPendingExpires && user.twoFactorPendingExpires <= Date.now())) {
@@ -2258,38 +2745,44 @@ app.post('/api/auth/2fa/verify', verifyToken, async (req, res) => {
         if (!isValid) {
             return res.status(400).json({ message: "Codice non valido. Verifica che l'ora del dispositivo sia sincronizzata con Internet." });
         }
-        const backupCodes = generateBackupCodes();
+        const current = effectiveTwoFactorMethods(user);
+        const backupCodes = (user.twoFactorBackupCodes || []).length ? null : generateBackupCodes();
         user.twoFactorSecret = user.twoFactorPendingSecret;
         user.twoFactorPendingSecret = undefined;
         user.twoFactorPendingExpires = undefined;
         user.isTwoFactorEnabled = true;
-        user.twoFactorBackupCodes = backupCodes.map(hashBackupCode);
+        user.twoFactorMethods = [...new Set([...current, 'totp'])];
+        if (backupCodes) user.twoFactorBackupCodes = backupCodes.map(hashBackupCode);
         await user.save();
-
-        res.json({ message: "Autenticazione a due fattori abilitata!", backupCodes });
+        res.json({
+            message: "App autenticazione aggiunta!",
+            methods: user.twoFactorMethods,
+            ...(backupCodes ? { backupCodes } : {}),
+        });
     } catch (error) {
         console.error("2FA Verify Error:", error);
         res.status(500).json({ message: "Errore interno durante la verifica 2FA" });
     }
 });
 
-// Rigenera codici backup: richiede password + codice attuale.
-// I vecchi codici smettono di funzionare subito.
+// Rigenera codici backup: richiede password + codice attuale
+// (app, email, SMS o backup). I vecchi smettono subito.
 app.post('/api/auth/2fa/backup-codes', verifyToken, async (req, res) => {
     try {
         const user = await User.findById(req.userId);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
-        if (!user.isTwoFactorEnabled) {
-            return res.status(400).json({ message: "La 2FA non e' attiva su questo account." });
+        if (!user.isTwoFactorEnabled) return res.status(400).json({ message: "La 2FA non e' attiva su questo account." });
+        if (user.passwordHash) {
+            const isMatch = await bcrypt.compare(String(req.body.password || ''), user.passwordHash);
+            if (!isMatch) return res.status(401).json({ message: "Password non corretta" });
         }
-        if (!user.passwordHash) {
-            return res.status(400).json({ message: 'Imposta prima una password dal profilo per rigenerare i codici backup.' });
+        const challenge = req.body.tempId ? await loadTwoFactorChallenge(req.body.tempId) : null;
+        if (challenge && String(challenge.userId) !== String(user._id)) {
+            return res.status(401).json({ message: 'Sessione di verifica non valida.' });
         }
-        const isMatch = await bcrypt.compare(String(req.body.password || ''), user.passwordHash);
-        if (!isMatch) return res.status(401).json({ message: "Password non corretta" });
-        const check = checkSecondFactor(user, req.body.token);
+        const check = await checkAnySecondFactor(user, req.body.token, challenge);
         if (!check.ok) return res.status(401).json({ message: "Codice di sicurezza non valido" });
-
+        if (challenge) { challenge.usedAt = new Date(); await challenge.save(); }
         const backupCodes = generateBackupCodes();
         user.twoFactorBackupCodes = backupCodes.map(hashBackupCode);
         await user.save();
@@ -2299,63 +2792,101 @@ app.post('/api/auth/2fa/backup-codes', verifyToken, async (req, res) => {
     }
 });
 
-// 2FA Disable: richiede password + codice attuale.
+// 2FA Disable: richiede password (se impostata) + codice attuale.
 app.post('/api/auth/2fa/disable', verifyToken, async (req, res) => {
     try {
         const user = await User.findById(req.userId);
         if (!user) return res.status(404).json({ message: "Utente non trovato" });
-        if (!user.isTwoFactorEnabled) {
-            return res.status(400).json({ message: "La 2FA non e' attiva su questo account." });
+        if (!user.isTwoFactorEnabled) return res.status(400).json({ message: "La 2FA non e' attiva su questo account." });
+        if (user.passwordHash) {
+            const isMatch = await bcrypt.compare(String(req.body.password || ''), user.passwordHash);
+            if (!isMatch) return res.status(401).json({ message: "Password non corretta" });
         }
-        if (!user.passwordHash) {
-            return res.status(400).json({ message: 'Imposta prima una password dal profilo per disattivare la 2FA.' });
+        const challenge = req.body.tempId ? await loadTwoFactorChallenge(req.body.tempId) : null;
+        if (challenge && String(challenge.userId) !== String(user._id)) {
+            return res.status(401).json({ message: 'Sessione di verifica non valida.' });
         }
-        const isMatch = await bcrypt.compare(String(req.body.password || ''), user.passwordHash);
-        if (!isMatch) return res.status(401).json({ message: "Password non corretta" });
-        const check = checkSecondFactor(user, req.body.token);
+        const check = await checkAnySecondFactor(user, req.body.token, challenge);
         if (!check.ok) return res.status(401).json({ message: "Codice di sicurezza non valido" });
-
+        if (challenge) { challenge.usedAt = new Date(); await challenge.save(); }
         user.isTwoFactorEnabled = false;
+        user.twoFactorMethods = [];
         user.twoFactorSecret = undefined;
         user.twoFactorPendingSecret = undefined;
         user.twoFactorPendingExpires = undefined;
         user.twoFactorBackupCodes = [];
         await user.save();
-
         res.json({ message: "Autenticazione a due fattori disabilitata" });
     } catch (error) {
         res.status(500).json({ message: "Errore durante la disabilitazione" });
     }
 });
 
-// Codice 2FA via email: solo dentro una challenge valida creata
-// dopo il primo fattore. Codice hashata, scadenza 5 minuti,
-// max 3 invii per challenge.
+// Codice 2FA via email: solo challenge valida e metodo email
+// attivo. Hash, 5 minuti, max 3 invii, cooldown 60 secondi.
 app.post('/api/auth/2fa/send-email-code', async (req, res) => {
     try {
         const challenge = await loadTwoFactorChallenge(req.body.tempId);
-        if (!challenge) {
-            return res.status(401).json({ message: 'Sessione di verifica scaduta. Rifai il login e riprova.' });
-        }
+        if (!challenge) return res.status(401).json({ message: 'Sessione di verifica scaduta. Rifai il login e riprova.' });
         const user = await User.findById(challenge.userId);
-        if (!user || !user.isTwoFactorEnabled) {
-            return res.status(401).json({ message: 'Sessione di verifica non valida. Rifai il login.' });
+        if (!user || !user.isTwoFactorEnabled) return res.status(401).json({ message: 'Sessione di verifica non valida. Rifai il login.' });
+        if (!effectiveTwoFactorMethods(user).includes('email') || !emailIsVerified(user)) {
+            return res.status(400).json({ message: "Metodo email non attivo: usa l'app authenticator, SMS o un codice backup." });
         }
-        if (!user.email) return res.status(400).json({ message: "Email non configurata su questo account: usa l'app authenticator o un codice backup." });
-        if (challenge.emailCodeSends >= 3) {
-            return res.status(429).json({ message: "Troppi codici email richiesti. Aspetta e rifai il login." });
+        if (challenge.emailCodeSends >= 3) return res.status(429).json({ message: "Troppi codici email richiesti. Aspetta e rifai il login." });
+        if (challenge.emailCodeLastSentAt && Date.now() - new Date(challenge.emailCodeLastSentAt).getTime() < 60 * 1000) {
+            return res.status(429).json({ code: 'email_cooldown', message: 'Aspetta un minuto prima di chiedere un altro codice email.' });
         }
         const code = String(crypto.randomInt(100000, 1000000));
         challenge.emailCodeHash = sha256Hex(code);
         challenge.emailCodeExpires = new Date(Date.now() + 5 * 60 * 1000);
         challenge.emailCodeSends += 1;
+        challenge.emailCodeLastSentAt = new Date();
         await challenge.save();
-
         await send2FACodeEmail(user.email, user.name, code);
-        res.json({ message: "Codice inviato via email. Verifica la tua casella di posta." });
+        res.json({ message: "Codice inviato via email. Verifica la tua casella di posta.", resendAfterSeconds: 60 });
     } catch (error) {
         console.error("Send 2FA Email Error:", error);
         res.status(500).json({ message: "Errore durante l'invio del codice" });
+    }
+});
+
+// Codice 2FA via SMS: solo challenge valida, metodo SMS attivo e
+// numero verificato. Anti-abuso costi: max 2 invii per challenge,
+// cooldown 60 secondi, tetti per utente/IP/giornaliero SMS.
+app.post('/api/auth/2fa/send-sms-code', async (req, res) => {
+    try {
+        const challenge = await loadTwoFactorChallenge(req.body.tempId);
+        if (!challenge) return res.status(401).json({ message: 'Sessione di verifica scaduta. Rifai il login e riprova.' });
+        const user = await User.findById(challenge.userId);
+        if (!user || !user.isTwoFactorEnabled) return res.status(401).json({ message: 'Sessione di verifica non valida. Rifai il login.' });
+        if (!effectiveTwoFactorMethods(user).includes('sms')) {
+            return res.status(400).json({ message: "Metodo SMS non attivo su questo account." });
+        }
+        if (!isSmsVerificationConfigured() || !user.phone || !user.phoneVerifiedAt) {
+            return res.status(400).json({ message: "Numero verificato non disponibile: usa app o email." });
+        }
+        if (challenge.smsCodeSends >= 2) return res.status(429).json({ message: "Troppi codici SMS richiesti. Aspetta e rifai il login." });
+        if (challenge.smsCodeLastSentAt && Date.now() - new Date(challenge.smsCodeLastSentAt).getTime() < 60 * 1000) {
+            return res.status(429).json({ code: 'sms_cooldown', message: 'Aspetta un minuto prima di chiedere un altro codice SMS.' });
+        }
+        const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
+        const [byUser, globalDay] = await Promise.all([
+            TwoFactorChallenge.countDocuments({ userId: user._id, smsCodeLastSentAt: { $gt: hourAgo } }),
+            TwoFactorChallenge.countDocuments({ smsCodeLastSentAt: { $gt: new Date(Date.now() - 24 * 60 * 60 * 1000) } }),
+        ]);
+        if (byUser >= 5 || globalDay >= 100) {
+            return res.status(429).json({ code: 'sms_rate_limited', message: 'Troppi codici SMS richiesti: riprova tra un\'ora o usa app/email.' });
+        }
+        const sent = await sendPhoneVerificationCode(user.phone);
+        challenge.smsVerificationId = sent.verificationId;
+        challenge.smsCodeSends += 1;
+        challenge.smsCodeLastSentAt = new Date();
+        await challenge.save();
+        res.json({ message: "Codice SMS inviato al numero verificato.", resendAfterSeconds: 60 });
+    } catch (error) {
+        console.error("Send 2FA SMS Error:", error.message);
+        res.status(500).json({ message: "Errore durante l'invio del codice SMS" });
     }
 });
 

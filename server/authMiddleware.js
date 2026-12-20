@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const { contactCompletion, effectiveTwoFactorMethods } = require('./authVerification');
 const { User, StaffRole, PERMISSIONS, isAdminEmail, fixAdminRoles, refreshEffectivePicture } = require('./db');
 
 // Verify JWT token middleware
@@ -155,6 +156,8 @@ const sanitizeUser = (user, access = null) => {
     delete userObj.resetPasswordToken;
     delete userObj.resetPasswordExpires;
     delete userObj.verificationToken;
+    userObj.contactCompletion = contactCompletion(userObj);
+    userObj.twoFactorMethods = effectiveTwoFactorMethods(userObj);
     return userObj;
 };
 

@@ -123,40 +123,10 @@ const Checkout = () => {
     }
   };
 
-  const handleRegister = async (e) => {
+  const handleRegister = (e) => {
     e.preventDefault();
-    setLoading(true);
-    setError("");
-
-    if (registerPassword !== registerConfirmPassword) {
-      setError("Le password non coincidono");
-      setLoading(false);
-      return;
-    }
-
-    if (registerPassword.length < 8) {
-      setError("La password deve essere di almeno 8 caratteri");
-      setLoading(false);
-      return;
-    }
-
-    try {
-      const res = await axios.post("/api/auth/register", {
-        name: registerName,
-        email: registerEmail,
-        password: registerPassword,
-      });
-
-      setSuccess(res.data.message || "Registrazione completata: verifica l'email, poi accedi per continuare.");
-      setAuthMode("login");
-      setLoginEmail(registerEmail);
-    } catch (err) {
-      setError(
-        err.response?.data?.message || "Errore durante la registrazione",
-      );
-    } finally {
-      setLoading(false);
-    }
+    localStorage.setItem("auth_return_to", "/checkout");
+    navigate("/register");
   };
 
   const handleGitHubLogin = () => startGitHubLogin("/checkout");
@@ -183,6 +153,11 @@ const Checkout = () => {
         },
         { withCredentials: true },
       );
+      if (response.data.completionRequired) {
+        sessionStorage.setItem("completionToken", response.data.completionToken);
+        localStorage.setItem("auth_return_to", "/checkout");
+        navigate("/completa-account"); return;
+      }
       if (response.data.message === "2FA_REQUIRED") {
         localStorage.setItem("tempUserId", response.data.userId);
         localStorage.setItem("tempId", response.data.tempId);
@@ -198,6 +173,12 @@ const Checkout = () => {
   // Login Telegram tramite bot: stessa risposta del widget.
   const handleTelegramBotResult = (data) => {
     localStorage.setItem("auth_provider", "telegram");
+    if (data.completionRequired) {
+      sessionStorage.setItem("completionToken", data.completionToken);
+      localStorage.setItem("auth_return_to", "/checkout");
+      navigate("/completa-account");
+      return;
+    }
     if (data.message === "2FA_REQUIRED") {
       localStorage.setItem("tempUserId", data.userId);
       localStorage.setItem("tempId", data.tempId);
@@ -1000,7 +981,7 @@ const Checkout = () => {
                           >
                             {loading
                               ? "Registrazione in corso..."
-                              : "Crea Account"}
+                              : "Continua: verifica email e numero"}
                           </button>
                         </form>
                       )}

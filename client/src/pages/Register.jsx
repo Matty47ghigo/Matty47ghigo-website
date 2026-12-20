@@ -4,6 +4,7 @@ import { UserPlus, ArrowRight } from 'lucide-react';
 import axios from 'axios';
 import { useNavigate, Link } from 'react-router-dom';
 import PhoneVerification from '../components/PhoneVerification';
+import EmailVerification from '../components/EmailVerification';
 
 const Register = () => {
     const navigate = useNavigate();
@@ -20,6 +21,7 @@ const Register = () => {
     const [success, setSuccess] = useState('');
     const [loading, setLoading] = useState(false);
     const [phoneVerification, setPhoneVerification] = useState({ enabled: false, token: '', verified: false });
+    const [emailVerification, setEmailVerification] = useState({ token: '', verified: false });
 
     const handleChange = (e) => {
         setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -27,8 +29,16 @@ const Register = () => {
 
     const handleRegister = async (e) => {
         e.preventDefault();
-        if (formData.phone.trim() && phoneVerification.enabled && !phoneVerification.verified) {
-            setError('Verifica il numero con il codice SMS prima di registrarti, oppure togli il telefono e collegalo dopo dal Profilo.');
+        if (!emailVerification.verified) {
+            setError('Passo 1: verifica la email con il codice che ti inviamo.');
+            return;
+        }
+        if (!formData.phone.trim()) {
+            setError('Il numero di telefono e obbligatorio.');
+            return;
+        }
+        if (!phoneVerification.verified) {
+            setError('Passo 2: verifica il numero con il codice SMS.');
             return;
         }
         setLoading(true);
@@ -36,13 +46,14 @@ const Register = () => {
         try {
             const res = await axios.post('/api/auth/register', {
                 ...formData,
-                ...(phoneVerification.token ? { phoneVerificationToken: phoneVerification.token } : {}),
+                phoneVerificationToken: phoneVerification.token,
+                emailVerificationToken: emailVerification.token,
             });
             setSuccess(res.data.message);
             // After 5 seconds, redirect to login
             setTimeout(() => navigate('/login'), 5000);
         } catch (err) {
-            setError(err.response?.data?.message || 'Error during registration. Please check your data.');
+            setError(err.response?.data?.message || 'Registrazione non riuscita. Controlla i dati e riprova.');
         } finally {
             setLoading(false);
         }
@@ -75,7 +86,7 @@ const Register = () => {
                         </h1>
                     </motion.div>
                     <h2 style={{ fontSize: '0.875rem', fontWeight: 500, color: 'var(--text-muted)' }}>
-                        Create your Matty47ghigo Studios account
+                        Crea il tuo account: email e numero obbligatori, con codice di verifica per entrambi
                     </h2>
                 </div>
 
@@ -119,7 +130,7 @@ const Register = () => {
                                 textAlign: 'center'
                             }}
                         >
-                            <div style={{ fontSize: '2rem', marginBottom: '1rem' }}>📩</div>
+                            <div style={{ fontSize: '2rem', marginBottom: '1rem' }}>✅</div>
                             {success}
                         </motion.div>
                     )}
@@ -146,23 +157,24 @@ const Register = () => {
                             </div>
 
                             <div className="input-group" style={{ marginBottom: 0 }}>
-                                <label className="input-label">Email</label>
+                                <label className="input-label">Passo 1 · Email (obbligatoria)</label>
                                 <input 
                                     type="email" name="email" placeholder="john.doe@example.com" required
                                     value={formData.email} onChange={handleChange}
                                     className="input-field"
                                 />
+                                <EmailVerification purpose="register" email={formData.email} name={formData.name} onStateChange={setEmailVerification} />
                             </div>
 
                             <div className="input-group" style={{ marginBottom: 0 }}>
-                                <label className="input-label">Telefono (facoltativo)</label>
+                                <label className="input-label">Passo 2 · Telefono (obbligatorio)</label>
                                 <input
-                                    type="tel" name="phone" autoComplete="tel" placeholder="+39 331 1234567"
+                                    type="tel" name="phone" autoComplete="tel" placeholder="+39 331 1234567" required
                                     value={formData.phone} onChange={handleChange}
                                     className="input-field"
                                 />
                                 <p style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: '0.4rem' }}>
-                                    Se lo salvi, potrai accedere anche col numero di telefono e la stessa password.
+                                    Verifica con codice SMS: potrai accedere anche col numero e la stessa password.
                                 </p>
                                 {formData.phone.trim() && (
                                     <PhoneVerification
@@ -207,7 +219,7 @@ const Register = () => {
                                 className="btn-primary"
                                 style={{ marginTop: '1rem', padding: '1.25rem' }}
                             >
-                                {loading ? 'Creating account...' : 'Create Account'} <ArrowRight size={18} />
+                                {loading ? 'Creazione account...' : 'Crea account'} <ArrowRight size={18} />
                             </button>
                         </form>
                     )}
