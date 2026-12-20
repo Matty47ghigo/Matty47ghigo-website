@@ -31,6 +31,7 @@ const IMPLIED = {
     'products.manage': ['products.view'],
     'coupons.manage': ['coupons.view'],
     'newsletter.manage': ['newsletter.view'],
+    'quotes.reply': ['quotes.view'],
 };
 const expandPermissions = (perms) => {
     const set = new Set((perms || []).filter((p) => PERMISSIONS.includes(p)));

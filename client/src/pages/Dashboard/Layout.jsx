@@ -26,6 +26,7 @@ import {
   RefreshCw,
   Download,
   ShieldCheck,
+  FileText,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -48,6 +49,7 @@ import AdminSync from "./AdminSync";
 import AdminDownloads from "./AdminDownloads";
 import AdminRoles from "./AdminRoles";
 import AdminMaintenance from "./AdminMaintenance";
+import AdminQuotes from "./AdminQuotes";
 import api from "../../utils/api";
 
 const DashboardLayout = () => {
@@ -56,6 +58,7 @@ const DashboardLayout = () => {
   const [isSidebarOpen, setSidebarOpen] = useState(true);
   const [isMobileNavOpen, setMobileNavOpen] = useState(false);
   const [user, setUser] = useState(() => JSON.parse(localStorage.getItem("user") || "{}"));
+  const [newQuotes, setNewQuotes] = useState(0);
   const permissions = user.permissions || [];
   const isOwner = !!user.isAdmin;
   const can = (perm) => isOwner || permissions.includes(perm);
@@ -72,6 +75,27 @@ const DashboardLayout = () => {
       })
       .catch(() => {});
   }, []);
+
+  // Badge notifiche preventivi: numero di richieste Nuovo.
+  // Si aggiorna all'apertura dashboard, quando Mattia legge/risponde
+  // (evento quotes-updated) e ogni minuto.
+  const canSeeQuotes = can("quotes.view");
+  useEffect(() => {
+    if (!canSeeQuotes) return undefined;
+    const loadNewQuotes = () => {
+      api.get("/api/admin/quotes/unread-count")
+        .then((res) => setNewQuotes(res.data?.newCount || 0))
+        .catch(() => {});
+    };
+    loadNewQuotes();
+    const timer = setInterval(loadNewQuotes, 60000);
+    window.addEventListener("quotes-updated", loadNewQuotes);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("quotes-updated", loadNewQuotes);
+    };
+  }, [canSeeQuotes]);
+
   // On mobile the drawer always shows the full navigation labels
   const showLabels = isSidebarOpen || isMobileNavOpen;
 
@@ -114,6 +138,7 @@ const DashboardLayout = () => {
 
   // Sezioni staff: solo quelle permesse dal ruolo (proprietario: tutte).
   const staffItems = [
+    { name: "Preventivi", path: "/dashboard/quotes", icon: FileText, perm: "quotes.view", badge: newQuotes },
     { name: "Ordini Shop", path: "/dashboard/admin-orders", icon: ShoppingCart, perm: "orders.view" },
     { name: "Prodotti", path: "/dashboard/admin-products", icon: Package, perm: "products.view" },
     { name: "Coupon", path: "/dashboard/coupons", icon: Tag, perm: "coupons.view" },
@@ -210,7 +235,28 @@ const DashboardLayout = () => {
               >
                 <Icon size={20} />
                 {showLabels && <span>{item.name}</span>}
-                {isActive && showLabels && item.adminOnly && (
+                {item.badge > 0 && (
+                  <span
+                    aria-label={`${item.badge} nuovi preventivi`}
+                    style={{
+                      marginLeft: "auto",
+                      background: "#ef4444",
+                      color: "white",
+                      fontSize: "11px",
+                      minWidth: "22px",
+                      height: "22px",
+                      padding: "0 6px",
+                      borderRadius: "100px",
+                      fontWeight: 800,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    {item.badge}
+                  </span>
+                )}
+                {isActive && showLabels && item.adminOnly && !item.badge && (
                   <span
                     style={{
                       marginLeft: "auto",
@@ -302,6 +348,7 @@ const DashboardLayout = () => {
             <Route path="/orders" element={<Orders />} />
             <Route path="/support" element={<Support />} />
             <Route path="/downloads" element={isOwner ? <Navigate to="/dashboard/admin-downloads" replace /> : <Downloads />} />
+            {can("quotes.view") && <Route path="/quotes" element={<AdminQuotes />} />}
             {can("orders.view") && <Route path="/admin-orders" element={<AdminOrders />} />}
             {can("products.view") && <Route path="/admin-products" element={<AdminProducts />} />}
             {can("coupons.view") && <Route path="/coupons" element={<AdminCoupons />} />}

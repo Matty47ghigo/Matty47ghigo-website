@@ -43,6 +43,7 @@ import Privacy from "./pages/Privacy";
 import Refund from "./pages/Refund";
 import Terms from "./pages/Terms";
 import NewsletterVerify from "./pages/NewsletterVerify";
+import QuoteRequest from "./pages/QuoteRequest";
 
 function AdminAliasRedirect() {
   const { pathname, search } = useLocation();
@@ -75,6 +76,7 @@ function App() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/shop" element={<Shop />} />
+          <Route path="/preventivo" element={<QuoteRequest />} />
           <Route path="/cart" element={<Cart />} />
           <Route path="/checkout" element={<Checkout />} />
           <Route path="/checkout/success" element={<CheckoutSuccess />} />

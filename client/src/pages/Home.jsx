@@ -446,6 +446,18 @@ const Home = () => {
             Esperienza
           </a>
           <Link
+            to="/preventivo"
+            className="nav-link"
+            style={{
+              textDecoration: "none",
+              fontSize: "0.85rem",
+              fontWeight: 700,
+              color: "white",
+            }}
+          >
+            Preventivo
+          </Link>
+          <Link
             to="/shop"
             className="nav-link"
             style={{
@@ -644,6 +656,13 @@ const Home = () => {
                 Esperienza
               </a>
               <Link
+                to="/preventivo"
+                onClick={() => setIsMobileMenuOpen(false)}
+                style={{ color: "white", textDecoration: "none" }}
+              >
+                Chiedi un preventivo
+              </Link>
+              <Link
                 to="/shop"
                 onClick={() => setIsMobileMenuOpen(false)}
                 style={{ color: "var(--accent)", textDecoration: "none" }}
@@ -801,39 +820,32 @@ const Home = () => {
 
           <motion.div
             variants={itemVariants}
+            className="quote-hero-actions"
             style={{
               display: "flex",
-              gap: "1.5rem",
+              gap: "1rem",
               justifyContent: "center",
               flexWrap: "wrap",
             }}
           >
-            <a
-              href="#services"
+            <Link
+              to="/preventivo"
               className="btn-primary"
               style={{
                 padding: "1rem 2.5rem",
                 width: "auto",
                 fontSize: "1rem",
+                display: "inline-flex",
+                alignItems: "center",
+                textDecoration: "none",
               }}
             >
-              Inizia Ora{" "}
+              Chiedi un preventivo
               <ArrowRight size={18} style={{ marginLeft: "0.75rem" }} />
-            </a>
-            <a
-              href="#experience"
-              className="btn-secondary"
-              style={{
-                padding: "1rem 2.5rem",
-                width: "auto",
-                fontSize: "1rem",
-              }}
-            >
-              Visualizza Expertise
-            </a>
+            </Link>
             <Link
               to="/shop"
-              className="btn-primary"
+              className="btn-secondary"
               style={{
                 padding: "1rem 2.5rem",
                 width: "auto",
@@ -847,6 +859,12 @@ const Home = () => {
               Vedi prezzi
             </Link>
           </motion.div>
+          <motion.p
+            variants={itemVariants}
+            style={{ marginTop: "1.1rem", color: "var(--text-dim)", fontSize: "0.9rem" }}
+          >
+            Preventivo gratuito e senza login: ti rispondiamo via email.
+          </motion.p>
         </motion.div>
       </section>
 
@@ -1795,16 +1813,17 @@ const Home = () => {
             Disponibile per consulenze e collaborazioni strategiche.
           </p>
           <Link
-            to="/dashboard/support"
+            to="/preventivo"
             className="btn-primary"
             style={{
               width: "auto",
               padding: "1.25rem 3.5rem",
               display: "inline-flex",
               fontSize: "1.1rem",
+              textDecoration: "none",
             }}
           >
-            Contattami
+            Chiedi un preventivo
           </Link>
 
           <div

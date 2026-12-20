@@ -24,6 +24,8 @@ const PERMISSION_LABELS = {
     'users.view': 'Utenti: vedere elenco utenti (sola lettura)',
     'newsletter.view': 'Newsletter: vedere gli iscritti',
     'newsletter.manage': 'Newsletter: creare e inviare post',
+    'quotes.view': 'Preventivi: vedere le richieste di preventivo',
+    'quotes.reply': 'Preventivi: rispondere ai clienti dalla dashboard',
     'analytics.view': 'Analytics: vedere le statistiche',
     'maintenance.manage': 'Manutenzione: attivare/disattivare la manutenzione del sito',
 };

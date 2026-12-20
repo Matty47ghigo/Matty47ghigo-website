@@ -19,6 +19,7 @@ const PERMISSIONS = [
     'coupons.view', 'coupons.manage',
     'users.view',
     'newsletter.view', 'newsletter.manage',
+    'quotes.view', 'quotes.reply',
     'analytics.view',
     'maintenance.manage',
 ];
@@ -403,6 +404,43 @@ const DeliveryChunkSchema = new mongoose.Schema({
 });
 DeliveryChunkSchema.index({ deliveryId: 1, index: 1 }, { unique: true });
 
+// Richieste di preventivo dal modulo pubblico (senza login).
+// Mattia le gestisce da Dashboard -> Preventivi e risponde da li':
+// la risposta parte via email al cliente e resta in cronologia.
+const QuoteRequestSchema = new mongoose.Schema({
+    name: { type: String, required: true, trim: true, maxlength: 100 },
+    email: { type: String, required: true, lowercase: true, trim: true, maxlength: 254 },
+    phone: { type: String, default: '', trim: true, maxlength: 40 },
+    projectType: {
+        type: String,
+        enum: ['sito-web', 'ecommerce', 'bot-automazioni', 'consulenza', 'social', 'altro'],
+        default: 'sito-web'
+    },
+    description: { type: String, required: true, trim: true, maxlength: 4000 },
+    budget: { type: String, default: '', trim: true, maxlength: 80 },
+    status: { type: String, enum: ['new', 'read', 'replied'], default: 'new', index: true },
+    messages: [{
+        sender: { type: String, enum: ['client', 'staff'], required: true },
+        authorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        authorName: { type: String, default: '' },
+        content: { type: String, required: true, maxlength: 8000 },
+        date: { type: Date, default: Date.now }
+    }],
+    // Notifica email immediata a business.matty47ghigo@gmail.com.
+    notificationEmailSent: { type: Boolean, default: false },
+    notificationEmailError: { type: String, default: '' },
+    readAt: Date,
+    repliedAt: Date,
+    lastMessageAt: { type: Date, default: Date.now },
+    // Solo hash dell'IP, per rate limit antispam (mai IP in chiaro).
+    ipHash: { type: String, default: '', index: true },
+    createdAt: { type: Date, default: Date.now, index: true },
+    updatedAt: { type: Date, default: Date.now }
+});
+QuoteRequestSchema.index({ status: 1, createdAt: -1 });
+QuoteRequestSchema.index({ ipHash: 1, createdAt: -1 });
+QuoteRequestSchema.index({ email: 1, createdAt: -1 });
+
 // Ruoli personalizzati per il personale assunto (Assistenza,
 // Sviluppatore, Moderatore, Vendite...). Creati e assegnati solo
 // dal proprietario; i permessi sono quelli in PERMISSIONS.
@@ -471,6 +509,7 @@ const NewsletterPost = mongoose.model('NewsletterPost', NewsletterPostSchema);
 const DiscountRedemption = mongoose.model('DiscountRedemption', DiscountRedemptionSchema);
 const Delivery = mongoose.model('Delivery', DeliverySchema);
 const DeliveryChunk = mongoose.model('DeliveryChunk', DeliveryChunkSchema);
+const QuoteRequest = mongoose.model('QuoteRequest', QuoteRequestSchema);
 const StaffRole = mongoose.model('StaffRole', StaffRoleSchema);
 const TelegramLoginToken = mongoose.model('TelegramLoginToken', TelegramLoginTokenSchema);
 const TwoFactorChallenge = mongoose.model('TwoFactorChallenge', TwoFactorChallengeSchema);
@@ -693,6 +732,7 @@ module.exports = {
     DiscountRedemption,
     Delivery,
     DeliveryChunk,
+    QuoteRequest,
     StaffRole,
     TelegramLoginToken,
     TwoFactorChallenge,

@@ -12,6 +12,17 @@ const transporter = nodemailer.createTransport({
 });
 
 const APP_URL = process.env.APP_URL || 'https://matty47ghigo-studios.it';
+const BUSINESS_EMAIL = 'business.matty47ghigo@gmail.com';
+
+// I dati inseriti dai visitatori (modulo preventivo) non devono mai
+// finire grezzi nell'HTML delle email.
+const escapeHtml = (value) => String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+const textToHtml = (value) => escapeHtml(value).replace(/\n/g, '<br>');
 
 const sendVerificationEmail = async (email, name, token) => {
     const html = `
@@ -276,6 +287,71 @@ const sendNewsletterPostEmail = async (email, title, content) => {
     });
 };
 
+// Notifica immediata a Mattia: nuovo preventivo dal modulo pubblico.
+// La gestione e la risposta avvengono in Dashboard -> Preventivi.
+const sendQuoteNotificationEmail = async (quote) => {
+    const projectLabels = {
+        'sito-web': 'Sito web',
+        ecommerce: 'E-commerce',
+        'bot-automazioni': 'Bot e automazioni',
+        consulenza: 'Consulenza',
+        social: 'Social media',
+        altro: 'Altro'
+    };
+    const html = `
+    <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden; background-color: #ffffff;">
+        <div style="background: #050505; padding: 32px 20px; text-align: center; border-bottom: 4px solid #00e5ff;">
+            <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 800;">Nuovo preventivo 📩</h1>
+        </div>
+        <div style="padding: 36px 32px; color: #1e293b;">
+            <p style="margin: 0 0 8px;"><b>${escapeHtml(quote.name)}</b> ha chiesto un preventivo.</p>
+            <p style="margin: 0 0 4px;">Email: <b>${escapeHtml(quote.email)}</b></p>
+            ${quote.phone ? `<p style="margin: 0 0 4px;">Telefono: <b>${escapeHtml(quote.phone)}</b></p>` : ''}
+            <p style="margin: 0 0 4px;">Tipo di progetto: <b>${escapeHtml(projectLabels[quote.projectType] || quote.projectType)}</b></p>
+            ${quote.budget ? `<p style="margin: 0 0 4px;">Budget indicativo: <b>${escapeHtml(quote.budget)}</b></p>` : ''}
+            <div style="background: #f8fafc; padding: 20px; border-radius: 12px; border: 1px solid #f1f5f9; margin: 24px 0; line-height: 1.6;">${textToHtml(quote.description)}</div>
+            <div style="text-align: center;">
+                <a href="${APP_URL}/dashboard/quotes" style="display: inline-block; padding: 14px 36px; background-color: #050505; color: #00e5ff; text-decoration: none; border-radius: 12px; font-weight: 700;">Apri Dashboard Preventivi</a>
+            </div>
+            <p style="font-size: 13px; color: #64748b; margin-top: 24px;">Rispondi direttamente dalla dashboard: la risposta parte via email al cliente e resta salvata nella cronologia.</p>
+        </div>
+    </div>`;
+    await transporter.sendMail({
+        from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
+        to: BUSINESS_EMAIL,
+        replyTo: quote.email,
+        subject: `📩 Nuovo preventivo da ${String(quote.name).slice(0, 80)}`,
+        html,
+        text: `Nuovo preventivo da ${quote.name} (${quote.email})${quote.phone ? `, tel. ${quote.phone}` : ''}\nTipo: ${projectLabels[quote.projectType] || quote.projectType}${quote.budget ? `\nBudget: ${quote.budget}` : ''}\n\n${quote.description}\n\nGestiscilo in ${APP_URL}/dashboard/quotes`
+    });
+};
+
+// Risposta scritta da Mattia in dashboard, inviata al cliente.
+const sendQuoteReplyEmail = async (quote, content) => {
+    const html = `
+    <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden; background-color: #ffffff;">
+        <div style="background: #050505; padding: 32px 20px; text-align: center;">
+            <h1 style="color: #00e5ff; margin: 0; font-size: 24px; font-weight: 800;">Matty47ghigo Studios</h1>
+        </div>
+        <div style="padding: 36px 32px; color: #1e293b; line-height: 1.7;">
+            <p>Ciao <b>${escapeHtml(quote.name)}</b>,</p>
+            <p>grazie per la tua richiesta di preventivo. Ecco la nostra risposta:</p>
+            <div style="background: #f8fafc; padding: 20px; border-radius: 12px; border: 1px solid #f1f5f9; margin: 24px 0;">${textToHtml(content)}</div>
+            <p>Puoi rispondere a questa email per continuare la conversazione.</p>
+            <p>A presto,<br><b>Matty47ghigo Studios</b></p>
+        </div>
+        <div style="background-color: #f1f5f9; padding: 16px; text-align: center; font-size: 11px; color: #94a3b8;">© 2026 Matty47ghigo Studios</div>
+    </div>`;
+    await transporter.sendMail({
+        from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
+        to: quote.email,
+        replyTo: BUSINESS_EMAIL,
+        subject: 'Risposta alla tua richiesta di preventivo — Matty47ghigo Studios',
+        html,
+        text: `Ciao ${quote.name},\n\ngrazie per la tua richiesta di preventivo. Ecco la nostra risposta:\n\n${content}\n\nPuoi rispondere a questa email per continuare la conversazione.\n\nA presto,\nMatty47ghigo Studios`
+    });
+};
+
 module.exports = {
     sendVerificationEmail,
     sendTicketClosedEmail,
@@ -284,5 +360,7 @@ module.exports = {
     sendPasswordResetEmail,
     sendNewsletterVerificationEmail,
     sendNewsletterWelcomeEmail,
-    sendNewsletterPostEmail
+    sendNewsletterPostEmail,
+    sendQuoteNotificationEmail,
+    sendQuoteReplyEmail
 };

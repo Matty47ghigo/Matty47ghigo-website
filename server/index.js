@@ -13,6 +13,7 @@ const shopRoutes = require('./shopRoutes');
 const downloadRoutes = require('./downloadRoutes');
 const newsletterRoutes = require('./newsletterRoutes');
 const roleRoutes = require('./roleRoutes');
+const quoteRoutes = require('./quoteRoutes');
 const { router: maintenanceRoutes, maintenanceMiddleware } = require('./maintenanceRoutes');
 const { authenticator } = require('otplib');
 const { generateToken, sanitizeUser, verifyToken, isAdmin, requirePermission, getAccess, setTokenCookie } = require('./authMiddleware');
@@ -71,6 +72,7 @@ app.use(bodyParser.json());
 app.use('/api', roleRoutes);
 app.use('/api/shop', shopRoutes);
 app.use('/api/newsletter', newsletterRoutes);
+app.use('/api', quoteRoutes);
 
 // --- Middleware ---
 app.use(async (req, res, next) => {
