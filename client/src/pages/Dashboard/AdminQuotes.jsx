@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { FileText, Mail, Phone, Send, Trash2 } from "lucide-react";
+import { FileText, Mail, Phone, RefreshCw, Send, Trash2 } from "lucide-react";
 import api from "../../utils/api";
 
 const PROJECT_LABELS = {
@@ -53,7 +53,24 @@ export default function AdminQuotes() {
 
   useEffect(() => {
     load();
+    // Le risposte email dei clienti si sincronizzano dal server:
+    // aggiorna elenco/badge ogni minuto mentre la dashboard e' aperta.
+    const timer = setInterval(load, 60000);
+    return () => clearInterval(timer);
   }, [load]);
+
+  const syncEmail = async () => {
+    setError("");
+    setNotice("");
+    try {
+      const res = await api.post("/api/admin/quotes/sync-email");
+      setNotice(res.data.message || "Email sincronizzate.");
+      load();
+      window.dispatchEvent(new Event("quotes-updated"));
+    } catch (err) {
+      setError(err.response?.data?.message || "Sincronizzazione email non riuscita.");
+    }
+  };
 
   const openQuote = async (quote) => {
     setError("");
@@ -130,7 +147,18 @@ export default function AdminQuotes() {
       <p style={{ color: "var(--text-muted)", marginBottom: "1.5rem", lineHeight: 1.6 }}>
         Richieste dal modulo pubblico, senza login. Aprine una per leggerla e
         rispondi direttamente da qui: la risposta parte via email al cliente.
+        Quando il cliente risponde alla mail, la sua risposta compare qui
+        in conversazione con badge e notifica email.
       </p>
+
+      <button
+        type="button"
+        onClick={syncEmail}
+        className="btn-secondary"
+        style={{ width: "auto", padding: "0.7rem 1.2rem", marginBottom: "1.25rem" }}
+      >
+        <RefreshCw size={16} /> Sincronizza risposte email
+      </button>
 
       {error && (
         <div role="alert" style={{ background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.4)", color: "#fca5a5", borderRadius: "0.75rem", padding: "0.9rem 1rem", marginBottom: "1rem" }}>
@@ -178,7 +206,7 @@ export default function AdminQuotes() {
                   <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", alignItems: "center", marginBottom: "0.35rem" }}>
                     <b style={{ overflowWrap: "anywhere" }}>{quote.name}</b>
                     <span style={{ background: st.bg, color: st.color, borderRadius: "100px", padding: "0.12rem 0.6rem", fontSize: "0.72rem", fontWeight: 800, whiteSpace: "nowrap" }}>
-                      {st.label}
+                      {quote.unreadClientMessages > 0 ? `Nuova risposta (${quote.unreadClientMessages})` : st.label}
                     </span>
                   </div>
                   <div style={{ color: "var(--text-muted)", fontSize: "0.85rem", overflowWrap: "anywhere" }}>
@@ -215,7 +243,7 @@ export default function AdminQuotes() {
                       {PROJECT_LABELS[selected.projectType] || selected.projectType}
                       {selected.budget ? ` · Budget: ${selected.budget}` : ""}
                       <br />
-                      Ricevuto il {formatDate(selected.createdAt)}
+                      Ricevuto il {formatDate(selected.createdAt)}{selected.threadCode ? ` · Conversazione ${selected.threadCode}` : ""}
                     </p>
                   </div>
                   <span

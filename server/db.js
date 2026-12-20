@@ -419,11 +419,21 @@ const QuoteRequestSchema = new mongoose.Schema({
     description: { type: String, required: true, trim: true, maxlength: 4000 },
     budget: { type: String, default: '', trim: true, maxlength: 80 },
     status: { type: String, enum: ['new', 'read', 'replied'], default: 'new', index: true },
+    // Codice univoco conversazione email: sta in oggetto e nel
+    // Reply-To business.matty47ghigo+preventivo-<codice>@gmail.com,
+    // cosi' la risposta email del cliente si aggancia a questo
+    // preventivo e a nessun altro.
+    threadCode: { type: String, unique: true, sparse: true, index: true },
+    outboundMessageIds: [{ type: String }],
+    inboundMessageIds: [{ type: String }],
+    unreadClientMessages: { type: Number, default: 0 },
+    lastClientReplyAt: Date,
     messages: [{
         sender: { type: String, enum: ['client', 'staff'], required: true },
         authorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
         authorName: { type: String, default: '' },
         content: { type: String, required: true, maxlength: 8000 },
+        emailMessageId: { type: String, default: '' },
         date: { type: Date, default: Date.now }
     }],
     // Notifica email immediata a business.matty47ghigo@gmail.com.

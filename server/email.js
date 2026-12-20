@@ -327,7 +327,11 @@ const sendQuoteNotificationEmail = async (quote) => {
 };
 
 // Risposta scritta da Mattia in dashboard, inviata al cliente.
-const sendQuoteReplyEmail = async (quote, content) => {
+const quoteReplyTo = (quote) => quote.threadCode
+    ? `business.matty47ghigo+preventivo-${String(quote.threadCode).toLowerCase()}@gmail.com`
+    : BUSINESS_EMAIL;
+
+const sendQuoteReplyEmail = async (quote, content, messageId) => {
     const html = `
     <div style="font-family: 'Inter', sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden; background-color: #ffffff;">
         <div style="background: #050505; padding: 32px 20px; text-align: center;">
@@ -337,18 +341,38 @@ const sendQuoteReplyEmail = async (quote, content) => {
             <p>Ciao <b>${escapeHtml(quote.name)}</b>,</p>
             <p>grazie per la tua richiesta di preventivo. Ecco la nostra risposta:</p>
             <div style="background: #f8fafc; padding: 20px; border-radius: 12px; border: 1px solid #f1f5f9; margin: 24px 0;">${textToHtml(content)}</div>
-            <p>Puoi rispondere a questa email per continuare la conversazione.</p>
+            <p><b>Rispondi direttamente a questa email</b> per continuare la conversazione: la tua risposta arriva nella nostra dashboard e ti rispondiamo da lì.</p>
             <p>A presto,<br><b>Matty47ghigo Studios</b></p>
         </div>
         <div style="background-color: #f1f5f9; padding: 16px; text-align: center; font-size: 11px; color: #94a3b8;">© 2026 Matty47ghigo Studios</div>
     </div>`;
-    await transporter.sendMail({
+    const references = [...(quote.outboundMessageIds || []), ...(quote.inboundMessageIds || [])].filter(Boolean);
+    return transporter.sendMail({
         from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
         to: quote.email,
-        replyTo: BUSINESS_EMAIL,
-        subject: 'Risposta alla tua richiesta di preventivo — Matty47ghigo Studios',
+        // Plus-addressing Gmail: la risposta del cliente arriva nella
+        // stessa casella business ma porta il codice univoco del
+        // preventivo, per agganciarla in dashboard senza login cliente.
+        replyTo: quoteReplyTo(quote),
+        subject: `Risposta alla tua richiesta di preventivo${quote.threadCode ? ` [${quote.threadCode}]` : ''} — Matty47ghigo Studios`,
+        messageId,
+        inReplyTo: references[references.length - 1] || undefined,
+        references: references.length ? references : undefined,
+        headers: quote.threadCode ? { 'X-Preventivo-Codice': quote.threadCode } : undefined,
         html,
-        text: `Ciao ${quote.name},\n\ngrazie per la tua richiesta di preventivo. Ecco la nostra risposta:\n\n${content}\n\nPuoi rispondere a questa email per continuare la conversazione.\n\nA presto,\nMatty47ghigo Studios`
+        text: `Ciao ${quote.name},\n\ngrazie per la tua richiesta di preventivo. Ecco la nostra risposta:\n\n${content}\n\nRispondi direttamente a questa email per continuare la conversazione: la tua risposta arriva nella nostra dashboard e ti rispondiamo da lì.\n\nA presto,\nMatty47ghigo Studios`
+    });
+};
+
+// Notifica a Mattia: il cliente ha risposto via email e la risposta
+// e' gia' stata sincronizzata in Dashboard -> Preventivi.
+const sendQuoteClientReplyNotificationEmail = async (quote, content) => {
+    await transporter.sendMail({
+        from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
+        to: BUSINESS_EMAIL,
+        subject: `💬 Nuova risposta preventivo da ${String(quote.name).slice(0, 80)}${quote.threadCode ? ` [${quote.threadCode}]` : ''}`,
+        html: `<div style="font-family:'Inter',sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;background:#fff"><div style="background:#050505;padding:28px 20px;text-align:center;border-bottom:4px solid #00e5ff"><h1 style="color:#fff;margin:0;font-size:23px">Nuova risposta preventivo 💬</h1></div><div style="padding:32px;color:#1e293b"><p><b>${escapeHtml(quote.name)}</b> (${escapeHtml(quote.email)}) ha risposto via email.</p><div style="background:#f8fafc;padding:20px;border-radius:12px;border:1px solid #f1f5f9;margin:22px 0;line-height:1.6">${textToHtml(content)}</div><div style="text-align:center"><a href="${APP_URL}/dashboard/quotes" style="display:inline-block;padding:14px 34px;background:#050505;color:#00e5ff;text-decoration:none;border-radius:12px;font-weight:700">Rispondi dalla Dashboard</a></div></div></div>`,
+        text: `${quote.name} (${quote.email}) ha risposto al preventivo${quote.threadCode ? ` ${quote.threadCode}` : ''}:\n\n${content}\n\nRispondi dalla dashboard: ${APP_URL}/dashboard/quotes`
     });
 };
 
@@ -362,5 +386,6 @@ module.exports = {
     sendNewsletterWelcomeEmail,
     sendNewsletterPostEmail,
     sendQuoteNotificationEmail,
-    sendQuoteReplyEmail
+    sendQuoteReplyEmail,
+    sendQuoteClientReplyNotificationEmail
 };
