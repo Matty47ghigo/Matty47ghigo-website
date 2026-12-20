@@ -891,48 +891,6 @@ const applySocialPicture = (user, provider, picture) => {
     return refreshEffectivePicture(user);
 };
 
-// Migrazione una tantum 20/12/2026 richiesta da Mattia: scollega
-// il numero da tutti gli account esistenti DOPO il deploy della
-// nuova verifica, cosi' puo' ricollegarlo con codice SMS dal
-// Profilo. Backup solo lato DB, mai esposto. Solo Production:
-// preview/locali con stesso DB non devono eseguirla.
-const PHONE_UNLINK_BATCH = '2026-12-20-phone-unlink-v1';
-async function runPhoneUnlinkMigrationOnce() {
-    if (process.env.VERCEL_ENV !== 'production') return;
-    const existing = await MigrationMarker.findOne({ key: PHONE_UNLINK_BATCH });
-    if (existing) return;
-    const users = await User.find({ phone: { $exists: true, $nin: [null, ''] } })
-        .select('_id phone phoneSource phoneVerifiedAt phoneVerificationMethod twoFactorMethods');
-    const accountsWithPhone = users.length;
-    if (users.length) {
-        await PhoneUnlinkBackup.insertMany(users.map((u) => ({
-            batchId: PHONE_UNLINK_BATCH,
-            userId: u._id,
-            phone: u.phone,
-            phoneSource: u.phoneSource || null,
-            phoneVerifiedAt: u.phoneVerifiedAt || null,
-            phoneVerificationMethod: u.phoneVerificationMethod || null,
-        })));
-        for (const u of users) {
-            u.phone = null;
-            u.phoneSource = null;
-            u.phoneUpdatedAt = new Date();
-            u.phoneVerifiedAt = null;
-            u.phoneVerificationMethod = null;
-            if (Array.isArray(u.twoFactorMethods)) {
-                u.twoFactorMethods = u.twoFactorMethods.filter((m) => m !== 'sms');
-            }
-            await u.save();
-        }
-    }
-    await MigrationMarker.create({
-        key: PHONE_UNLINK_BATCH,
-        accountsWithPhone,
-        accountsUnlinked: accountsWithPhone,
-    });
-    console.log(`Phone unlink migration: ${accountsWithPhone} accounts unlinked`);
-}
-
 let mongoConnectPromise = null;
 let mongoStartupDone = false;
 function ensureMongoConnection() {
@@ -948,7 +906,6 @@ function ensureMongoConnection() {
             if (!mongoStartupDone) {
                 mongoStartupDone = true;
                 await fixAdminRoles();
-                await runPhoneUnlinkMigrationOnce();
                 await logAccountDuplicates();
                 await seedProducts();
             }

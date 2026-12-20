@@ -423,23 +423,6 @@ app.post('/api/auth/profile/email', verifyToken, async (req, res) => {
     }
 });
 
-// Stato migrazione scollegamento numeri: solo conteggi, mai numeri.
-app.get('/api/auth/phone-unlink-status', async (req, res) => {
-    try {
-        const marker = await MigrationMarker.findOne({ key: '2026-12-20-phone-unlink-v1' });
-        const accountsWithPhoneNow = await User.countDocuments({ phone: { $exists: true, $nin: [null, ''] } });
-        return res.json({
-            completed: !!marker,
-            accountsWithPhoneBefore: marker?.accountsWithPhone ?? null,
-            accountsUnlinked: marker?.accountsUnlinked ?? null,
-            completedAt: marker?.completedAt || null,
-            accountsWithPhoneNow,
-        });
-    } catch {
-        return res.status(500).json({ message: 'Stato migrazione non disponibile' });
-    }
-});
-
 app.get('/api/auth/phone-verification/status', (req, res) => {
     res.json({ enabled: isSmsVerificationConfigured() });
 });
