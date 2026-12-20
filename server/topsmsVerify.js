@@ -39,8 +39,13 @@ const mapProviderError = (status, data) => {
     if (status === 429 || providerCode.includes('rate')) {
         return new TopSmsError('Troppi codici richiesti: aspetta un po\' e riprova.', { status: 429, code: 'sms_rate_limited', retryAfterSeconds: 60 });
     }
-    if (status === 402) {
-        return new TopSmsError('Verifica SMS temporaneamente non disponibile. Riprova piu\' tardi.', { status: 503, code: 'sms_unavailable' });
+    if (status === 402 || providerCode === 'insufficient_credit') {
+        return new TopSmsError('Verifica SMS temporaneamente non disponibile. Riprova piu\' tardi.', { status: 503, code: 'sms_insufficient_credit' });
+    }
+    if (status === 401 || status === 403) {
+        // Chiave/scope/account non approvato/mittente: configurazione
+        // da sistemare lato Studios, non colpa dell'utente.
+        return new TopSmsError('Verifica SMS non ancora attiva. Riprova piu\' tardi.', { status: 503, code: 'sms_configuration_error' });
     }
     if (status === 400) {
         return new TopSmsError('Numero di telefono non valido per l\'invio SMS: controllalo e riprova.', { status: 400, code: 'sms_invalid_number' });
@@ -63,11 +68,16 @@ const callTopSms = async (pathName, body, { idempotencyKey = null, httpClient = 
                 ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
             },
         });
-    } catch {
+    } catch (err) {
+        console.error(`TopSMS ${pathName} network error: ${String(err?.code || 'unknown').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}`);
         throw new TopSmsError('Invio SMS non riuscito. Riprova tra qualche minuto.', { status: 502, code: 'sms_provider_error' });
     }
     const data = response?.data || {};
     if (response.status < 200 || response.status >= 300 || data.ok === false) {
+        // Log diagnostico sanitizzato: solo endpoint, HTTP status e
+        // codice macchina provider. Mai chiave, numero, codice o body.
+        const providerCode = String(data?.code || 'none').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
+        console.error(`TopSMS ${pathName} failed: http=${response.status} providerCode=${providerCode}`);
         throw mapProviderError(response.status, data);
     }
     return data;
