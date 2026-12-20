@@ -2,18 +2,31 @@ name: Heartbeats
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '0 * * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: heartbeats
+  cancel-in-progress: false
+
 jobs:
   ping:
     runs-on: ubuntu-latest
+    timeout-minutes: 65
     steps:
-      - name: Ping heartbeat dal backend Studios
+      - name: Ping heartbeat dal backend Studios ogni 4 minuti
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          curl --fail --silent --show-error --max-time 60 \
-            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
-            https://matty47ghigo-studios.it/api/cron/heartbeats
+          for i in $(seq 1 15); do
+            echo "Heartbeat $i/15"
+            curl --fail --silent --show-error --max-time 60 \
+              -H "Authorization: Bearer $CRON_SECRET" \
+              https://matty47ghigo-studios.it/api/cron/heartbeats
+            if [ "$i" -lt 15 ]; then
+              sleep 240
+            fi
+          done
