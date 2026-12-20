@@ -33,9 +33,14 @@ async function checkAndPing(service) {
     return result;
   }
   try {
-    const response = await fetchWithTimeout(SITE_URL + service.path, {
-      headers: { 'User-Agent': 'Studios-Heartbeat/1.0' },
-    });
+    let response;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      response = await fetchWithTimeout(SITE_URL + service.path, {
+        headers: { 'User-Agent': 'Studios-Heartbeat/1.0' },
+      });
+      if (service.expect.includes(response.status)) break;
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 3000));
+    }
     result.status = response.status;
     const body = await response.text();
     result.ok = service.expect.includes(response.status) &&
