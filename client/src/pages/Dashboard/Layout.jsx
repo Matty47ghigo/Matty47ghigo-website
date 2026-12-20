@@ -27,6 +27,7 @@ import {
   Download,
   ShieldCheck,
   FileText,
+  Briefcase,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -50,6 +51,7 @@ import AdminDownloads from "./AdminDownloads";
 import AdminRoles from "./AdminRoles";
 import AdminMaintenance from "./AdminMaintenance";
 import AdminQuotes from "./AdminQuotes";
+import AdminJobs from "./AdminJobs";
 import api from "../../utils/api";
 
 const DashboardLayout = () => {
@@ -59,6 +61,7 @@ const DashboardLayout = () => {
   const [isMobileNavOpen, setMobileNavOpen] = useState(false);
   const [user, setUser] = useState(() => JSON.parse(localStorage.getItem("user") || "{}"));
   const [newQuotes, setNewQuotes] = useState(0);
+  const [newJobs, setNewJobs] = useState(0);
   const permissions = user.permissions || [];
   const isOwner = !!user.isAdmin;
   const can = (perm) => isOwner || permissions.includes(perm);
@@ -95,6 +98,25 @@ const DashboardLayout = () => {
       window.removeEventListener("quotes-updated", loadNewQuotes);
     };
   }, [canSeeQuotes]);
+
+
+  // Badge notifiche candidature: numero di candidature Nuova.
+  const canSeeJobs = can("jobs.view");
+  useEffect(() => {
+    if (!canSeeJobs) return undefined;
+    const loadNewJobs = () => {
+      api.get("/api/admin/jobs/unread-count")
+        .then((res) => setNewJobs(res.data?.newCount || 0))
+        .catch(() => {});
+    };
+    loadNewJobs();
+    const timer = setInterval(loadNewJobs, 60000);
+    window.addEventListener("jobs-updated", loadNewJobs);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("jobs-updated", loadNewJobs);
+    };
+  }, [canSeeJobs]);
 
   // On mobile the drawer always shows the full navigation labels
   const showLabels = isSidebarOpen || isMobileNavOpen;
@@ -139,6 +161,7 @@ const DashboardLayout = () => {
   // Sezioni staff: solo quelle permesse dal ruolo (proprietario: tutte).
   const staffItems = [
     { name: "Preventivi", path: "/dashboard/quotes", icon: FileText, perm: "quotes.view", badge: newQuotes },
+    { name: "Candidature", path: "/dashboard/jobs", icon: Briefcase, perm: "jobs.view", badge: newJobs },
     { name: "Ordini Shop", path: "/dashboard/admin-orders", icon: ShoppingCart, perm: "orders.view" },
     { name: "Prodotti", path: "/dashboard/admin-products", icon: Package, perm: "products.view" },
     { name: "Coupon", path: "/dashboard/coupons", icon: Tag, perm: "coupons.view" },
@@ -237,7 +260,7 @@ const DashboardLayout = () => {
                 {showLabels && <span>{item.name}</span>}
                 {item.badge > 0 && (
                   <span
-                    aria-label={`${item.badge} nuovi preventivi`}
+                    aria-label={`${item.badge} nuove notifiche ${item.name}`}
                     style={{
                       marginLeft: "auto",
                       background: "#ef4444",
@@ -349,6 +372,7 @@ const DashboardLayout = () => {
             <Route path="/support" element={<Support />} />
             <Route path="/downloads" element={isOwner ? <Navigate to="/dashboard/admin-downloads" replace /> : <Downloads />} />
             {can("quotes.view") && <Route path="/quotes" element={<AdminQuotes />} />}
+            {can("jobs.view") && <Route path="/jobs" element={<AdminJobs />} />}
             {can("orders.view") && <Route path="/admin-orders" element={<AdminOrders />} />}
             {can("products.view") && <Route path="/admin-products" element={<AdminProducts />} />}
             {can("coupons.view") && <Route path="/coupons" element={<AdminCoupons />} />}

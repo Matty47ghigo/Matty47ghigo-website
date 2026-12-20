@@ -458,6 +458,18 @@ const Home = () => {
             Preventivo
           </Link>
           <Link
+            to="/candidature"
+            className="nav-link"
+            style={{
+              textDecoration: "none",
+              fontSize: "0.85rem",
+              fontWeight: 700,
+              color: "white",
+            }}
+          >
+            Candidati
+          </Link>
+          <Link
             to="/shop"
             className="nav-link"
             style={{
@@ -661,6 +673,13 @@ const Home = () => {
                 style={{ color: "white", textDecoration: "none" }}
               >
                 Chiedi un preventivo
+              </Link>
+              <Link
+                to="/candidature"
+                onClick={() => setIsMobileMenuOpen(false)}
+                style={{ color: "white", textDecoration: "none" }}
+              >
+                Lavora con noi
               </Link>
               <Link
                 to="/shop"
@@ -1854,6 +1873,16 @@ const Home = () => {
                 Matty47ghigo Studios
               </div>
               <div style={{ fontSize: "0.65rem", color: "var(--text-dim)" }}>
+                <Link
+                  to="/candidature"
+                  style={{
+                    color: "var(--text-dim)",
+                    textDecoration: "none",
+                    marginRight: "1rem",
+                  }}
+                >
+                  Lavora con noi
+                </Link>
                 <Link
                   to="/privacy"
                   style={{

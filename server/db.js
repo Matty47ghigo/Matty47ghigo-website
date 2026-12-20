@@ -20,6 +20,7 @@ const PERMISSIONS = [
     'users.view',
     'newsletter.view', 'newsletter.manage',
     'quotes.view', 'quotes.reply',
+    'jobs.view', 'jobs.manage',
     'analytics.view',
     'maintenance.manage',
 ];
@@ -438,7 +439,8 @@ const QuoteRequestSchema = new mongoose.Schema({
         dedupeKey: { type: String, default: '' },
         date: { type: Date, default: Date.now }
     }],
-    // Notifica email immediata a business.matty47ghigo@gmail.com.
+    // Notifica email immediata a Mattia su mattiaghigo60@gmail.com
+    // (mittente business; risposte cliente importate dalla casella business).
     notificationEmailSent: { type: Boolean, default: false },
     notificationEmailError: { type: String, default: '' },
     readAt: Date,
@@ -452,6 +454,69 @@ const QuoteRequestSchema = new mongoose.Schema({
 QuoteRequestSchema.index({ status: 1, createdAt: -1 });
 QuoteRequestSchema.index({ ipHash: 1, createdAt: -1 });
 QuoteRequestSchema.index({ email: 1, createdAt: -1 });
+
+
+// Posizioni lavorative per il team, gestite da Dashboard -> Candidature.
+// status: draft = nascosta, open = visibile e candidabile su /candidature,
+// closed = chiusa/nascosta. All'inizio nessuna posizione: le crea Mattia.
+const JobPositionSchema = new mongoose.Schema({
+    title: { type: String, required: true, trim: true, maxlength: 120 },
+    department: { type: String, default: '', trim: true, maxlength: 80 },
+    location: { type: String, default: 'Da remoto (Italia)', trim: true, maxlength: 120 },
+    employmentType: { type: String, default: '', trim: true, maxlength: 80 },
+    description: { type: String, required: true, trim: true, maxlength: 6000 },
+    requirements: { type: String, default: '', trim: true, maxlength: 4000 },
+    status: { type: String, enum: ['draft', 'open', 'closed'], default: 'draft', index: true },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    createdAt: { type: Date, default: Date.now, index: true },
+    updatedAt: { type: Date, default: Date.now }
+});
+JobPositionSchema.index({ status: 1, createdAt: -1 });
+
+// Candidature raccolte dal modulo pubblico /candidature (senza login).
+// Il CV sta in JobApplicationCv, mai esposto nelle API pubbliche.
+const JobApplicationSchema = new mongoose.Schema({
+    positionId: { type: mongoose.Schema.Types.ObjectId, ref: 'JobPosition', required: true, index: true },
+    positionTitle: { type: String, default: '', trim: true, maxlength: 120 },
+    name: { type: String, required: true, trim: true, maxlength: 100 },
+    email: { type: String, required: true, lowercase: true, trim: true, maxlength: 254 },
+    phone: { type: String, default: '', trim: true, maxlength: 40 },
+    city: { type: String, default: '', trim: true, maxlength: 100 },
+    experience: { type: String, default: '', trim: true, maxlength: 4000 },
+    skills: { type: String, default: '', trim: true, maxlength: 2000 },
+    portfolioUrl: { type: String, default: '', trim: true, maxlength: 500 },
+    coverLetter: { type: String, default: '', trim: true, maxlength: 4000 },
+    cvFileName: { type: String, default: '' },
+    cvMimeType: { type: String, default: '' },
+    cvSize: { type: Number, default: 0 },
+    status: {
+        type: String,
+        enum: ['new', 'reviewing', 'interview', 'accepted', 'rejected'],
+        default: 'new',
+        index: true
+    },
+    notes: { type: String, default: '', trim: true, maxlength: 4000 },
+    notificationEmailSent: { type: Boolean, default: false },
+    notificationEmailError: { type: String, default: '' },
+    confirmationEmailSent: { type: Boolean, default: false },
+    ipHash: { type: String, default: '', index: true },
+    createdAt: { type: Date, default: Date.now, index: true },
+    updatedAt: { type: Date, default: Date.now }
+});
+JobApplicationSchema.index({ status: 1, createdAt: -1 });
+JobApplicationSchema.index({ positionId: 1, email: 1, createdAt: -1 });
+JobApplicationSchema.index({ ipHash: 1, createdAt: -1 });
+
+// File CV (max 3MB, PDF/DOC/DOCX validati lato server): scaricabile
+// solo da dashboard con permesso jobs.view, nessun URL pubblico.
+const JobApplicationCvSchema = new mongoose.Schema({
+    applicationId: { type: mongoose.Schema.Types.ObjectId, ref: 'JobApplication', required: true, unique: true, index: true },
+    fileName: { type: String, required: true },
+    mimeType: { type: String, required: true },
+    size: { type: Number, required: true },
+    data: { type: Buffer, required: true },
+    createdAt: { type: Date, default: Date.now }
+});
 
 // Ruoli personalizzati per il personale assunto (Assistenza,
 // Sviluppatore, Moderatore, Vendite...). Creati e assegnati solo
@@ -522,6 +587,9 @@ const DiscountRedemption = mongoose.model('DiscountRedemption', DiscountRedempti
 const Delivery = mongoose.model('Delivery', DeliverySchema);
 const DeliveryChunk = mongoose.model('DeliveryChunk', DeliveryChunkSchema);
 const QuoteRequest = mongoose.model('QuoteRequest', QuoteRequestSchema);
+const JobPosition = mongoose.model('JobPosition', JobPositionSchema);
+const JobApplication = mongoose.model('JobApplication', JobApplicationSchema);
+const JobApplicationCv = mongoose.model('JobApplicationCv', JobApplicationCvSchema);
 const StaffRole = mongoose.model('StaffRole', StaffRoleSchema);
 const TelegramLoginToken = mongoose.model('TelegramLoginToken', TelegramLoginTokenSchema);
 const TwoFactorChallenge = mongoose.model('TwoFactorChallenge', TwoFactorChallengeSchema);
@@ -765,6 +833,9 @@ module.exports = {
     Delivery,
     DeliveryChunk,
     QuoteRequest,
+    JobPosition,
+    JobApplication,
+    JobApplicationCv,
     StaffRole,
     TelegramLoginToken,
     TwoFactorChallenge,

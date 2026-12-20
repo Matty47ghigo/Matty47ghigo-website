@@ -13,6 +13,10 @@ const transporter = nodemailer.createTransport({
 
 const APP_URL = process.env.APP_URL || 'https://matty47ghigo-studios.it';
 const BUSINESS_EMAIL = 'business.matty47ghigo@gmail.com';
+// Notifiche a Mattia (preventivi, candidature): mail principale,
+// NON la business. La business resta mittente e casella da cui si
+// importano le risposte email dei clienti preventivi.
+const ADMIN_NOTIFICATION_EMAIL = process.env.ADMIN_EMAIL || 'mattiaghigo60@gmail.com';
 
 // I dati inseriti dai visitatori (modulo preventivo) non devono mai
 // finire grezzi nell'HTML delle email.
@@ -318,7 +322,7 @@ const sendQuoteNotificationEmail = async (quote) => {
     </div>`;
     await transporter.sendMail({
         from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
-        to: BUSINESS_EMAIL,
+        to: ADMIN_NOTIFICATION_EMAIL,
         replyTo: quote.email,
         subject: `📩 Nuovo preventivo da ${String(quote.name).slice(0, 80)}`,
         html,
@@ -369,10 +373,45 @@ const sendQuoteReplyEmail = async (quote, content, messageId) => {
 const sendQuoteClientReplyNotificationEmail = async (quote, content) => {
     await transporter.sendMail({
         from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
-        to: BUSINESS_EMAIL,
+        to: ADMIN_NOTIFICATION_EMAIL,
         subject: `💬 Nuova risposta preventivo da ${String(quote.name).slice(0, 80)}${quote.threadCode ? ` [${quote.threadCode}]` : ''}`,
         html: `<div style="font-family:'Inter',sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;background:#fff"><div style="background:#050505;padding:28px 20px;text-align:center;border-bottom:4px solid #00e5ff"><h1 style="color:#fff;margin:0;font-size:23px">Nuova risposta preventivo 💬</h1></div><div style="padding:32px;color:#1e293b"><p><b>${escapeHtml(quote.name)}</b> (${escapeHtml(quote.email)}) ha risposto via email.</p><div style="background:#f8fafc;padding:20px;border-radius:12px;border:1px solid #f1f5f9;margin:22px 0;line-height:1.6">${textToHtml(content)}</div><div style="text-align:center"><a href="${APP_URL}/dashboard/quotes" style="display:inline-block;padding:14px 34px;background:#050505;color:#00e5ff;text-decoration:none;border-radius:12px;font-weight:700">Rispondi dalla Dashboard</a></div></div></div>`,
         text: `${quote.name} (${quote.email}) ha risposto al preventivo${quote.threadCode ? ` ${quote.threadCode}` : ''}:\n\n${content}\n\nRispondi dalla dashboard: ${APP_URL}/dashboard/quotes`
+    });
+};
+
+
+// Notifica a Mattia (mail principale): nuova candidatura da /candidature.
+const sendJobApplicationNotificationEmail = async (application, position) => {
+    const rows = [
+        ['Posizione', position?.title || application.positionTitle],
+        ['Nome', application.name],
+        ['Email', application.email],
+        ['Telefono', application.phone],
+        ['Città', application.city],
+        ['Competenze', application.skills],
+        ['Portfolio/social', application.portfolioUrl],
+        ['CV', application.cvFileName ? `${application.cvFileName} (${Math.max(1, Math.round(application.cvSize / 1024))} KB)` : 'Non allegato'],
+    ].filter(([, v]) => v);
+    await transporter.sendMail({
+        from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
+        to: ADMIN_NOTIFICATION_EMAIL,
+        replyTo: application.email,
+        subject: `🧑‍💻 Nuova candidatura: ${String(application.name).slice(0, 60)} per ${String(position?.title || application.positionTitle || '').slice(0, 60)}`,
+        html: `<div style="font-family:'Inter',sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;background:#fff"><div style="background:#050505;padding:28px 20px;text-align:center;border-bottom:4px solid #00e5ff"><h1 style="color:#fff;margin:0;font-size:23px">Nuova candidatura 🧑‍💻</h1></div><div style="padding:32px;color:#1e293b">${rows.map(([k, v]) => `<p style="margin:0 0 6px"><b>${escapeHtml(k)}:</b> ${escapeHtml(v)}</p>`).join('')}${application.experience ? `<div style="background:#f8fafc;padding:18px;border-radius:12px;border:1px solid #f1f5f9;margin:20px 0;line-height:1.6"><b>Esperienza</b><br>${textToHtml(application.experience)}</div>` : ''}${application.coverLetter ? `<div style="background:#f8fafc;padding:18px;border-radius:12px;border:1px solid #f1f5f9;margin:20px 0;line-height:1.6"><b>Presentazione</b><br>${textToHtml(application.coverLetter)}</div>` : ''}<div style="text-align:center"><a href="${APP_URL}/dashboard/jobs" style="display:inline-block;padding:14px 34px;background:#050505;color:#00e5ff;text-decoration:none;border-radius:12px;font-weight:700">Apri Dashboard Candidature</a></div><p style="font-size:13px;color:#64748b;margin-top:20px">Il CV si scarica dalla dashboard (non è allegato a questa email).</p></div></div>`,
+        text: `Nuova candidatura per ${position?.title || application.positionTitle}
+${rows.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\nEsperienza:\n${application.experience || '-'}\n\nPresentazione:\n${application.coverLetter || '-'}\n\nGestiscila in ${APP_URL}/dashboard/jobs (CV scaricabile da lì).`
+    });
+};
+
+// Conferma al candidato: candidatura ricevuta.
+const sendJobApplicationConfirmationEmail = async (application, position) => {
+    await transporter.sendMail({
+        from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
+        to: application.email,
+        subject: `Candidatura ricevuta — ${String(position?.title || application.positionTitle || 'Matty47ghigo Studios').slice(0, 80)}`,
+        html: `<div style="font-family:'Inter',sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;background:#fff"><div style="background:#050505;padding:28px 20px;text-align:center"><h1 style="color:#00e5ff;margin:0;font-size:24px">Matty47ghigo Studios</h1></div><div style="padding:36px 32px;color:#1e293b;line-height:1.7"><p>Ciao <b>${escapeHtml(String(application.name).split(' ')[0])}</b>,</p><p>grazie per esserti candidato/a per la posizione <b>${escapeHtml(position?.title || application.positionTitle)}</b>. Abbiamo ricevuto la tua candidatura${application.cvFileName ? ' e il tuo CV' : ''} e la valuteremo con calma.</p><p>Se il tuo profilo sarà in linea con quello che cerchiamo, ti ricontatteremo a questa email.</p><p>A presto,<br><b>Matty47ghigo Studios</b></p></div><div style="background:#f1f5f9;padding:16px;text-align:center;font-size:11px;color:#94a3b8">© 2026 Matty47ghigo Studios</div></div>`,
+        text: `Ciao ${String(application.name).split(' ')[0]},\n\ngrazie per esserti candidato/a per la posizione ${position?.title || application.positionTitle}. Abbiamo ricevuto la tua candidatura${application.cvFileName ? ' e il tuo CV' : ''} e la valuteremo con calma. Se il tuo profilo sarà in linea, ti ricontatteremo a questa email.\n\nA presto,\nMatty47ghigo Studios`
     });
 };
 
@@ -387,5 +426,7 @@ module.exports = {
     sendNewsletterPostEmail,
     sendQuoteNotificationEmail,
     sendQuoteReplyEmail,
-    sendQuoteClientReplyNotificationEmail
+    sendQuoteClientReplyNotificationEmail,
+    sendJobApplicationNotificationEmail,
+    sendJobApplicationConfirmationEmail
 };

@@ -107,7 +107,8 @@ router.post('/quotes', async (req, res) => {
             lastMessageAt: new Date(),
         });
 
-        // Notifica immediata a business.matty47ghigo@gmail.com.
+        // Notifica immediata a Mattia su mattiaghigo60@gmail.com
+        // (mittente business; import risposte dalla casella business invariato).
         // Se l'email fallisce la richiesta resta comunque salvata e
         // visibile in dashboard col badge: non perdiamo il preventivo.
         try {

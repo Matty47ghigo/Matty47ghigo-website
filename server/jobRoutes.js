@@ -1,0 +1,445 @@
+// Candidature team: pagina pubblica /candidature + Dashboard Candidature.
+//
+// Mattia crea le posizioni da dashboard (bozza/aperta/chiusa); sul sito
+// si vedono solo quelle aperte. Il candidato compila il modulo senza
+// login e puo' allegare il CV (PDF/DOC/DOCX, max 3MB): il file sta su
+// MongoDB e si scarica solo da dashboard con permesso jobs.view.
+// Notifica nuova candidatura a Mattia su mattiaghigo60@gmail.com
+// (mittente business), conferma via email al candidato.
+//
+// Montato prima del parser JSON globale: il modulo pubblico porta il
+// CV in base64, quindi serve un limite body proprio (4.4MB, sotto il
+// limite payload ~4.5MB delle funzioni Vercel).
+const express = require('express');
+const crypto = require('crypto');
+const mongoose = require('mongoose');
+const { JobPosition, JobApplication, JobApplicationCv } = require('./db');
+const { verifyToken, isAdmin, requirePermission } = require('./authMiddleware');
+const {
+    sendJobApplicationNotificationEmail,
+    sendJobApplicationConfirmationEmail,
+} = require('./email');
+
+const router = express.Router();
+const jsonSmall = express.json({ limit: '256kb' });
+const jsonApplication = express.json({ limit: '4.4mb' });
+
+const MAX_CV_SIZE = 3 * 1024 * 1024; // 3 MB
+const POSITION_STATUSES = ['draft', 'open', 'closed'];
+const APPLICATION_STATUSES = ['new', 'reviewing', 'interview', 'accepted', 'rejected'];
+
+const isValidId = (id) => mongoose.Types.ObjectId.isValid(String(id || ''));
+const clean = (value, max) => String(value ?? '').trim().slice(0, max);
+const hashIp = (req) => crypto
+    .createHash('sha256')
+    .update(String(req.ip || req.headers['x-forwarded-for'] || 'unknown'))
+    .digest('hex');
+
+const publicPosition = (p) => ({
+    _id: p._id,
+    title: p.title,
+    department: p.department || '',
+    location: p.location || '',
+    employmentType: p.employmentType || '',
+    description: p.description,
+    requirements: p.requirements || '',
+    createdAt: p.createdAt,
+});
+
+const adminPosition = (p) => ({ ...publicPosition(p), status: p.status, updatedAt: p.updatedAt });
+
+const serializeApplication = (a) => {
+    const obj = a.toObject ? a.toObject() : { ...a };
+    delete obj.ipHash;
+    delete obj.notificationEmailError;
+    return obj;
+};
+
+const cleanHttpUrl = (value) => {
+    const raw = clean(value, 500);
+    if (!raw) return '';
+    try {
+        const u = new URL(raw.startsWith('http') ? raw : `https://${raw}`);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+        return u.toString();
+    } catch { return null; }
+};
+
+// CV: solo PDF/DOC/DOCX, verificati dai magic bytes (non fidarsi
+// di estensione/MIME dichiarati dal browser).
+const CV_TYPES = [
+    {
+        ext: '.pdf', mime: 'application/pdf',
+        magic: (b) => b.subarray(0, 4).toString('latin1') === '%PDF',
+    },
+    {
+        ext: '.docx',
+        mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        magic: (b) => b[0] === 0x50 && b[1] === 0x4b, // PK (zip)
+    },
+    {
+        ext: '.doc', mime: 'application/msword',
+        magic: (b) => b.subarray(0, 4).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0])),
+    },
+];
+
+const parseCv = (cv) => {
+    if (!cv) return null;
+    const fileName = clean(cv.fileName, 255).replace(/[/\\"]/g, '_');
+    const dataBase64 = String(cv.dataBase64 || '');
+    if (!fileName || !dataBase64) return { error: 'CV non valido: ricarica il file.' };
+    const type = CV_TYPES.find((t) => fileName.toLowerCase().endsWith(t.ext));
+    if (!type) return { error: 'Il CV deve essere un file PDF, DOC o DOCX.' };
+    let data;
+    try {
+        data = Buffer.from(dataBase64, 'base64');
+    } catch {
+        return { error: 'CV non valido: ricarica il file.' };
+    }
+    if (!data.length) return { error: 'CV vuoto: ricarica il file.' };
+    if (data.length > MAX_CV_SIZE) {
+        return { error: `CV troppo grande: massimo ${MAX_CV_SIZE / 1024 / 1024} MB.` };
+    }
+    if (!type.magic(data)) {
+        return { error: 'Il file caricato non sembra un vero PDF/DOC/DOCX.' };
+    }
+    return { fileName, mimeType: type.mime, size: data.length, data };
+};
+
+const cleanPositionBody = (body, { partial = false } = {}) => {
+    const out = {};
+    const fields = [
+        ['title', 120], ['department', 80], ['location', 120],
+        ['employmentType', 80], ['description', 6000], ['requirements', 4000],
+    ];
+    for (const [field, max] of fields) {
+        if (body?.[field] !== undefined) out[field] = clean(body[field], max);
+        else if (!partial) out[field] = '';
+    }
+    if (body?.status !== undefined) {
+        if (!POSITION_STATUSES.includes(body.status)) return { error: 'Stato posizione non valido.' };
+        out.status = body.status;
+    } else if (!partial) {
+        out.status = 'draft';
+    }
+    if (!partial || out.title !== undefined) {
+        if (!out.title || out.title.length < 2) return { error: 'Inserisci il titolo della posizione.' };
+    }
+    if (!partial || out.description !== undefined) {
+        if (!out.description || out.description.length < 10) {
+            return { error: 'Inserisci una descrizione della posizione (minimo 10 caratteri).' };
+        }
+    }
+    return { data: out };
+};
+
+// --- Pubblico: posizioni aperte ---
+router.get('/jobs/positions', async (req, res) => {
+    try {
+        const positions = await JobPosition.find({ status: 'open' })
+            .sort({ createdAt: -1 })
+            .limit(100)
+            .lean();
+        return res.json({ positions: positions.map(publicPosition) });
+    } catch (error) {
+        console.error('Jobs positions error:', error);
+        return res.status(500).json({ message: 'Errore caricamento posizioni' });
+    }
+});
+
+// --- Pubblico: invio candidatura (nessun login) ---
+router.post('/jobs/applications', jsonApplication, async (req, res) => {
+    try {
+        const body = req.body || {};
+        // Honeypot antispam: successo finto, niente salvato.
+        if (clean(body.website, 200)) {
+            return res.status(201).json({ message: 'Candidatura inviata. Grazie!' });
+        }
+
+        const positionId = clean(body.positionId, 40);
+        if (!isValidId(positionId)) {
+            return res.status(400).json({ message: 'Seleziona una posizione aperta.' });
+        }
+        const position = await JobPosition.findById(positionId);
+        if (!position || position.status !== 'open') {
+            return res.status(400).json({ message: 'Questa posizione non è più aperta.' });
+        }
+
+        const name = clean(body.name, 100);
+        const email = clean(body.email, 254).toLowerCase();
+        const phone = clean(body.phone, 40);
+        const city = clean(body.city, 100);
+        const experience = clean(body.experience, 4000);
+        const skills = clean(body.skills, 2000);
+        const coverLetter = clean(body.coverLetter, 4000);
+        const portfolioUrl = cleanHttpUrl(body.portfolioUrl);
+
+        if (name.length < 2) return res.status(400).json({ message: 'Inserisci nome e cognome.' });
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+            return res.status(400).json({ message: 'Inserisci un indirizzo email valido: ti ricontatteremo lì.' });
+        }
+        if (phone && !/^[+0-9][0-9\s().-]{5,39}$/.test(phone)) {
+            return res.status(400).json({ message: 'Il numero di telefono non sembra valido.' });
+        }
+        if (portfolioUrl === null) {
+            return res.status(400).json({ message: 'Il link portfolio/social non sembra valido.' });
+        }
+        if (experience.length < 10 && coverLetter.length < 10) {
+            return res.status(400).json({ message: 'Raccontaci la tua esperienza o presentati in qualche riga.' });
+        }
+        if (body.privacyConsent !== true) {
+            return res.status(400).json({ message: 'Per candidarti devi accettare il trattamento dei dati per la selezione.' });
+        }
+
+        const cv = parseCv(body.cv);
+        if (cv?.error) return res.status(400).json({ message: cv.error });
+
+        // Antispam: max 5 candidature/ora per IP, 3/ora per email.
+        const ipHash = hashIp(req);
+        const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
+        const [byIp, byEmail] = await Promise.all([
+            JobApplication.countDocuments({ ipHash, createdAt: { $gte: hourAgo } }),
+            JobApplication.countDocuments({ email, createdAt: { $gte: hourAgo } }),
+        ]);
+        if (byIp >= 5 || byEmail >= 3) {
+            return res.status(429).json({ message: 'Hai inviato troppe candidature in poco tempo. Riprova tra un po\'.' });
+        }
+
+        // Doppione: stessa email per la stessa posizione nelle
+        // ultime 24 ore -> non creiamo una seconda candidatura.
+        const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+        const duplicate = await JobApplication.findOne({
+            positionId: position._id, email, createdAt: { $gte: dayAgo },
+        }).select('_id');
+        if (duplicate) {
+            return res.status(409).json({
+                message: 'Hai già inviato una candidatura per questa posizione nelle ultime 24 ore: l\'abbiamo ricevuta, non serve reinviarla.',
+            });
+        }
+
+        const application = await JobApplication.create({
+            positionId: position._id,
+            positionTitle: position.title,
+            name,
+            email,
+            phone,
+            city,
+            experience,
+            skills,
+            portfolioUrl: portfolioUrl || '',
+            coverLetter,
+            cvFileName: cv ? cv.fileName : '',
+            cvMimeType: cv ? cv.mimeType : '',
+            cvSize: cv ? cv.size : 0,
+            status: 'new',
+            ipHash,
+        });
+
+        if (cv) {
+            try {
+                await JobApplicationCv.create({
+                    applicationId: application._id,
+                    fileName: cv.fileName,
+                    mimeType: cv.mimeType,
+                    size: cv.size,
+                    data: cv.data,
+                });
+            } catch (cvError) {
+                // Niente candidatura senza il suo CV: annulla tutto.
+                await JobApplication.deleteOne({ _id: application._id }).catch(() => {});
+                console.error('Job CV save error:', cvError.message);
+                return res.status(500).json({ message: 'Salvataggio CV non riuscito. Riprova tra qualche minuto.' });
+            }
+        }
+
+        // Notifica a Mattia sulla mail principale + conferma candidato.
+        // Se un'email fallisce la candidatura resta salvata in dashboard.
+        try {
+            await sendJobApplicationNotificationEmail(application, position);
+            application.notificationEmailSent = true;
+        } catch (emailError) {
+            console.error('Job notification email error:', emailError.message);
+            application.notificationEmailError = String(emailError.message || 'invio fallito').slice(0, 300);
+        }
+        try {
+            await sendJobApplicationConfirmationEmail(application, position);
+            application.confirmationEmailSent = true;
+        } catch (emailError) {
+            console.error('Job confirmation email error:', emailError.message);
+        }
+        await application.save().catch(() => {});
+
+        return res.status(201).json({
+            message: 'Candidatura inviata. Ti abbiamo mandato un\'email di conferma.',
+            id: application._id,
+        });
+    } catch (error) {
+        console.error('Job application create error:', error);
+        return res.status(500).json({ message: 'Invio non riuscito. Riprova tra qualche minuto.' });
+    }
+});
+
+// --- Dashboard: badge nuove candidature ---
+router.get('/admin/jobs/unread-count', verifyToken, requirePermission('jobs.view'), async (req, res) => {
+    try {
+        const newCount = await JobApplication.countDocuments({ status: 'new' });
+        return res.json({ newCount });
+    } catch (error) {
+        console.error('Jobs unread count error:', error);
+        return res.status(500).json({ message: 'Errore caricamento candidature' });
+    }
+});
+
+// --- Dashboard: posizioni (tutte, anche bozze/chiuse) ---
+router.get('/admin/jobs/positions', verifyToken, requirePermission('jobs.view'), async (req, res) => {
+    try {
+        const positions = await JobPosition.find().sort({ createdAt: -1 }).limit(200).lean();
+        const counts = await JobApplication.aggregate([
+            { $group: { _id: '$positionId', total: { $sum: 1 }, nuovi: { $sum: { $cond: [{ $eq: ['$status', 'new'] }, 1, 0] } } } },
+        ]);
+        const byPosition = {};
+        for (const c of counts) byPosition[String(c._id)] = { total: c.total, nuovi: c.nuovi };
+        return res.json({
+            positions: positions.map((p) => ({
+                ...adminPosition(p),
+                applicationsCount: byPosition[String(p._id)]?.total || 0,
+                newApplicationsCount: byPosition[String(p._id)]?.nuovi || 0,
+            })),
+        });
+    } catch (error) {
+        console.error('Admin jobs positions error:', error);
+        return res.status(500).json({ message: 'Errore caricamento posizioni' });
+    }
+});
+
+router.post('/admin/jobs/positions', verifyToken, requirePermission('jobs.manage'), jsonSmall, async (req, res) => {
+    try {
+        const { data, error } = cleanPositionBody(req.body || {});
+        if (error) return res.status(400).json({ message: error });
+        const position = await JobPosition.create({ ...data, createdBy: req.userId });
+        return res.status(201).json({ message: 'Posizione creata.', position: adminPosition(position) });
+    } catch (error) {
+        console.error('Admin job position create error:', error);
+        return res.status(500).json({ message: 'Errore creazione posizione' });
+    }
+});
+
+router.patch('/admin/jobs/positions/:id', verifyToken, requirePermission('jobs.manage'), jsonSmall, async (req, res) => {
+    try {
+        if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Posizione non trovata' });
+        const { data, error } = cleanPositionBody(req.body || {}, { partial: true });
+        if (error) return res.status(400).json({ message: error });
+        const position = await JobPosition.findById(req.params.id);
+        if (!position) return res.status(404).json({ message: 'Posizione non trovata' });
+        Object.assign(position, data, { updatedAt: new Date() });
+        await position.save();
+        return res.json({ message: 'Posizione aggiornata.', position: adminPosition(position) });
+    } catch (error) {
+        console.error('Admin job position patch error:', error);
+        return res.status(500).json({ message: 'Errore aggiornamento posizione' });
+    }
+});
+
+// Elimina posizione (solo proprietario) e le sue candidature+CV.
+router.delete('/admin/jobs/positions/:id', verifyToken, isAdmin, async (req, res) => {
+    try {
+        if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Posizione non trovata' });
+        const position = await JobPosition.findById(req.params.id);
+        if (!position) return res.status(404).json({ message: 'Posizione non trovata' });
+        const applications = await JobApplication.find({ positionId: position._id }).select('_id');
+        await JobApplicationCv.deleteMany({ applicationId: { $in: applications.map((a) => a._id) } });
+        await JobApplication.deleteMany({ positionId: position._id });
+        await JobPosition.deleteOne({ _id: position._id });
+        return res.json({ message: `Posizione eliminata con ${applications.length} candidature.` });
+    } catch (error) {
+        console.error('Admin job position delete error:', error);
+        return res.status(500).json({ message: 'Errore eliminazione posizione' });
+    }
+});
+
+// --- Dashboard: candidature (filtro posizione/stato) ---
+router.get('/admin/jobs/applications', verifyToken, requirePermission('jobs.view'), async (req, res) => {
+    try {
+        const filter = {};
+        if (req.query.positionId && isValidId(req.query.positionId)) {
+            filter.positionId = req.query.positionId;
+        }
+        if (APPLICATION_STATUSES.includes(req.query.status)) {
+            filter.status = req.query.status;
+        }
+        const applications = await JobApplication.find(filter)
+            .sort({ createdAt: -1 })
+            .limit(300)
+            .lean();
+        const counts = { new: 0, reviewing: 0, interview: 0, accepted: 0, rejected: 0 };
+        const all = await JobApplication.find().select('status').lean();
+        for (const a of all) if (counts[a.status] !== undefined) counts[a.status] += 1;
+        return res.json({ applications: applications.map(serializeApplication), counts });
+    } catch (error) {
+        console.error('Admin job applications error:', error);
+        return res.status(500).json({ message: 'Errore caricamento candidature' });
+    }
+});
+
+// Stato e note interne di una candidatura.
+router.patch('/admin/jobs/applications/:id', verifyToken, requirePermission('jobs.manage'), jsonSmall, async (req, res) => {
+    try {
+        if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Candidatura non trovata' });
+        const application = await JobApplication.findById(req.params.id);
+        if (!application) return res.status(404).json({ message: 'Candidatura non trovata' });
+        if (req.body?.status !== undefined) {
+            if (!APPLICATION_STATUSES.includes(req.body.status)) {
+                return res.status(400).json({ message: 'Stato candidatura non valido.' });
+            }
+            application.status = req.body.status;
+        }
+        if (req.body?.notes !== undefined) {
+            application.notes = clean(req.body.notes, 4000);
+        }
+        application.updatedAt = new Date();
+        await application.save();
+        return res.json({ message: 'Candidatura aggiornata.', application: serializeApplication(application) });
+    } catch (error) {
+        console.error('Admin job application patch error:', error);
+        return res.status(500).json({ message: 'Errore aggiornamento candidatura' });
+    }
+});
+
+// Elimina candidatura + CV (solo proprietario, es. spam/test).
+router.delete('/admin/jobs/applications/:id', verifyToken, isAdmin, async (req, res) => {
+    try {
+        if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Candidatura non trovata' });
+        const application = await JobApplication.findById(req.params.id);
+        if (!application) return res.status(404).json({ message: 'Candidatura non trovata' });
+        await JobApplicationCv.deleteMany({ applicationId: application._id });
+        await JobApplication.deleteOne({ _id: application._id });
+        return res.json({ message: 'Candidatura eliminata.' });
+    } catch (error) {
+        console.error('Admin job application delete error:', error);
+        return res.status(500).json({ message: 'Errore eliminazione candidatura' });
+    }
+});
+
+// Scarica CV: solo dashboard con permesso jobs.view, mai pubblico.
+router.get('/admin/jobs/applications/:id/cv', verifyToken, requirePermission('jobs.view'), async (req, res) => {
+    try {
+        if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Candidatura non trovata' });
+        const cv = await JobApplicationCv.findOne({ applicationId: req.params.id });
+        if (!cv) return res.status(404).json({ message: 'Nessun CV allegato a questa candidatura' });
+        const safeName = String(cv.fileName).replace(/["\r\n]/g, '_');
+        res.setHeader('Content-Type', cv.mimeType || 'application/octet-stream');
+        res.setHeader('Content-Length', cv.size);
+        res.setHeader(
+            'Content-Disposition',
+            `attachment; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(cv.fileName)}`,
+        );
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.end(cv.data);
+    } catch (error) {
+        console.error('Admin job CV download error:', error);
+        if (!res.headersSent) return res.status(500).json({ message: 'Errore download CV' });
+        return res.end();
+    }
+});
+
+module.exports = router;

@@ -1,0 +1,567 @@
+import React, { useCallback, useEffect, useState } from "react";
+import { Briefcase, Download, Mail, Phone, Plus, Trash2 } from "lucide-react";
+import api from "../../utils/api";
+
+const POSITION_STATUS = {
+  draft: { label: "Bozza (nascosta)", color: "#fbbf24", bg: "rgba(251,191,36,0.12)" },
+  open: { label: "Aperta sul sito", color: "#34d399", bg: "rgba(52,211,153,0.12)" },
+  closed: { label: "Chiusa", color: "#f87171", bg: "rgba(248,113,113,0.12)" },
+};
+
+const APPLICATION_STATUS = {
+  new: { label: "Nuova", color: "#00e5ff", bg: "rgba(0,229,255,0.12)" },
+  reviewing: { label: "In valutazione", color: "#fbbf24", bg: "rgba(251,191,36,0.12)" },
+  interview: { label: "Colloquio", color: "#c084fc", bg: "rgba(192,132,252,0.12)" },
+  accepted: { label: "Accettata", color: "#34d399", bg: "rgba(52,211,153,0.12)" },
+  rejected: { label: "Rifiutata", color: "#f87171", bg: "rgba(248,113,113,0.12)" },
+};
+
+const emptyPosition = {
+  title: "",
+  department: "",
+  location: "Da remoto (Italia)",
+  employmentType: "",
+  description: "",
+  requirements: "",
+  status: "draft",
+};
+
+const formatDate = (value) =>
+  value
+    ? new Date(value).toLocaleString("it-IT", {
+        day: "2-digit",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "";
+
+const badge = (st) => ({
+  background: st.bg,
+  color: st.color,
+  borderRadius: "100px",
+  padding: "0.15rem 0.65rem",
+  fontSize: "0.75rem",
+  fontWeight: 800,
+  whiteSpace: "nowrap",
+});
+
+export default function AdminJobs() {
+  const [positions, setPositions] = useState([]);
+  const [applications, setApplications] = useState([]);
+  const [counts, setCounts] = useState({ new: 0 });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [editing, setEditing] = useState(null); // null | 'new' | position
+  const [positionForm, setPositionForm] = useState(emptyPosition);
+  const [savingPosition, setSavingPosition] = useState(false);
+  const [filterPosition, setFilterPosition] = useState("");
+  const [filterStatus, setFilterStatus] = useState("");
+  const [selected, setSelected] = useState(null);
+  const [notesDraft, setNotesDraft] = useState("");
+
+  const user = JSON.parse(localStorage.getItem("user") || "{}");
+  const canManage = !!user.isAdmin || (user.permissions || []).includes("jobs.manage");
+
+  const load = useCallback(async () => {
+    try {
+      const params = {};
+      if (filterPosition) params.positionId = filterPosition;
+      if (filterStatus) params.status = filterStatus;
+      const [posRes, appRes] = await Promise.all([
+        api.get("/api/admin/jobs/positions"),
+        api.get("/api/admin/jobs/applications", { params }),
+      ]);
+      setPositions(posRes.data.positions || []);
+      setApplications(appRes.data.applications || []);
+      setCounts(appRes.data.counts || { new: 0 });
+    } catch (err) {
+      setError(err.response?.data?.message || "Errore caricamento candidature.");
+    } finally {
+      setLoading(false);
+    }
+  }, [filterPosition, filterStatus]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const refreshBadge = () => window.dispatchEvent(new Event("jobs-updated"));
+
+  const startNewPosition = () => {
+    setEditing("new");
+    setPositionForm(emptyPosition);
+    setError("");
+    setNotice("");
+  };
+
+  const startEditPosition = (position) => {
+    setEditing(position);
+    setPositionForm({
+      title: position.title || "",
+      department: position.department || "",
+      location: position.location || "",
+      employmentType: position.employmentType || "",
+      description: position.description || "",
+      requirements: position.requirements || "",
+      status: position.status || "draft",
+    });
+    setError("");
+    setNotice("");
+  };
+
+  const savePosition = async (e) => {
+    e.preventDefault();
+    setSavingPosition(true);
+    setError("");
+    setNotice("");
+    try {
+      if (editing === "new") {
+        await api.post("/api/admin/jobs/positions", positionForm);
+        setNotice(
+          positionForm.status === "open"
+            ? "Posizione creata e aperta sul sito ✅"
+            : "Posizione creata come bozza: sul sito non si vede finché non la metti «Aperta»."
+        );
+      } else {
+        await api.patch(`/api/admin/jobs/positions/${editing._id}`, positionForm);
+        setNotice("Posizione aggiornata ✅");
+      }
+      setEditing(null);
+      load();
+    } catch (err) {
+      setError(err.response?.data?.message || "Salvataggio posizione non riuscito.");
+    } finally {
+      setSavingPosition(false);
+    }
+  };
+
+  const quickStatus = async (position, status) => {
+    setError("");
+    setNotice("");
+    try {
+      await api.patch(`/api/admin/jobs/positions/${position._id}`, { status });
+      setNotice(
+        status === "open"
+          ? `«${position.title}» ora è aperta su /candidature ✅`
+          : status === "closed"
+            ? `«${position.title}» chiusa: non si vede più sul sito.`
+            : `«${position.title}» tornata bozza nascosta.`
+      );
+      load();
+    } catch (err) {
+      setError(err.response?.data?.message || "Cambio stato non riuscito.");
+    }
+  };
+
+  const deletePosition = async (position) => {
+    if (!window.confirm(`Eliminare la posizione «${position.title}» e tutte le sue candidature?`)) return;
+    try {
+      const res = await api.delete(`/api/admin/jobs/positions/${position._id}`);
+      setNotice(res.data.message || "Posizione eliminata.");
+      if (selected?.positionId === position._id) setSelected(null);
+      load();
+      refreshBadge();
+    } catch (err) {
+      setError(err.response?.data?.message || "Eliminazione non riuscita.");
+    }
+  };
+
+  const openApplication = (application) => {
+    setSelected(application);
+    setNotesDraft(application.notes || "");
+    setError("");
+    setNotice("");
+  };
+
+  const updateApplication = async (patch) => {
+    if (!selected) return;
+    setError("");
+    setNotice("");
+    try {
+      const res = await api.patch(`/api/admin/jobs/applications/${selected._id}`, patch);
+      setSelected(res.data.application);
+      setNotice("Candidatura aggiornata ✅");
+      load();
+      refreshBadge();
+    } catch (err) {
+      setError(err.response?.data?.message || "Aggiornamento candidatura non riuscito.");
+    }
+  };
+
+  const deleteApplication = async (application) => {
+    if (!window.confirm(`Eliminare la candidatura di ${application.name}?`)) return;
+    try {
+      await api.delete(`/api/admin/jobs/applications/${application._id}`);
+      if (selected?._id === application._id) setSelected(null);
+      setNotice("Candidatura eliminata.");
+      load();
+      refreshBadge();
+    } catch (err) {
+      setError(err.response?.data?.message || "Eliminazione non riuscita.");
+    }
+  };
+
+  const downloadCv = async (application) => {
+    setError("");
+    try {
+      const res = await api.get(`/api/admin/jobs/applications/${application._id}/cv`, {
+        responseType: "blob",
+      });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = application.cvFileName || "cv";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError("Download CV non riuscito.");
+    }
+  };
+
+  const updatePositionField = (field) => (e) =>
+    setPositionForm((prev) => ({ ...prev, [field]: e.target.value }));
+
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap", marginBottom: "0.5rem" }}>
+        <Briefcase size={26} color="#00e5ff" />
+        <h2 style={{ fontSize: "1.6rem", margin: 0 }}>Candidature</h2>
+        {counts.new > 0 && (
+          <span style={{ background: "#ef4444", color: "white", borderRadius: "100px", padding: "0.15rem 0.65rem", fontSize: "0.8rem", fontWeight: 800 }}>
+            {counts.new} {counts.new === 1 ? "nuova" : "nuove"}
+          </span>
+        )}
+      </div>
+      <p style={{ color: "var(--text-muted)", marginBottom: "1.5rem", lineHeight: 1.6 }}>
+        Crea le posizioni per il team e metti «Aperta sul sito» solo quelle che
+        vuoi pubblicare su <b style={{ color: "white" }}>/candidature</b>: bozze e
+        chiuse non si vedono. Le candidature arrivano qui con CV scaricabile e
+        notifica email sulla tua mail principale.
+      </p>
+
+      {error && (
+        <div role="alert" style={{ background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.4)", color: "#fca5a5", borderRadius: "0.75rem", padding: "0.9rem 1rem", marginBottom: "1rem" }}>
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div style={{ background: "rgba(52,211,153,0.1)", border: "1px solid rgba(52,211,153,0.4)", color: "#6ee7b7", borderRadius: "0.75rem", padding: "0.9rem 1rem", marginBottom: "1rem" }}>
+          {notice}
+        </div>
+      )}
+
+      {/* --- Posizioni --- */}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap", marginBottom: "1rem" }}>
+        <h3 style={{ fontSize: "1.2rem", margin: 0 }}>Posizioni</h3>
+        {canManage && !editing && (
+          <button type="button" className="btn-primary" onClick={startNewPosition} style={{ width: "auto", padding: "0.7rem 1.3rem" }}>
+            <Plus size={16} /> Nuova posizione
+          </button>
+        )}
+      </div>
+
+      {editing && (
+        <form onSubmit={savePosition} className="card" style={{ padding: "1.5rem", border: "1px solid rgba(0,229,255,0.35)", borderRadius: "1.25rem", marginBottom: "1.5rem" }}>
+          <h4 style={{ fontSize: "1.05rem", marginBottom: "1.25rem" }}>
+            {editing === "new" ? "Nuova posizione" : `Modifica: ${editing.title}`}
+          </h4>
+          <div className="input-group">
+            <label className="input-label" htmlFor="pos-title">Titolo *</label>
+            <input id="pos-title" className="input-field" value={positionForm.title} onChange={updatePositionField("title")} required maxLength={120} placeholder="Es. Social Media Manager" />
+          </div>
+          <div className="input-group">
+            <label className="input-label" htmlFor="pos-department">Area / team</label>
+            <input id="pos-department" className="input-field" value={positionForm.department} onChange={updatePositionField("department")} maxLength={80} placeholder="Es. Team social" />
+          </div>
+          <div className="input-group">
+            <label className="input-label" htmlFor="pos-location">Luogo</label>
+            <input id="pos-location" className="input-field" value={positionForm.location} onChange={updatePositionField("location")} maxLength={120} placeholder="Da remoto (Italia)" />
+          </div>
+          <div className="input-group">
+            <label className="input-label" htmlFor="pos-type">Tipo di collaborazione</label>
+            <input id="pos-type" className="input-field" value={positionForm.employmentType} onChange={updatePositionField("employmentType")} maxLength={80} placeholder="Es. Collaborazione da remoto" />
+          </div>
+          <div className="input-group">
+            <label className="input-label" htmlFor="pos-description">Descrizione *</label>
+            <textarea id="pos-description" className="input-field" rows={5} value={positionForm.description} onChange={updatePositionField("description")} required maxLength={6000} placeholder="Cosa farà questa persona nel team?" style={{ resize: "vertical", lineHeight: 1.6 }} />
+          </div>
+          <div className="input-group">
+            <label className="input-label" htmlFor="pos-requirements">Requisiti</label>
+            <textarea id="pos-requirements" className="input-field" rows={4} value={positionForm.requirements} onChange={updatePositionField("requirements")} maxLength={4000} placeholder="Competenze ed esperienza richieste…" style={{ resize: "vertical", lineHeight: 1.6 }} />
+          </div>
+          <div className="input-group">
+            <label className="input-label" htmlFor="pos-status">Stato</label>
+            <select id="pos-status" className="input-field" value={positionForm.status} onChange={updatePositionField("status")}>
+              <option value="draft" style={{ color: "black" }}>Bozza (nascosta, non si vede sul sito)</option>
+              <option value="open" style={{ color: "black" }}>Aperta sul sito (visibile e candidabile)</option>
+              <option value="closed" style={{ color: "black" }}>Chiusa</option>
+            </select>
+          </div>
+          <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", marginTop: "1rem" }}>
+            <button type="submit" className="btn-primary" disabled={savingPosition} style={{ width: "auto", padding: "0.85rem 1.6rem", opacity: savingPosition ? 0.65 : 1 }}>
+              {savingPosition ? "Salvataggio…" : "Salva posizione"}
+            </button>
+            <button type="button" className="btn-secondary" onClick={() => setEditing(null)} style={{ width: "auto", padding: "0.85rem 1.6rem" }}>
+              Annulla
+            </button>
+          </div>
+        </form>
+      )}
+
+      {loading ? (
+        <p style={{ color: "var(--text-muted)" }}>Caricamento…</p>
+      ) : positions.length === 0 ? (
+        <div className="card" style={{ padding: "2rem", textAlign: "center", border: "1px solid var(--border-subtle)", borderRadius: "1.25rem", marginBottom: "2rem" }}>
+          <p style={{ color: "var(--text-muted)", lineHeight: 1.7 }}>
+            Nessuna posizione ancora: su /candidature si legge che non ci sono
+            posizioni aperte. Quando vuoi cercare qualcuno, crea la prima
+            posizione con «Nuova posizione» e mettila «Aperta sul sito».
+          </p>
+        </div>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginBottom: "2rem" }}>
+          {positions.map((position) => {
+            const st = POSITION_STATUS[position.status] || POSITION_STATUS.draft;
+            return (
+              <div key={position._id} className="card" style={{ padding: "1.1rem 1.25rem", border: "1px solid var(--border-subtle)", borderRadius: "1rem" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", alignItems: "center", flexWrap: "wrap" }}>
+                  <b style={{ overflowWrap: "anywhere" }}>{position.title}</b>
+                  <span style={badge(st)}>{st.label}</span>
+                </div>
+                <p style={{ color: "var(--text-muted)", fontSize: "0.88rem", margin: "0.4rem 0 0.8rem", lineHeight: 1.6 }}>
+                  {[position.department, position.location, position.employmentType].filter(Boolean).join(" · ")}
+                  {" · "}
+                  {position.applicationsCount || 0} candidature
+                  {position.newApplicationsCount > 0 ? ` (${position.newApplicationsCount} nuove)` : ""}
+                </p>
+                {canManage && (
+                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                    <button type="button" className="btn-secondary" onClick={() => startEditPosition(position)} style={{ width: "auto", padding: "0.55rem 1rem", fontSize: "0.88rem" }}>
+                      Modifica
+                    </button>
+                    {position.status !== "open" && (
+                      <button type="button" className="btn-secondary" onClick={() => quickStatus(position, "open")} style={{ width: "auto", padding: "0.55rem 1rem", fontSize: "0.88rem" }}>
+                        Apri sul sito
+                      </button>
+                    )}
+                    {position.status === "open" && (
+                      <button type="button" className="btn-secondary" onClick={() => quickStatus(position, "closed")} style={{ width: "auto", padding: "0.55rem 1rem", fontSize: "0.88rem" }}>
+                        Chiudi
+                      </button>
+                    )}
+                    {position.status !== "draft" && (
+                      <button type="button" className="btn-secondary" onClick={() => quickStatus(position, "draft")} style={{ width: "auto", padding: "0.55rem 1rem", fontSize: "0.88rem" }}>
+                        Nascondi (bozza)
+                      </button>
+                    )}
+                    {user.isAdmin && (
+                      <button type="button" onClick={() => deletePosition(position)} style={{ background: "transparent", border: "1px solid rgba(239,68,68,0.45)", color: "#f87171", borderRadius: "0.75rem", padding: "0.55rem 1rem", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.4rem", fontWeight: 700, fontSize: "0.88rem" }}>
+                        <Trash2 size={15} /> Elimina
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* --- Candidature raccolte --- */}
+      <h3 style={{ fontSize: "1.2rem", marginBottom: "1rem" }}>Candidature ricevute</h3>
+      <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", marginBottom: "1.25rem" }}>
+        <select className="input-field" value={filterPosition} onChange={(e) => setFilterPosition(e.target.value)} style={{ width: "auto", minWidth: "220px" }} aria-label="Filtra per posizione">
+          <option value="" style={{ color: "black" }}>Tutte le posizioni</option>
+          {positions.map((p) => (
+            <option key={p._id} value={p._id} style={{ color: "black" }}>{p.title}</option>
+          ))}
+        </select>
+        <select className="input-field" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} style={{ width: "auto", minWidth: "200px" }} aria-label="Filtra per stato">
+          <option value="" style={{ color: "black" }}>Tutti gli stati</option>
+          {Object.entries(APPLICATION_STATUS).map(([value, st]) => (
+            <option key={value} value={value} style={{ color: "black" }}>{st.label}</option>
+          ))}
+        </select>
+      </div>
+
+      {!loading && applications.length === 0 ? (
+        <div className="card" style={{ padding: "2rem", textAlign: "center", border: "1px solid var(--border-subtle)", borderRadius: "1.25rem" }}>
+          <p style={{ color: "var(--text-muted)", lineHeight: 1.7 }}>
+            Nessuna candidatura con questi filtri. Quando qualcuno si candida da
+            /candidature, lo trovi qui e ricevi la notifica sulla mail principale.
+          </p>
+        </div>
+      ) : (
+        <div className="jobs-layout">
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", minWidth: 0 }}>
+            {applications.map((application) => {
+              const st = APPLICATION_STATUS[application.status] || APPLICATION_STATUS.new;
+              const active = selected?._id === application._id;
+              return (
+                <button
+                  key={application._id}
+                  type="button"
+                  onClick={() => openApplication(application)}
+                  style={{
+                    textAlign: "left",
+                    background: active ? "rgba(0,229,255,0.07)" : "rgba(255,255,255,0.02)",
+                    border: `1px solid ${active ? "rgba(0,229,255,0.45)" : "var(--border-subtle)"}`,
+                    borderRadius: "1rem",
+                    padding: "1rem",
+                    color: "white",
+                    cursor: "pointer",
+                    width: "100%",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", alignItems: "center", marginBottom: "0.35rem" }}>
+                    <b style={{ overflowWrap: "anywhere" }}>{application.name}</b>
+                    <span style={badge(st)}>{st.label}</span>
+                  </div>
+                  <div style={{ color: "var(--text-muted)", fontSize: "0.85rem", overflowWrap: "anywhere" }}>
+                    {application.positionTitle} · {formatDate(application.createdAt)}
+                    {application.cvFileName ? " · CV allegato" : " · senza CV"}
+                  </div>
+                  {application.skills && (
+                    <div style={{ color: "var(--text-dim)", fontSize: "0.85rem", marginTop: "0.35rem", overflowWrap: "anywhere" }}>
+                      {application.skills}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div style={{ minWidth: 0 }}>
+            {!selected ? (
+              <div className="card" style={{ padding: "2rem", textAlign: "center", border: "1px solid var(--border-subtle)", borderRadius: "1.25rem", color: "var(--text-muted)" }}>
+                Seleziona una candidatura per leggerla, scaricare il CV e cambiarne lo stato.
+              </div>
+            ) : (
+              <div className="card" style={{ padding: "1.5rem", border: "1px solid var(--border-subtle)", borderRadius: "1.25rem" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", alignItems: "flex-start", flexWrap: "wrap" }}>
+                  <div style={{ minWidth: 0 }}>
+                    <h3 style={{ fontSize: "1.3rem", marginBottom: "0.4rem", overflowWrap: "anywhere" }}>{selected.name}</h3>
+                    <p style={{ color: "var(--text-muted)", fontSize: "0.9rem", lineHeight: 1.7, overflowWrap: "anywhere" }}>
+                      <Mail size={14} style={{ verticalAlign: "-2px" }} /> {selected.email}
+                      {selected.phone && (
+                        <>
+                          <br />
+                          <Phone size={14} style={{ verticalAlign: "-2px" }} /> {selected.phone}
+                        </>
+                      )}
+                      {selected.city && (
+                        <>
+                          <br />
+                          Città: {selected.city}
+                        </>
+                      )}
+                      <br />
+                      Posizione: {selected.positionTitle}
+                      <br />
+                      Ricevuta il {formatDate(selected.createdAt)}
+                    </p>
+                  </div>
+                  <span style={badge(APPLICATION_STATUS[selected.status] || APPLICATION_STATUS.new)}>
+                    {(APPLICATION_STATUS[selected.status] || APPLICATION_STATUS.new).label}
+                  </span>
+                </div>
+
+                {selected.skills && (
+                  <>
+                    <h4 style={{ margin: "1.25rem 0 0.4rem" }}>Competenze</h4>
+                    <p style={{ color: "var(--text-muted)", lineHeight: 1.65, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{selected.skills}</p>
+                  </>
+                )}
+                {selected.experience && (
+                  <>
+                    <h4 style={{ margin: "1.25rem 0 0.4rem" }}>Esperienza</h4>
+                    <p style={{ color: "var(--text-muted)", lineHeight: 1.65, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{selected.experience}</p>
+                  </>
+                )}
+                {selected.coverLetter && (
+                  <>
+                    <h4 style={{ margin: "1.25rem 0 0.4rem" }}>Presentazione</h4>
+                    <p style={{ color: "var(--text-muted)", lineHeight: 1.65, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{selected.coverLetter}</p>
+                  </>
+                )}
+                {selected.portfolioUrl && (
+                  <p style={{ marginTop: "1rem", overflowWrap: "anywhere" }}>
+                    Portfolio/social:{" "}
+                    <a href={selected.portfolioUrl} target="_blank" rel="noopener noreferrer" style={{ color: "var(--accent)" }}>
+                      {selected.portfolioUrl}
+                    </a>
+                  </p>
+                )}
+
+                {selected.cvFileName ? (
+                  <button type="button" className="btn-primary" onClick={() => downloadCv(selected)} style={{ width: "auto", padding: "0.8rem 1.5rem", marginTop: "1.5rem" }}>
+                    <Download size={16} /> Scarica CV ({selected.cvFileName})
+                  </button>
+                ) : (
+                  <p style={{ color: "var(--text-dim)", marginTop: "1.5rem" }}>Nessun CV allegato.</p>
+                )}
+
+                {canManage ? (
+                  <>
+                    <div className="input-group" style={{ marginTop: "1.75rem" }}>
+                      <label className="input-label" htmlFor="app-status">Stato candidatura</label>
+                      <select
+                        id="app-status"
+                        className="input-field"
+                        value={selected.status}
+                        onChange={(e) => updateApplication({ status: e.target.value })}
+                      >
+                        {Object.entries(APPLICATION_STATUS).map(([value, st]) => (
+                          <option key={value} value={value} style={{ color: "black" }}>{st.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="input-group">
+                      <label className="input-label" htmlFor="app-notes">Note interne (solo dashboard)</label>
+                      <textarea id="app-notes" className="input-field" rows={3} value={notesDraft} onChange={(e) => setNotesDraft(e.target.value)} maxLength={4000} placeholder="Appunti sulla candidatura…" style={{ resize: "vertical", lineHeight: 1.6 }} />
+                    </div>
+                    <button type="button" className="btn-secondary" onClick={() => updateApplication({ notes: notesDraft })} style={{ width: "auto", padding: "0.75rem 1.4rem" }}>
+                      Salva note
+                    </button>
+                  </>
+                ) : (
+                  <p style={{ color: "var(--text-muted)", marginTop: "1.5rem" }}>
+                    Il tuo ruolo può vedere le candidature ma non modificarle.
+                  </p>
+                )}
+
+                {user.isAdmin && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => deleteApplication(selected)}
+                      style={{ marginTop: "1.5rem", background: "transparent", border: "1px solid rgba(239,68,68,0.45)", color: "#f87171", borderRadius: "0.75rem", padding: "0.65rem 1rem", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.5rem", fontWeight: 700 }}
+                    >
+                      <Trash2 size={16} /> Elimina candidatura
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <style>{`
+        .jobs-layout {
+          display: grid;
+          grid-template-columns: minmax(260px, 380px) minmax(0, 1fr);
+          gap: 1.25rem;
+          align-items: start;
+        }
+        @media (max-width: 900px) {
+          .jobs-layout { grid-template-columns: minmax(0, 1fr); }
+        }
+      `}</style>
+    </div>
+  );
+}

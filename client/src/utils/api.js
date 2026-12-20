@@ -15,7 +15,7 @@ api.interceptors.response.use(
             localStorage.removeItem('user');
 
             // Only redirect if not already on login/register pages
-            const publicPaths = ['/login', '/register', '/forgot-password', '/reset-password', '/', '/preventivo'];
+            const publicPaths = ['/login', '/register', '/forgot-password', '/reset-password', '/', '/preventivo', '/candidature'];
             if (!publicPaths.includes(window.location.pathname)) {
                 window.location.href = '/login';
             }

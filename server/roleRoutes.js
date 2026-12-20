@@ -26,6 +26,8 @@ const PERMISSION_LABELS = {
     'newsletter.manage': 'Newsletter: creare e inviare post',
     'quotes.view': 'Preventivi: vedere le richieste di preventivo',
     'quotes.reply': 'Preventivi: rispondere ai clienti dalla dashboard',
+    'jobs.view': 'Candidature: vedere posizioni e candidature (CV incluso)',
+    'jobs.manage': 'Candidature: creare/modificare posizioni e gestire candidature',
     'analytics.view': 'Analytics: vedere le statistiche',
     'maintenance.manage': 'Manutenzione: attivare/disattivare la manutenzione del sito',
 };

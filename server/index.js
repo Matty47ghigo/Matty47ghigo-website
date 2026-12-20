@@ -14,6 +14,7 @@ const downloadRoutes = require('./downloadRoutes');
 const newsletterRoutes = require('./newsletterRoutes');
 const roleRoutes = require('./roleRoutes');
 const quoteRoutes = require('./quoteRoutes');
+const jobRoutes = require('./jobRoutes');
 const { router: maintenanceRoutes, maintenanceMiddleware } = require('./maintenanceRoutes');
 const { authenticator } = require('otplib');
 const { generateToken, sanitizeUser, verifyToken, isAdmin, requirePermission, getAccess, setTokenCookie } = require('./authMiddleware');
@@ -66,6 +67,10 @@ app.use('/api', maintenanceRoutes);
 // Area Download: montata prima del parser JSON globale perche'
 // l'upload a pezzi e' binario grezzo con parser proprio (3MB/pezzo).
 app.use('/api', downloadRoutes);
+
+// Candidature: prima del parser JSON globale, il modulo pubblico
+// porta il CV in base64 con limite body proprio (4.4MB).
+app.use('/api', jobRoutes);
 
 app.use(bodyParser.json());
 
