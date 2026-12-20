@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { UserPlus, ArrowRight } from 'lucide-react';
 import axios from 'axios';
 import { useNavigate, Link } from 'react-router-dom';
+import PhoneVerification from '../components/PhoneVerification';
 
 const Register = () => {
     const navigate = useNavigate();
@@ -18,6 +19,7 @@ const Register = () => {
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
     const [loading, setLoading] = useState(false);
+    const [phoneVerification, setPhoneVerification] = useState({ enabled: false, token: '', verified: false });
 
     const handleChange = (e) => {
         setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -25,10 +27,17 @@ const Register = () => {
 
     const handleRegister = async (e) => {
         e.preventDefault();
+        if (formData.phone.trim() && phoneVerification.enabled && !phoneVerification.verified) {
+            setError('Verifica il numero con il codice SMS prima di registrarti, oppure togli il telefono e collegalo dopo dal Profilo.');
+            return;
+        }
         setLoading(true);
         setError('');
         try {
-            const res = await axios.post('/api/auth/register', formData);
+            const res = await axios.post('/api/auth/register', {
+                ...formData,
+                ...(phoneVerification.token ? { phoneVerificationToken: phoneVerification.token } : {}),
+            });
             setSuccess(res.data.message);
             // After 5 seconds, redirect to login
             setTimeout(() => navigate('/login'), 5000);
@@ -155,6 +164,14 @@ const Register = () => {
                                 <p style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: '0.4rem' }}>
                                     Se lo salvi, potrai accedere anche col numero di telefono e la stessa password.
                                 </p>
+                                {formData.phone.trim() && (
+                                    <PhoneVerification
+                                        purpose="register"
+                                        phone={formData.phone}
+                                        email={formData.email}
+                                        onStateChange={setPhoneVerification}
+                                    />
+                                )}
                             </div>
 
                             <div className="input-group" style={{ marginBottom: 0 }}>

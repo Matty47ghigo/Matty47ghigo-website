@@ -33,10 +33,15 @@ const UserSchema = new mongoose.Schema({
     email: { type: String, unique: true },
     // Numero di telefono per accedere anche col telefono (stessa
     // password dell'account). Formato internazionale normalizzato
-    // (+39...), unico tra gli account. Nessuna verifica SMS/OTP:
-    // lo salva l'utente in registrazione o dal Profilo loggato.
+    // (+39...), unico tra gli account. Numeri nuovi/modificati da
+    // registrazione o Profilo richiedono verifica SMS TopSMS
+    // quando TOPSMS_API_KEY e' configurata; Telegram condivide il
+    // numero gia' verificato e non richiede SMS. Numeri gia'
+    // collegati prima restano validi per il login.
     phone: { type: String, default: null },
     phoneUpdatedAt: Date,
+    phoneVerifiedAt: { type: Date, default: null },
+    phoneVerificationMethod: { type: String, default: null },
     // Da dove arrivano email/telefono salvati: email, registrazione,
     // profilo, google, github, discord, telegram.
     emailSource: { type: String, default: null },
@@ -122,6 +127,27 @@ const LoginAttemptSchema = new mongoose.Schema({
     ipHash: { type: String, required: true, index: true },
     identifierHash: { type: String, required: true, index: true },
     createdAt: { type: Date, default: Date.now, expires: 3600 }
+});
+
+// Verifica SMS del numero (TopSMS Verify API). Qui non sta mai il
+// codice: TopSMS lo genera e lo controlla. Salviamo solo l'id
+// verifica provider, un token nostro hashato che lega la verifica
+// a scopo/utente/email/numero, e i contatori anti-abuso.
+const PhoneVerificationSchema = new mongoose.Schema({
+    tokenHash: { type: String, required: true, unique: true, index: true },
+    providerVerificationId: { type: String, required: true },
+    purpose: { type: String, enum: ['profile', 'register'], required: true },
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
+    emailHash: { type: String, default: null, index: true },
+    phone: { type: String, required: true },
+    phoneHash: { type: String, required: true, index: true },
+    ipHash: { type: String, default: '', index: true },
+    checkAttempts: { type: Number, default: 0 },
+    expiresAt: { type: Date, required: true },
+    verifiedAt: { type: Date, default: null },
+    verifiedExpiresAt: { type: Date, default: null },
+    consumedAt: { type: Date, default: null },
+    createdAt: { type: Date, default: Date.now, expires: 86400 }
 });
 
 const TicketSchema = new mongoose.Schema({
@@ -595,6 +621,7 @@ const TelegramLoginToken = mongoose.model('TelegramLoginToken', TelegramLoginTok
 const TwoFactorChallenge = mongoose.model('TwoFactorChallenge', TwoFactorChallengeSchema);
 const MaintenanceAttempt = mongoose.model('MaintenanceAttempt', MaintenanceAttemptSchema);
 const LoginAttempt = mongoose.model('LoginAttempt', LoginAttemptSchema);
+const PhoneVerification = mongoose.model('PhoneVerification', PhoneVerificationSchema);
 
 // --- Helpers ---
 
@@ -841,6 +868,7 @@ module.exports = {
     TwoFactorChallenge,
     MaintenanceAttempt,
     LoginAttempt,
+    PhoneVerification,
     PERMISSIONS,
     getAdminStatus,
     incrementVisitors,

@@ -7,7 +7,8 @@ const crypto = require('crypto');
 const cookieParser = require('cookie-parser');
 const jwt = require('jsonwebtoken');
 const { OAuth2Client } = require('google-auth-library');
-const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, TelegramLoginToken, TwoFactorChallenge, LoginAttempt, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles, cleanPicture, refreshEffectivePicture, applySocialPicture } = require('./db');
+const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, TelegramLoginToken, TwoFactorChallenge, LoginAttempt, PhoneVerification, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles, cleanPicture, refreshEffectivePicture, applySocialPicture } = require('./db');
+const { isSmsVerificationConfigured, sendPhoneVerificationCode, checkPhoneVerificationCode } = require('./topsmsVerify');
 const { sendVerificationEmail, sendTicketClosedEmail, sendAdminNotification, send2FACodeEmail } = require('./email');
 const shopRoutes = require('./shopRoutes');
 const downloadRoutes = require('./downloadRoutes');
@@ -195,6 +196,177 @@ const loadTwoFactorChallenge = async (tempId) => {
     return challenge;
 };
 
+// --- Verifica SMS numero (TopSMS) ---
+// Obbligatoria per numeri nuovi/modificati da registrazione e
+// Profilo SOLO quando TOPSMS_API_KEY e' configurata su Vercel.
+// Finche' la chiave manca, il collegamento numero esistente
+// continua a funzionare come prima (nessun blocco del sito).
+// Telegram condivide il numero gia' verificato: niente SMS li'.
+const PHONE_CODE_TTL_MS = 5 * 60 * 1000;
+const PHONE_VERIFIED_TOKEN_TTL_MS = 15 * 60 * 1000;
+const PHONE_RESEND_COOLDOWN_MS = 60 * 1000;
+const requestIpHash = (req) => {
+    const ip = String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim();
+    return ip ? sha256Hex(ip) : '';
+};
+const optionalAuthUserId = (req) => {
+    try {
+        const token = req.cookies?.token;
+        if (!token) return null;
+        return jwt.verify(token, process.env.JWT_SECRET).userId || null;
+    } catch { return null; }
+};
+// Token nostro (mai il codice SMS) che lega una verifica riuscita
+// a scopo + utente/email + numero, monouso e con scadenza.
+const findVerifiedPhoneRecord = async (token, { purpose, phone, userId = null, email = null }) => {
+    const clean = String(token || '').trim();
+    if (!/^[a-f0-9]{64}$/i.test(clean)) return null;
+    const record = await PhoneVerification.findOne({ tokenHash: sha256Hex(clean) });
+    if (!record || record.consumedAt || !record.verifiedAt) return null;
+    if (record.verifiedExpiresAt && record.verifiedExpiresAt <= new Date()) return null;
+    if (record.purpose !== purpose || record.phone !== phone) return null;
+    if (purpose === 'profile' && String(record.userId || '') !== String(userId || '')) return null;
+    if (purpose === 'register' && record.emailHash !== sha256Hex(normalizeEmail(email))) return null;
+    return record;
+};
+
+app.get('/api/auth/phone-verification/status', (req, res) => {
+    res.json({ enabled: isSmsVerificationConfigured() });
+});
+
+app.post('/api/auth/phone-verification/send', async (req, res) => {
+    try {
+        if (!isSmsVerificationConfigured()) {
+            return res.status(503).json({ code: 'sms_not_configured', message: 'Verifica SMS non ancora attiva.' });
+        }
+        const purpose = req.body?.purpose === 'register' ? 'register' : 'profile';
+        const phone = normalizePhone(req.body?.phone);
+        if (!phone) return res.status(400).json({ message: 'Numero di telefono non valido: scrivilo con prefisso, es. +39 331 1234567.' });
+
+        let userId = null;
+        let emailHash = null;
+        if (purpose === 'profile') {
+            userId = optionalAuthUserId(req);
+            if (!userId) return res.status(401).json({ message: 'Accedi per collegare il numero.' });
+            const user = await User.findById(userId).select('phone');
+            if (!user) return res.status(404).json({ message: 'Utente non trovato' });
+            if (user.phone === phone) return res.status(400).json({ message: 'Questo numero e\' gia\' collegato al tuo account.' });
+        } else {
+            const email = normalizeEmail(req.body?.email);
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                return res.status(400).json({ message: 'Inserisci prima la tua email, poi chiedi il codice SMS.' });
+            }
+            if (await User.findOne({ email }).select('_id')) {
+                return res.status(400).json({ message: 'Esiste gia\' un account con questa email: accedi, poi collega il numero dal Profilo.' });
+            }
+            emailHash = sha256Hex(email);
+        }
+        const phoneOwner = await User.findOne({ phone }).select('_id');
+        if (phoneOwner && String(phoneOwner._id) !== String(userId || '')) {
+            return res.status(409).json({ message: 'Questo numero di telefono e\' gia\' collegato a un altro account.' });
+        }
+
+        // Anti-abuso costi: cooldown 60s, max 3 codici/ora per
+        // numero, 5/ora per IP e per utente/email, 100/24h totali.
+        const phoneHash = sha256Hex(phone);
+        const ipHash = requestIpHash(req);
+        const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
+        const lastForPhone = await PhoneVerification.findOne({ phoneHash, purpose }).sort({ createdAt: -1 }).select('createdAt');
+        if (lastForPhone && Date.now() - new Date(lastForPhone.createdAt).getTime() < PHONE_RESEND_COOLDOWN_MS) {
+            const retryAfterSeconds = Math.ceil((PHONE_RESEND_COOLDOWN_MS - (Date.now() - new Date(lastForPhone.createdAt).getTime())) / 1000);
+            return res.status(429).json({ code: 'sms_cooldown', retryAfterSeconds, message: `Aspetta ${retryAfterSeconds} secondi prima di chiedere un altro codice.` });
+        }
+        const [byPhone, byIp, byActor, globalDay] = await Promise.all([
+            PhoneVerification.countDocuments({ phoneHash, createdAt: { $gt: hourAgo } }),
+            ipHash ? PhoneVerification.countDocuments({ ipHash, createdAt: { $gt: hourAgo } }) : 0,
+            purpose === 'profile'
+                ? PhoneVerification.countDocuments({ userId, createdAt: { $gt: hourAgo } })
+                : PhoneVerification.countDocuments({ emailHash, createdAt: { $gt: hourAgo } }),
+            PhoneVerification.countDocuments({ createdAt: { $gt: new Date(Date.now() - 24 * 60 * 60 * 1000) } }),
+        ]);
+        if (byPhone >= 3 || byIp >= 5 || byActor >= 5 || globalDay >= 100) {
+            return res.status(429).json({ code: 'sms_rate_limited', message: 'Troppi codici richiesti: riprova tra un\'ora.' });
+        }
+
+        const token = crypto.randomBytes(32).toString('hex');
+        const sent = await sendPhoneVerificationCode(phone, { idempotencyKey: sha256Hex(token) });
+        await PhoneVerification.create({
+            tokenHash: sha256Hex(token),
+            providerVerificationId: sent.verificationId,
+            purpose,
+            userId,
+            emailHash,
+            phone,
+            phoneHash,
+            ipHash,
+            expiresAt: new Date(Date.now() + PHONE_CODE_TTL_MS),
+        });
+        return res.json({
+            message: 'Codice SMS inviato: inseriscilo qui sotto entro 5 minuti.',
+            phoneVerificationToken: token,
+            expiresInSeconds: 300,
+            resendAfterSeconds: 60,
+        });
+    } catch (error) {
+        if (error.code && error.status) {
+            return res.status(error.status).json({ code: error.code, retryAfterSeconds: error.retryAfterSeconds || undefined, message: error.message });
+        }
+        console.error('Phone verification send error:', error.message);
+        return res.status(500).json({ message: 'Invio codice SMS non riuscito. Riprova.' });
+    }
+});
+
+app.post('/api/auth/phone-verification/check', async (req, res) => {
+    try {
+        if (!isSmsVerificationConfigured()) {
+            return res.status(503).json({ code: 'sms_not_configured', message: 'Verifica SMS non ancora attiva.' });
+        }
+        const token = String(req.body?.phoneVerificationToken || '').trim();
+        const code = String(req.body?.code || '').trim();
+        if (!/^[a-f0-9]{64}$/i.test(token) || !/^\d{6}$/.test(code)) {
+            return res.status(400).json({ message: 'Inserisci il codice SMS di 6 cifre.' });
+        }
+        const record = await PhoneVerification.findOne({ tokenHash: sha256Hex(token) });
+        if (!record || record.consumedAt) {
+            return res.status(400).json({ message: 'Verifica non trovata: chiedi un nuovo codice SMS.' });
+        }
+        if (record.purpose === 'profile' && String(record.userId || '') !== String(optionalAuthUserId(req) || '')) {
+            return res.status(401).json({ message: 'Accedi per completare la verifica del numero.' });
+        }
+        if (record.verifiedAt) return res.json({ verified: true, message: 'Numero gia\' verificato.' });
+        if (record.expiresAt <= new Date()) {
+            return res.status(410).json({ code: 'sms_code_expired', message: 'Codice scaduto: chiedine uno nuovo.' });
+        }
+        if (record.checkAttempts >= 5) {
+            return res.status(429).json({ code: 'sms_attempts_exceeded', message: 'Troppi tentativi: chiedi un nuovo codice SMS.' });
+        }
+        const result = await checkPhoneVerificationCode(record.providerVerificationId, code);
+        if (!result.valid) {
+            record.checkAttempts += 1;
+            await record.save();
+            const left = result.attemptsLeft ?? Math.max(0, 5 - record.checkAttempts);
+            if (result.status === 'expired') {
+                return res.status(410).json({ code: 'sms_code_expired', message: 'Codice scaduto: chiedine uno nuovo.' });
+            }
+            return res.status(400).json({
+                code: 'sms_code_invalid',
+                attemptsLeft: left,
+                message: left > 0 ? `Codice sbagliato: ti restano ${left} tentativi.` : 'Codice sbagliato e tentativi finiti: chiedi un nuovo codice SMS.',
+            });
+        }
+        record.verifiedAt = new Date();
+        record.verifiedExpiresAt = new Date(Date.now() + PHONE_VERIFIED_TOKEN_TTL_MS);
+        await record.save();
+        return res.json({ verified: true, message: 'Numero verificato: ora puoi salvarlo.' });
+    } catch (error) {
+        if (error.code && error.status) {
+            return res.status(error.status).json({ code: error.code, message: error.message });
+        }
+        console.error('Phone verification check error:', error.message);
+        return res.status(500).json({ message: 'Verifica codice non riuscita. Riprova.' });
+    }
+});
+
 const allowedCallback = (uri) => new Set([
     'https://matty47ghigo-studios.it/callback',
     'http://localhost:5173/callback',
@@ -239,6 +411,16 @@ app.post('/api/auth/register', async (req, res) => {
             ? "Esiste gia' un account con questa email: accedi con email e password, oppure con Google/GitHub/Discord se l'hai collegato. E' lo stesso account."
             : "Esiste gia' un account con questa email creato con login social: accedi con Google/GitHub/Discord, poi dal Profilo puoi impostare anche una password per la stessa email." });
 
+        // Numero in registrazione: con verifica SMS attiva serve
+        // il codice TopSMS verificato per questa email+numero.
+        let phoneRecord = null;
+        if (phone && isSmsVerificationConfigured()) {
+            phoneRecord = await findVerifiedPhoneRecord(req.body.phoneVerificationToken, { purpose: 'register', phone, email });
+            if (!phoneRecord) {
+                return res.status(400).json({ code: 'sms_verification_required', message: 'Verifica il numero con il codice SMS prima di registrarti, oppure togli il telefono e collegalo dopo dal Profilo.' });
+            }
+        }
+
         const salt = await bcrypt.genSalt(10);
         const passwordHash = await bcrypt.hash(password, salt);
         const verificationToken = crypto.randomBytes(32).toString('hex');
@@ -251,6 +433,8 @@ app.post('/api/auth/register', async (req, res) => {
             phone,
             phoneSource: phone ? 'registrazione' : null,
             phoneUpdatedAt: phone ? new Date() : undefined,
+            phoneVerifiedAt: phoneRecord ? new Date() : null,
+            phoneVerificationMethod: phoneRecord ? 'sms' : null,
             passwordHash,
             address,
             cap,
@@ -260,6 +444,7 @@ app.post('/api/auth/register', async (req, res) => {
         });
 
         try { await sendVerificationEmail(email, name, verificationToken); } catch (e) { await User.deleteOne({ _id: newUser._id }); throw e; }
+        if (phoneRecord) { phoneRecord.consumedAt = new Date(); await phoneRecord.save(); }
 
         res.json({ message: "Registrazione completata! Controlla la tua email per attivare l'account." });
     } catch (error) {
@@ -497,6 +682,15 @@ const applySocialPhone = async (user, profile) => {
         user.phone = phone;
         user.phoneSource = profile.provider;
         user.phoneUpdatedAt = new Date();
+        // Telegram condivide il numero gia' verificato dal bot:
+        // nessun SMS aggiuntivo per questo percorso.
+        if (profile.provider === 'telegram') {
+            user.phoneVerifiedAt = new Date();
+            user.phoneVerificationMethod = 'telegram';
+        }
+    } else if (profile.provider === 'telegram' && !user.phoneVerifiedAt) {
+        user.phoneVerifiedAt = new Date();
+        user.phoneVerificationMethod = 'telegram';
     }
 };
 
@@ -566,6 +760,8 @@ const upsertSocialUser = async (profile) => {
         phone: socialPhone,
         phoneSource: socialPhone ? profile.provider : null,
         phoneUpdatedAt: socialPhone ? new Date() : undefined,
+        phoneVerifiedAt: socialPhone && profile.provider === 'telegram' ? new Date() : null,
+        phoneVerificationMethod: socialPhone && profile.provider === 'telegram' ? 'telegram' : null,
         provider: profile.provider,
         linkedAccounts: { [profile.provider]: externalId || 'linked' },
         isAdmin: isAdminEmail(email),
@@ -1651,18 +1847,35 @@ app.patch('/api/users/:id', verifyToken, requireSelfOrOwner, async (req, res) =>
         refreshEffectivePicture(user);
 
         // Telefono per accedere anche col numero: vuoto = rimuovi,
-        // altrimenti normalizzato e unico tra gli account.
+        // altrimenti normalizzato e unico tra gli account. Numero
+        // nuovo/modificato da se stessi con verifica SMS attiva:
+        // serve codice TopSMS verificato. Stesso numero, rimozione
+        // e modifica del proprietario su altri account: nessun SMS.
+        let phoneRecord = null;
         if (req.body.phone !== undefined) {
             if (!String(req.body.phone || '').trim()) {
                 user.phone = null;
                 user.phoneSource = null;
                 user.phoneUpdatedAt = new Date();
+                user.phoneVerifiedAt = null;
+                user.phoneVerificationMethod = null;
             } else {
                 const phone = normalizePhone(req.body.phone);
                 if (!phone) return res.status(400).json({ message: 'Numero di telefono non valido: scrivilo con prefisso, es. +39 331 1234567.' });
                 const phoneOwner = await User.findOne({ phone });
                 if (phoneOwner && String(phoneOwner._id) !== String(req.params.id)) {
                     return res.status(409).json({ message: 'Questo numero di telefono e\' gia\' collegato a un altro account.' });
+                }
+                const isSelf = String(req.userId) === String(req.params.id);
+                if (phone !== user.phone && isSelf && isSmsVerificationConfigured()) {
+                    phoneRecord = await findVerifiedPhoneRecord(req.body.phoneVerificationToken, { purpose: 'profile', phone, userId: req.params.id });
+                    if (!phoneRecord) {
+                        return res.status(400).json({ code: 'sms_verification_required', message: 'Verifica il nuovo numero con il codice SMS prima di salvarlo.' });
+                    }
+                }
+                if (phone !== user.phone) {
+                    user.phoneVerifiedAt = phoneRecord ? new Date() : null;
+                    user.phoneVerificationMethod = phoneRecord ? 'sms' : null;
                 }
                 user.phone = phone;
                 user.phoneSource = 'profilo';
@@ -1671,6 +1884,7 @@ app.patch('/api/users/:id', verifyToken, requireSelfOrOwner, async (req, res) =>
         }
 
         await user.save();
+        if (phoneRecord) { phoneRecord.consumedAt = new Date(); await phoneRecord.save(); }
         res.json({ user: sanitizeUser(user) });
     } catch (error) {
         if (error.code === 11000 && error.keyPattern?.phone) {

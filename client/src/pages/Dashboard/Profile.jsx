@@ -23,6 +23,7 @@ import {
 import api from "../../utils/api";
 import CreditCardForm from "../../components/CreditCard";
 import TelegramBotLogin from "../../components/TelegramBotLogin";
+import PhoneVerification from "../../components/PhoneVerification";
 
 const Profile = () => {
   const [user, setUser] = useState(
@@ -47,6 +48,7 @@ const Profile = () => {
   const [address, setAddress] = useState(user.address || "");
   const [cap, setCap] = useState(user.cap || "");
   const [phone, setPhone] = useState(user.phone || "");
+  const [phoneVerification, setPhoneVerification] = useState({ enabled: false, token: "", verified: false });
   const [profilePicture, setProfilePicture] = useState(user.picture || "");
   // Solo una foto scelta ora dall'utente diventa manuale. Salvare
   // indirizzo/telefono non deve fissare la foto Google come manuale.
@@ -314,8 +316,17 @@ const Profile = () => {
   };
 
   const handleSavePhone = async (value) => {
+    const normalized = String(value || "").replace(/[\s().-]/g, "");
+    const current = String(user.phone || "").replace(/[\s().-]/g, "");
+    if (value && normalized !== current && phoneVerification.enabled && !phoneVerification.verified) {
+      alert("Verifica il nuovo numero con il codice SMS prima di salvarlo.");
+      return;
+    }
     try {
-      const res = await api.patch(`/api/users/${user._id}`, { phone: value });
+      const res = await api.patch(`/api/users/${user._id}`, {
+        phone: value,
+        ...(phoneVerification.token ? { phoneVerificationToken: phoneVerification.token } : {}),
+      });
       const updatedUser = res.data.user || { ...user, phone: value || null };
       setUser(updatedUser);
       setPhone(updatedUser.phone || "");
@@ -742,6 +753,18 @@ const Profile = () => {
                       </button>
                     )}
                   </div>
+                  {String(phone || "").replace(/[\s().-]/g, "") !== String(user.phone || "").replace(/[\s().-]/g, "") && phone.trim() && (
+                    <PhoneVerification
+                      purpose="profile"
+                      phone={phone}
+                      onStateChange={setPhoneVerification}
+                    />
+                  )}
+                  {user.phoneVerifiedAt && (
+                    <p className="text-muted" style={{ fontSize: "0.7rem", marginTop: "0.5rem" }}>
+                      Numero verificato{user.phoneVerificationMethod === "telegram" ? " tramite Telegram" : user.phoneVerificationMethod === "sms" ? " via SMS" : ""}.
+                    </p>
+                  )}
                 </div>
                 {!authMethods.telegram && (
                   <TelegramBotLogin
