@@ -66,6 +66,7 @@ export default function AdminJobs() {
   const [selected, setSelected] = useState(null);
   const [notesDraft, setNotesDraft] = useState("");
   const [deleteConfirm, setDeleteConfirm] = useState("");
+  const [deleteAppConfirm, setDeleteAppConfirm] = useState("");
   const [replySubject, setReplySubject] = useState("");
   const [replyMessage, setReplyMessage] = useState("");
   const [bookingUrl, setBookingUrl] = useState("https://cal.com/matty47ghigo/colloquio-conoscitivo");
@@ -183,6 +184,7 @@ export default function AdminJobs() {
   };
 
   const openApplication = (application) => {
+    setDeleteAppConfirm("");
     setSelected(application);
     setNotesDraft(application.notes || "");
     setReplySubject(`Aggiornamento candidatura — ${application.positionTitle || ""}`);
@@ -224,7 +226,7 @@ export default function AdminJobs() {
   };
 
   const deleteApplication = async (application) => {
-    if (!window.confirm(`Eliminare la candidatura di ${application.name}?`)) return;
+    if (deleteAppConfirm !== application._id) { setDeleteAppConfirm(application._id); setNotice(`Premi di nuovo «Conferma eliminazione» per eliminare la candidatura di ${application.name}.`); return; } setDeleteAppConfirm("");
     try {
       await api.delete(`/api/admin/jobs/applications/${application._id}`);
       if (selected?._id === application._id) setSelected(null);
@@ -605,7 +607,7 @@ export default function AdminJobs() {
                       onClick={() => deleteApplication(selected)}
                       style={{ marginTop: "1.5rem", background: "transparent", border: "1px solid rgba(239,68,68,0.45)", color: "#f87171", borderRadius: "0.75rem", padding: "0.65rem 1rem", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "0.5rem", fontWeight: 700 }}
                     >
-                      <Trash2 size={16} /> Elimina candidatura
+                      <Trash2 size={16} /> {deleteAppConfirm === selected._id ? "Conferma eliminazione" : "Elimina candidatura"}
                     </button>
                   </div>
                 )}
