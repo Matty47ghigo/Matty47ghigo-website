@@ -222,7 +222,6 @@ export default function Candidature() {
                       </p>
                     </>
                   )}
-                  <button type="button" className="btn-secondary" style={{width:"auto",padding:"0.85rem 1.4rem",marginTop:"1.5rem",marginRight:"0.6rem"}} onClick={async()=>{const text=`Annuncio Matty47ghigo Studios: ${position.title} (${position.category||"Altro"}, ${position.openings||1} posti)\n${position.description}\nCandidati: https://matty47ghigo-studios.it/candidature`; try{ if(navigator.share) await navigator.share({title:position.title,text,url:"https://matty47ghigo-studios.it/candidature"}); else {await navigator.clipboard.writeText(text); alert("Testo annuncio copiato: incollalo a Pingu/Muse 🐧");}}catch{}}}>Condividi / Invia a Muse</button>
                   <button
                     type="button"
                     className="btn-primary"
