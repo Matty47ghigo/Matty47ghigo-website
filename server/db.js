@@ -589,6 +589,7 @@ const JobApplicationSchema = new mongoose.Schema({
         index: true
     },
     notes: { type: String, default: '', trim: true, maxlength: 4000 },
+    replies: { type: [{ subject: String, message: String, bookingUrl: String, sentAt: { type: Date, default: Date.now } }], default: [] },
     notificationEmailSent: { type: Boolean, default: false },
     notificationEmailError: { type: String, default: '' },
     confirmationEmailSent: { type: Boolean, default: false },

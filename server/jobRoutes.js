@@ -18,6 +18,7 @@ const { verifyToken, isAdmin, requirePermission } = require('./authMiddleware');
 const {
     sendJobApplicationNotificationEmail,
     sendJobApplicationConfirmationEmail,
+    sendJobCandidateReplyEmail,
 } = require('./email');
 
 const router = express.Router();
@@ -418,6 +419,30 @@ router.patch('/admin/jobs/applications/:id', verifyToken, requirePermission('job
     } catch (error) {
         console.error('Admin job application patch error:', error);
         return res.status(500).json({ message: 'Errore aggiornamento candidatura' });
+    }
+});
+
+// Dashboard: rispondi via email al candidato (+ link prenotazione colloquio).
+router.post('/admin/jobs/applications/:id/reply', verifyToken, requirePermission('jobs.manage'), jsonSmall, async (req, res) => {
+    try {
+        if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Candidatura non trovata' });
+        const application = await JobApplication.findById(req.params.id);
+        if (!application) return res.status(404).json({ message: 'Candidatura non trovata' });
+        const message = clean(req.body?.message, 6000);
+        const subject = clean(req.body?.subject, 160) || `Aggiornamento candidatura — ${application.positionTitle}`;
+        const bookingUrl = req.body?.bookingUrl ? cleanHttpUrl(req.body.bookingUrl) : '';
+        if (message.length < 2) return res.status(400).json({ message: 'Scrivi il messaggio da inviare al candidato.' });
+        if (bookingUrl === null) return res.status(400).json({ message: 'Il link di prenotazione non sembra valido.' });
+        await sendJobCandidateReplyEmail(application, { subject, message, bookingUrl: bookingUrl || '' });
+        application.replies = [...(application.replies || []), { subject, message, bookingUrl: bookingUrl || '', sentAt: new Date() }];
+        if (bookingUrl && ['new','reviewing'].includes(application.status)) application.status = 'interview';
+        else if (application.status === 'new') application.status = 'reviewing';
+        application.updatedAt = new Date();
+        await application.save();
+        return res.json({ message: bookingUrl ? 'Email con link colloquio inviata al candidato ✅' : 'Email inviata al candidato ✅', application: serializeApplication(application) });
+    } catch (error) {
+        console.error('Job candidate reply error:', error);
+        return res.status(500).json({ message: 'Invio email non riuscito. Riprova.' });
     }
 });
 

@@ -66,6 +66,11 @@ export default function AdminJobs() {
   const [selected, setSelected] = useState(null);
   const [notesDraft, setNotesDraft] = useState("");
   const [deleteConfirm, setDeleteConfirm] = useState("");
+  const [replySubject, setReplySubject] = useState("");
+  const [replyMessage, setReplyMessage] = useState("");
+  const [bookingUrl, setBookingUrl] = useState("https://cal.com/matty47ghigo/colloquio-conoscitivo");
+  const [includeBooking, setIncludeBooking] = useState(false);
+  const [sendingReply, setSendingReply] = useState(false);
 
   const user = JSON.parse(localStorage.getItem("user") || "{}");
   const canManage = !!user.isAdmin || (user.permissions || []).includes("jobs.manage");
@@ -180,6 +185,9 @@ export default function AdminJobs() {
   const openApplication = (application) => {
     setSelected(application);
     setNotesDraft(application.notes || "");
+    setReplySubject(`Aggiornamento candidatura — ${application.positionTitle || ""}`);
+    setReplyMessage("");
+    setIncludeBooking(false);
     setError("");
     setNotice("");
   };
@@ -197,6 +205,22 @@ export default function AdminJobs() {
     } catch (err) {
       setError(err.response?.data?.message || "Aggiornamento candidatura non riuscito.");
     }
+  };
+
+  const sendReply = async () => {
+    if (!selected || replyMessage.trim().length < 2) { setError("Scrivi il messaggio da inviare al candidato."); return; }
+    setSendingReply(true); setError(""); setNotice("");
+    try {
+      const res = await api.post(`/api/admin/jobs/applications/${selected._id}/reply`, {
+        subject: replySubject, message: replyMessage,
+        bookingUrl: includeBooking ? bookingUrl : "",
+      });
+      setSelected(res.data.application);
+      setReplyMessage(""); setIncludeBooking(false);
+      setNotice(res.data.message || "Email inviata al candidato ✅");
+      load(); refreshBadge();
+    } catch (err) { setError(err.response?.data?.message || "Invio email non riuscito."); }
+    finally { setSendingReply(false); }
   };
 
   const deleteApplication = async (application) => {
@@ -547,6 +571,16 @@ export default function AdminJobs() {
                     <button type="button" className="btn-secondary" onClick={() => updateApplication({ notes: notesDraft })} style={{ width: "auto", padding: "0.75rem 1.4rem" }}>
                       Salva note
                     </button>
+                    <div style={{ marginTop: "2rem", borderTop: "1px solid var(--border-subtle)", paddingTop: "1.5rem" }}>
+                      <h4 style={{ marginBottom: "0.5rem" }}>Rispondi via email al candidato</h4>
+                      <p style={{ color: "var(--text-muted)", fontSize: "0.88rem", lineHeight: 1.6, marginBottom: "1rem" }}>L'email parte da business.matty47ghigo@gmail.com verso {selected.email}. Puoi includere il link per prenotare il colloquio.</p>
+                      <div className="input-group"><label className="input-label" htmlFor="reply-subject">Oggetto</label><input id="reply-subject" className="input-field" value={replySubject} onChange={(e)=>setReplySubject(e.target.value)} maxLength={160} /></div>
+                      <div className="input-group"><label className="input-label" htmlFor="reply-message">Messaggio *</label><textarea id="reply-message" className="input-field" rows={5} value={replyMessage} onChange={(e)=>setReplyMessage(e.target.value)} maxLength={6000} placeholder="Ciao, grazie per la candidatura…" style={{resize:"vertical",lineHeight:1.6}} /></div>
+                      <label style={{display:"flex",gap:"0.6rem",alignItems:"center",color:"var(--text-muted)",margin:"0.75rem 0",cursor:"pointer"}}><input type="checkbox" checked={includeBooking} onChange={(e)=>setIncludeBooking(e.target.checked)} style={{width:"18px",height:"18px"}} /> Includi link prenotazione colloquio</label>
+                      {includeBooking && (<div className="input-group"><label className="input-label" htmlFor="booking-url">Link prenotazione colloquio</label><input id="booking-url" className="input-field" type="url" value={bookingUrl} onChange={(e)=>setBookingUrl(e.target.value)} /></div>)}
+                      <button type="button" className="btn-primary" disabled={sendingReply} onClick={sendReply} style={{width:"auto",padding:"0.85rem 1.6rem",opacity:sendingReply?0.65:1}}>{sendingReply ? "Invio…" : includeBooking ? "Invia email con link colloquio" : "Invia email al candidato"}</button>
+                      {(selected.replies||[]).length>0 && (<div style={{marginTop:"1.5rem"}}><h5 style={{marginBottom:"0.5rem"}}>Email inviate</h5>{[...selected.replies].reverse().map((r,i)=>(<div key={i} style={{border:"1px solid var(--border-subtle)",borderRadius:"0.75rem",padding:"0.8rem",marginBottom:"0.5rem",color:"var(--text-muted)",fontSize:"0.88rem",lineHeight:1.6}}><b style={{color:"white"}}>{r.subject}</b> · {formatDate(r.sentAt)}<br/>{r.message}{r.bookingUrl && <><br/>Colloquio: {r.bookingUrl}</>}</div>))}</div>)}
+                    </div>
                   </>
                 ) : (
                   <p style={{ color: "var(--text-muted)", marginTop: "1.5rem" }}>

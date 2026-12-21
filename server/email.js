@@ -415,6 +415,26 @@ const sendJobApplicationConfirmationEmail = async (application, position) => {
     });
 };
 
+// Risposta dashboard -> candidato (con eventuale link prenotazione colloquio).
+const sendJobCandidateReplyEmail = async (application, { subject, message, bookingUrl }) => {
+    const booking = bookingUrl ? `<p style="margin:24px 0;text-align:center"><a href="${escapeHtml(bookingUrl)}" style="display:inline-block;padding:14px 30px;background:#050505;color:#00e5ff;text-decoration:none;border-radius:12px;font-weight:700">Prenota il colloquio</a></p><p style="font-size:13px;color:#64748b">Oppure copia questo link: ${escapeHtml(bookingUrl)}</p>` : '';
+    await transporter.sendMail({
+        from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
+        to: application.email,
+        replyTo: 'business.matty47ghigo@gmail.com',
+        subject: subject || `Aggiornamento candidatura — ${application.positionTitle}`,
+        html: `<div style="font-family:'Inter',sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;background:#fff"><div style="background:#050505;padding:24px;text-align:center"><h1 style="color:#00e5ff;margin:0;font-size:23px">Matty47ghigo Studios</h1></div><div style="padding:32px;color:#1e293b;line-height:1.7"><p>Ciao <b>${escapeHtml(String(application.name).split(' ')[0])}</b>,</p>${textToHtml(message)}${booking}<p>A presto,<br><b>Mattia — Matty47ghigo Studios</b></p></div></div>`,
+        text: `Ciao ${String(application.name).split(' ')[0]},
+
+${message}${bookingUrl ? `
+
+Prenota il colloquio: ${bookingUrl}` : ''}
+
+A presto,
+Mattia — Matty47ghigo Studios`
+    });
+};
+
 // Codice verifica email (registrazione/completamento/profilo):
 // stessa email del codice 2FA, testo gia' generico.
 const sendEmailVerificationCodeEmail = async (email, name, code) => send2FACodeEmail(email, name || 'utente', code);
@@ -433,5 +453,6 @@ module.exports = {
     sendQuoteReplyEmail,
     sendQuoteClientReplyNotificationEmail,
     sendJobApplicationNotificationEmail,
-    sendJobApplicationConfirmationEmail
+    sendJobApplicationConfirmationEmail,
+    sendJobCandidateReplyEmail
 };
