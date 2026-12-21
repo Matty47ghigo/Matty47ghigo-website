@@ -9,8 +9,8 @@ const POSITION_STATUS = {
 };
 
 const APPLICATION_STATUS = {
-  new: { label: "Nuova", color: "#00e5ff", bg: "rgba(0,229,255,0.12)" },
-  reviewing: { label: "In valutazione", color: "#fbbf24", bg: "rgba(251,191,36,0.12)" },
+  new: { label: "In attesa (nuova)", color: "#00e5ff", bg: "rgba(0,229,255,0.12)" },
+  reviewing: { label: "In attesa / valutazione", color: "#fbbf24", bg: "rgba(251,191,36,0.12)" },
   interview: { label: "Colloquio", color: "#c084fc", bg: "rgba(192,132,252,0.12)" },
   accepted: { label: "Accettata", color: "#34d399", bg: "rgba(52,211,153,0.12)" },
   rejected: { label: "Rifiutata", color: "#f87171", bg: "rgba(248,113,113,0.12)" },
@@ -199,7 +199,7 @@ export default function AdminJobs() {
     try {
       const res = await api.patch(`/api/admin/jobs/applications/${selected._id}`, patch);
       setSelected(res.data.application);
-      setNotice("Candidatura aggiornata ✅");
+      setNotice(res.data.message || "Candidatura aggiornata ✅");
       load();
       refreshBadge();
     } catch (err) {
@@ -551,6 +551,16 @@ export default function AdminJobs() {
 
                 {canManage ? (
                   <>
+                    <div style={{display:"flex",gap:"0.5rem",flexWrap:"wrap",marginTop:"1.75rem"}}>
+                      {[["new","In attesa"],["reviewing","In valutazione"],["interview","Colloquio"],["accepted","✅ Accettata"],["rejected","❌ Rifiutata"]].map(([v,l])=>(
+                        <button key={v} type="button" onClick={()=>updateApplication({status:v})} style={{padding:"0.65rem 1rem",borderRadius:"100px",cursor:"pointer",fontWeight:800,border:`1px solid ${selected.status===v?"#00e5ff":"var(--border-subtle)"}`,background:selected.status===v?"rgba(0,229,255,0.15)":"transparent",color:"white"}}>{l}</button>
+                      ))}
+                    </div>
+                    <p style={{color:"var(--text-muted)",fontSize:"0.85rem",marginTop:"0.6rem"}}>Accettando: email automatica al candidato; a posti esauriti annuncio chiuso/nascosto.</p>
+                    <div style={{display:"flex",gap:"0.5rem",flexWrap:"wrap",marginTop:"1rem"}}>
+                      <button type="button" className="btn-secondary" style={{width:"auto",padding:"0.7rem 1.2rem"}} onClick={async()=>{try{const r=await api.post(`/api/admin/jobs/applications/${selected._id}/share-link`); const text=`Candidatura privata ${selected.name} per ${selected.positionTitle} (link scade in 7 giorni, solo per te/Pingu): ${r.data.url}`; await navigator.clipboard.writeText(text); setNotice("Link privato copiato (7 giorni, revocabile): incollalo a Pingu 🐧");}catch{setError("Creazione link privato non riuscita.");}}}>Condividi / Invia a Muse (link privato)</button>
+                      <button type="button" className="btn-secondary" style={{width:"auto",padding:"0.7rem 1.2rem"}} onClick={async()=>{try{const r=await api.delete(`/api/admin/jobs/applications/${selected._id}/share-link`); setNotice(r.data.message);}catch{setError("Revoca non riuscita.");}}}>Revoca link privato</button>
+                    </div>
                     <div className="input-group" style={{ marginTop: "1.75rem" }}>
                       <label className="input-label" htmlFor="app-status">Stato candidatura</label>
                       <select

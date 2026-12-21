@@ -19,6 +19,7 @@ const {
     sendJobApplicationNotificationEmail,
     sendJobApplicationConfirmationEmail,
     sendJobCandidateReplyEmail,
+    sendJobAcceptedEmail,
 } = require('./email');
 
 const router = express.Router();
@@ -56,6 +57,7 @@ const adminPosition = (p) => ({ ...publicPosition(p), status: p.status, updatedA
 const serializeApplication = (a) => {
     const obj = a.toObject ? a.toObject() : { ...a };
     delete obj.ipHash;
+    delete obj.shareTokenHash;
     delete obj.notificationEmailError;
     return obj;
 };
@@ -404,6 +406,7 @@ router.patch('/admin/jobs/applications/:id', verifyToken, requirePermission('job
         if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Candidatura non trovata' });
         const application = await JobApplication.findById(req.params.id);
         if (!application) return res.status(404).json({ message: 'Candidatura non trovata' });
+        application._wasAccepted = application.status === 'accepted';
         if (req.body?.status !== undefined) {
             if (!APPLICATION_STATUSES.includes(req.body.status)) {
                 return res.status(400).json({ message: 'Stato candidatura non valido.' });
@@ -413,13 +416,71 @@ router.patch('/admin/jobs/applications/:id', verifyToken, requirePermission('job
         if (req.body?.notes !== undefined) {
             application.notes = clean(req.body.notes, 4000);
         }
+        const wasAccepted = application._wasAccepted;
         application.updatedAt = new Date();
         await application.save();
-        return res.json({ message: 'Candidatura aggiornata.', application: serializeApplication(application) });
+        let extra = '';
+        if (req.body?.status === 'accepted' && !wasAccepted) {
+            try { await sendJobAcceptedEmail(application); extra = ' Email «candidatura accettata» inviata.'; }
+            catch (e) { console.error('Job accepted email error:', e.message); extra = ' Email di accettazione non riuscita: riprova con Rispondi via email.'; }
+            const position = await JobPosition.findById(application.positionId);
+            if (position) {
+                const acceptedCount = await JobApplication.countDocuments({ positionId: position._id, status: 'accepted' });
+                if (acceptedCount >= Math.max(1, position.openings || 1) && position.status === 'open') {
+                    position.status = 'closed'; position.updatedAt = new Date(); await position.save();
+                    extra += ' Posti esauriti: annuncio chiuso e nascosto dal sito, nuove candidature bloccate.';
+                } else if (position.status === 'open') {
+                    extra += ` Posti rimasti: ${Math.max(0,(position.openings||1)-acceptedCount)}.`;
+                }
+            }
+        }
+        return res.json({ message: `Candidatura aggiornata.${extra}`, application: serializeApplication(application) });
     } catch (error) {
         console.error('Admin job application patch error:', error);
         return res.status(500).json({ message: 'Errore aggiornamento candidatura' });
     }
+});
+
+const shareHash = (t) => crypto.createHash('sha256').update(String(t||'')).digest('hex');
+const validShare = async (id, token) => {
+    if (!isValidId(id) || !token) return null;
+    const a = await JobApplication.findById(id);
+    if (!a || !a.shareTokenHash || !a.shareExpiresAt || a.shareExpiresAt < new Date()) return null;
+    const h = Buffer.from(shareHash(token)); const stored = Buffer.from(a.shareTokenHash);
+    if (h.length !== stored.length || !crypto.timingSafeEqual(h, stored)) return null;
+    return a;
+};
+// Link privato firmato (solo Mattia/Pingu): scadenza 7 giorni, revocabile, noindex.
+router.post('/admin/jobs/applications/:id/share-link', verifyToken, requirePermission('jobs.manage'), jsonSmall, async (req,res)=>{
+    try{
+        if(!isValidId(req.params.id)) return res.status(404).json({message:'Candidatura non trovata'});
+        const a=await JobApplication.findById(req.params.id); if(!a) return res.status(404).json({message:'Candidatura non trovata'});
+        const token=crypto.randomBytes(32).toString('base64url');
+        a.shareTokenHash=shareHash(token); a.shareExpiresAt=new Date(Date.now()+7*24*60*60*1000); await a.save();
+        const base=(process.env.APP_URL||'https://matty47ghigo-studios.it').replace(/\/$/,'');
+        return res.json({url:`${base}/candidatura-privata/${a._id}?token=${token}`,expiresAt:a.shareExpiresAt});
+    }catch(e){console.error(e);return res.status(500).json({message:'Creazione link non riuscita'});}
+});
+router.delete('/admin/jobs/applications/:id/share-link', verifyToken, requirePermission('jobs.manage'), async (req,res)=>{
+    const a=await JobApplication.findById(req.params.id).catch(()=>null); if(!a) return res.status(404).json({message:'Candidatura non trovata'});
+    a.shareTokenHash=''; a.shareExpiresAt=null; await a.save(); return res.json({message:'Link privato revocato ✅'});
+});
+router.get('/jobs/private/:id', async (req,res)=>{
+    res.setHeader('X-Robots-Tag','noindex, nofollow'); res.setHeader('Cache-Control','private, no-store');
+    const a=await validShare(req.params.id, req.query.token);
+    if(!a) return res.status(404).json({message:'Link non valido, scaduto o revocato.'});
+    const obj=serializeApplication(a); delete obj.notes; delete obj.replies;
+    return res.json({application:obj,expiresAt:a.shareExpiresAt});
+});
+router.get('/jobs/private/:id/cv', async (req,res)=>{
+    res.setHeader('X-Robots-Tag','noindex, nofollow'); res.setHeader('Cache-Control','private, no-store');
+    const a=await validShare(req.params.id, req.query.token);
+    if(!a) return res.status(404).json({message:'Link non valido, scaduto o revocato.'});
+    const cv=await JobApplicationCv.findOne({applicationId:a._id});
+    if(!cv) return res.status(404).json({message:'Nessun CV allegato'});
+    res.setHeader('Content-Type',cv.mimeType||'application/octet-stream');
+    res.setHeader('Content-Disposition',`attachment; filename="${String(cv.fileName).replace(/["\r\n]/g,'_')}"`);
+    return res.end(cv.data);
 });
 
 // Dashboard: rispondi via email al candidato (+ link prenotazione colloquio).

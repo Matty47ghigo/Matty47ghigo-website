@@ -46,6 +46,7 @@ import Terms from "./pages/Terms";
 import NewsletterVerify from "./pages/NewsletterVerify";
 import QuoteRequest from "./pages/QuoteRequest";
 import Candidature from "./pages/Candidature";
+import PrivateApplication from "./pages/PrivateApplication";
 
 function AdminAliasRedirect() {
   const { pathname, search } = useLocation();
@@ -80,6 +81,7 @@ function App() {
           <Route path="/shop" element={<Shop />} />
           <Route path="/preventivo" element={<QuoteRequest />} />
           <Route path="/candidature" element={<Candidature />} />
+          <Route path="/candidatura-privata/:id" element={<PrivateApplication />} />
           <Route path="/cart" element={<Cart />} />
           <Route path="/checkout" element={<Checkout />} />
           <Route path="/checkout/success" element={<CheckoutSuccess />} />

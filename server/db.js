@@ -531,6 +531,8 @@ const QuoteRequestSchema = new mongoose.Schema({
     }],
     // Notifica email immediata a Mattia su mattiaghigo60@gmail.com
     // (mittente business; risposte cliente importate dalla casella business).
+    shareTokenHash: { type: String, default: '' },
+    shareExpiresAt: { type: Date, default: null },
     notificationEmailSent: { type: Boolean, default: false },
     notificationEmailError: { type: String, default: '' },
     readAt: Date,
@@ -590,6 +592,8 @@ const JobApplicationSchema = new mongoose.Schema({
     },
     notes: { type: String, default: '', trim: true, maxlength: 4000 },
     replies: { type: [{ subject: String, message: String, bookingUrl: String, sentAt: { type: Date, default: Date.now } }], default: [] },
+    shareTokenHash: { type: String, default: '' },
+    shareExpiresAt: { type: Date, default: null },
     notificationEmailSent: { type: Boolean, default: false },
     notificationEmailError: { type: String, default: '' },
     confirmationEmailSent: { type: Boolean, default: false },

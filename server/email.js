@@ -435,6 +435,22 @@ Mattia — Matty47ghigo Studios`
     });
 };
 
+const sendJobAcceptedEmail = async (application) => {
+    await transporter.sendMail({
+        from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
+        to: application.email,
+        replyTo: 'business.matty47ghigo@gmail.com',
+        subject: `Candidatura accettata — ${application.positionTitle}`,
+        html: `<div style="font-family:'Inter',sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;background:#fff"><div style="background:#050505;padding:24px;text-align:center"><h1 style="color:#00e5ff;margin:0">Matty47ghigo Studios</h1></div><div style="padding:32px;color:#1e293b;line-height:1.7"><p>Ciao <b>${escapeHtml(String(application.name).split(' ')[0])}</b>,</p><p>siamo felici di dirti che la tua candidatura per <b>${escapeHtml(application.positionTitle)}</b> è stata <b>accettata</b> 🎉</p><p>Ti ricontatteremo presto a questa email con i prossimi passi.</p><p>A presto,<br><b>Mattia — Matty47ghigo Studios</b></p></div></div>`,
+        text: `Ciao ${String(application.name).split(' ')[0]},
+
+siamo felici di dirti che la tua candidatura per ${application.positionTitle} è stata accettata. Ti ricontatteremo presto con i prossimi passi.
+
+A presto,
+Mattia — Matty47ghigo Studios`
+    });
+};
+
 // Codice verifica email (registrazione/completamento/profilo):
 // stessa email del codice 2FA, testo gia' generico.
 const sendEmailVerificationCodeEmail = async (email, name, code) => send2FACodeEmail(email, name || 'utente', code);
@@ -454,5 +470,6 @@ module.exports = {
     sendQuoteClientReplyNotificationEmail,
     sendJobApplicationNotificationEmail,
     sendJobApplicationConfirmationEmail,
-    sendJobCandidateReplyEmail
+    sendJobCandidateReplyEmail,
+    sendJobAcceptedEmail
 };
