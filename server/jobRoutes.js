@@ -35,9 +35,13 @@ const hashIp = (req) => crypto
     .update(String(req.ip || req.headers['x-forwarded-for'] || 'unknown'))
     .digest('hex');
 
+const JOB_CATEGORIES = ['Team Media', 'Team Sviluppo', 'Team Design', 'Team Supporto', 'Team Community', 'Altro'];
 const publicPosition = (p) => ({
     _id: p._id,
     title: p.title,
+    category: p.category || p.department || 'Altro',
+    openings: Math.max(1, Number(p.openings) || 1),
+    lookingFor: p.lookingFor || '',
     department: p.department || '',
     location: p.location || '',
     employmentType: p.employmentType || '',
@@ -109,13 +113,22 @@ const parseCv = (cv) => {
 const cleanPositionBody = (body, { partial = false } = {}) => {
     const out = {};
     const fields = [
-        ['title', 120], ['department', 80], ['location', 120],
+        ['title', 120], ['department', 80], ['category', 80], ['location', 120],
         ['employmentType', 80], ['description', 6000], ['requirements', 4000],
+        ['lookingFor', 4000],
     ];
     for (const [field, max] of fields) {
         if (body?.[field] !== undefined) out[field] = clean(body[field], max);
         else if (!partial) out[field] = '';
     }
+    if (body?.openings !== undefined) {
+        const n = Number(body.openings);
+        if (!Number.isInteger(n) || n < 1 || n > 99) return { error: 'Posti disponibili: inserisci un numero da 1 a 99.' };
+        out.openings = n;
+    } else if (!partial) out.openings = 1;
+    if (!partial && !out.category) out.category = out.department || 'Altro';
+    if (out.category && !JOB_CATEGORIES.includes(out.category)) out.category = out.category.slice(0, 80);
+    if (out.category) out.department = out.category;
     if (body?.status !== undefined) {
         if (!POSITION_STATUSES.includes(body.status)) return { error: 'Stato posizione non valido.' };
         out.status = body.status;
@@ -136,11 +149,14 @@ const cleanPositionBody = (body, { partial = false } = {}) => {
 // --- Pubblico: posizioni aperte ---
 router.get('/jobs/positions', async (req, res) => {
     try {
-        const positions = await JobPosition.find({ status: 'open' })
+        const filter = { status: 'open' };
+        const cat = clean(req.query.category, 80);
+        if (cat && cat !== 'Tutte') filter.$or = [{ category: cat }, { department: cat }];
+        const positions = await JobPosition.find(filter)
             .sort({ createdAt: -1 })
             .limit(100)
             .lean();
-        return res.json({ positions: positions.map(publicPosition) });
+        return res.json({ positions: positions.map(publicPosition), categories: JOB_CATEGORIES });
     } catch (error) {
         console.error('Jobs positions error:', error);
         return res.status(500).json({ message: 'Errore caricamento posizioni' });

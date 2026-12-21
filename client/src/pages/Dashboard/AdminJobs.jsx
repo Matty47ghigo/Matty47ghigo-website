@@ -16,8 +16,12 @@ const APPLICATION_STATUS = {
   rejected: { label: "Rifiutata", color: "#f87171", bg: "rgba(248,113,113,0.12)" },
 };
 
+const CATEGORIES = ["Team Media", "Team Sviluppo", "Team Design", "Team Supporto", "Team Community", "Altro"];
 const emptyPosition = {
   title: "",
+  category: "Team Media",
+  openings: 1,
+  lookingFor: "",
   department: "",
   location: "Da remoto (Italia)",
   employmentType: "",
@@ -57,9 +61,11 @@ export default function AdminJobs() {
   const [positionForm, setPositionForm] = useState(emptyPosition);
   const [savingPosition, setSavingPosition] = useState(false);
   const [filterPosition, setFilterPosition] = useState("");
+  const [filterCategory, setFilterCategory] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
   const [selected, setSelected] = useState(null);
   const [notesDraft, setNotesDraft] = useState("");
+  const [deleteConfirm, setDeleteConfirm] = useState("");
 
   const user = JSON.parse(localStorage.getItem("user") || "{}");
   const canManage = !!user.isAdmin || (user.permissions || []).includes("jobs.manage");
@@ -100,6 +106,9 @@ export default function AdminJobs() {
     setEditing(position);
     setPositionForm({
       title: position.title || "",
+      category: position.category || position.department || "Altro",
+      openings: position.openings || 1,
+      lookingFor: position.lookingFor || "",
       department: position.department || "",
       location: position.location || "",
       employmentType: position.employmentType || "",
@@ -156,7 +165,7 @@ export default function AdminJobs() {
   };
 
   const deletePosition = async (position) => {
-    if (!window.confirm(`Eliminare la posizione «${position.title}» e tutte le sue candidature?`)) return;
+    if (deleteConfirm !== position._id) { setDeleteConfirm(position._id); setNotice(`Premi di nuovo Elimina per confermare: elimini «${position.title}» e tutte le sue candidature.`); return; } setDeleteConfirm("");
     try {
       const res = await api.delete(`/api/admin/jobs/positions/${position._id}`);
       setNotice(res.data.message || "Posizione eliminata.");
@@ -237,7 +246,7 @@ export default function AdminJobs() {
         )}
       </div>
       <p style={{ color: "var(--text-muted)", marginBottom: "1.5rem", lineHeight: 1.6 }}>
-        Crea le posizioni per il team e metti «Aperta sul sito» solo quelle che
+        Crea gli annunci di lavoro per categoria (Team Media, Team Sviluppo…), con posti disponibili e cosa cerchi. Metti e metti «Aperta sul sito» solo quelle che
         vuoi pubblicare su <b style={{ color: "white" }}>/candidature</b>: bozze e
         chiuse non si vedono. Le candidature arrivano qui con CV scaricabile e
         notifica email sulla tua mail principale.
@@ -259,7 +268,7 @@ export default function AdminJobs() {
         <h3 style={{ fontSize: "1.2rem", margin: 0 }}>Posizioni</h3>
         {canManage && !editing && (
           <button type="button" className="btn-primary" onClick={startNewPosition} style={{ width: "auto", padding: "0.7rem 1.3rem" }}>
-            <Plus size={16} /> Nuova posizione
+            <Plus size={16} /> Nuovo annuncio
           </button>
         )}
       </div>
@@ -267,15 +276,25 @@ export default function AdminJobs() {
       {editing && (
         <form onSubmit={savePosition} className="card" style={{ padding: "1.5rem", border: "1px solid rgba(0,229,255,0.35)", borderRadius: "1.25rem", marginBottom: "1.5rem" }}>
           <h4 style={{ fontSize: "1.05rem", marginBottom: "1.25rem" }}>
-            {editing === "new" ? "Nuova posizione" : `Modifica: ${editing.title}`}
+            {editing === "new" ? "Nuovo annuncio" : `Modifica: ${editing.title}`}
           </h4>
           <div className="input-group">
             <label className="input-label" htmlFor="pos-title">Titolo *</label>
             <input id="pos-title" className="input-field" value={positionForm.title} onChange={updatePositionField("title")} required maxLength={120} placeholder="Es. Social Media Manager" />
           </div>
           <div className="input-group">
-            <label className="input-label" htmlFor="pos-department">Area / team</label>
-            <input id="pos-department" className="input-field" value={positionForm.department} onChange={updatePositionField("department")} maxLength={80} placeholder="Es. Team social" />
+            <label className="input-label" htmlFor="pos-category">Categoria *</label>
+            <select id="pos-category" className="input-field" value={positionForm.category} onChange={updatePositionField("category")}>
+              {CATEGORIES.map((c)=><option key={c} value={c} style={{color:"black"}}>{c}</option>)}
+            </select>
+          </div>
+          <div className="input-group">
+            <label className="input-label" htmlFor="pos-openings">Posti disponibili *</label>
+            <input id="pos-openings" className="input-field" type="number" min="1" max="99" value={positionForm.openings} onChange={updatePositionField("openings")} required />
+          </div>
+          <div className="input-group">
+            <label className="input-label" htmlFor="pos-looking">Cosa sto cercando</label>
+            <textarea id="pos-looking" className="input-field" rows={4} value={positionForm.lookingFor} onChange={updatePositionField("lookingFor")} maxLength={4000} placeholder="Che tipo di persona cerchi? Cosa deve saper fare?" style={{resize:"vertical",lineHeight:1.6}} />
           </div>
           <div className="input-group">
             <label className="input-label" htmlFor="pos-location">Luogo</label>
@@ -303,7 +322,7 @@ export default function AdminJobs() {
           </div>
           <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", marginTop: "1rem" }}>
             <button type="submit" className="btn-primary" disabled={savingPosition} style={{ width: "auto", padding: "0.85rem 1.6rem", opacity: savingPosition ? 0.65 : 1 }}>
-              {savingPosition ? "Salvataggio…" : "Salva posizione"}
+              {savingPosition ? "Salvataggio…" : "Salva annuncio"}
             </button>
             <button type="button" className="btn-secondary" onClick={() => setEditing(null)} style={{ width: "auto", padding: "0.85rem 1.6rem" }}>
               Annulla
@@ -312,6 +331,7 @@ export default function AdminJobs() {
         </form>
       )}
 
+      <div style={{marginBottom:"1rem"}}><select className="input-field" value={filterCategory} onChange={(e)=>setFilterCategory(e.target.value)} style={{width:"auto",minWidth:"220px"}} aria-label="Filtra annunci per categoria"><option value="" style={{color:"black"}}>Tutte le categorie</option>{CATEGORIES.map((c)=><option key={c} value={c} style={{color:"black"}}>{c}</option>)}</select></div>
       {loading ? (
         <p style={{ color: "var(--text-muted)" }}>Caricamento…</p>
       ) : positions.length === 0 ? (
@@ -319,12 +339,12 @@ export default function AdminJobs() {
           <p style={{ color: "var(--text-muted)", lineHeight: 1.7 }}>
             Nessuna posizione ancora: su /candidature si legge che non ci sono
             posizioni aperte. Quando vuoi cercare qualcuno, crea la prima
-            posizione con «Nuova posizione» e mettila «Aperta sul sito».
+            posizione con «Nuovo annuncio» e mettila «Aperta sul sito».
           </p>
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginBottom: "2rem" }}>
-          {positions.map((position) => {
+          {positions.filter((x)=>(!filterCategory||(x.category||x.department||"Altro")===filterCategory)).map((position) => {
             const st = POSITION_STATUS[position.status] || POSITION_STATUS.draft;
             return (
               <div key={position._id} className="card" style={{ padding: "1.1rem 1.25rem", border: "1px solid var(--border-subtle)", borderRadius: "1rem" }}>
@@ -333,7 +353,7 @@ export default function AdminJobs() {
                   <span style={badge(st)}>{st.label}</span>
                 </div>
                 <p style={{ color: "var(--text-muted)", fontSize: "0.88rem", margin: "0.4rem 0 0.8rem", lineHeight: 1.6 }}>
-                  {[position.department, position.location, position.employmentType].filter(Boolean).join(" · ")}
+                  {[position.category || position.department, `${position.openings||1} ${(position.openings||1)===1?"posto":"posti"}`, position.location, position.employmentType].filter(Boolean).join(" · ")}
                   {" · "}
                   {position.applicationsCount || 0} candidature
                   {position.newApplicationsCount > 0 ? ` (${position.newApplicationsCount} nuove)` : ""}

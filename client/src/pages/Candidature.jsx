@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Briefcase, CheckCircle2, MapPin } from "lucide-r
 import api from "../utils/api";
 
 const MAX_CV_BYTES = 3 * 1024 * 1024;
+const CATEGORIES = ["Tutte", "Team Media", "Team Sviluppo", "Team Design", "Team Supporto", "Team Community", "Altro"];
 
 const emptyForm = {
   name: "",
@@ -23,6 +24,7 @@ export default function Candidature() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [selected, setSelected] = useState(null);
+  const [category, setCategory] = useState("Tutte");
   const [form, setForm] = useState(emptyForm);
   const [cvFile, setCvFile] = useState(null);
   const [status, setStatus] = useState("idle"); // idle | sending | sent | error
@@ -124,6 +126,13 @@ export default function Candidature() {
           se il profilo è in linea.
         </p>
 
+        {status !== "sent" && !loading && !loadError && (
+          <div style={{display:"flex",gap:"0.5rem",flexWrap:"wrap",marginBottom:"1.5rem"}} role="group" aria-label="Filtra per categoria">
+            {CATEGORIES.map((c)=>(
+              <button key={c} type="button" onClick={()=>{setCategory(c);setSelected(null);}} style={{padding:"0.55rem 1rem",borderRadius:"100px",cursor:"pointer",fontWeight:700,border:`1px solid ${category===c?"#00e5ff":"var(--border-subtle)"}`,background:category===c?"rgba(0,229,255,0.15)":"transparent",color:category===c?"#00e5ff":"white"}}>{c}</button>
+            ))}
+          </div>
+        )}
         {status === "sent" ? (
           <div
             className="card"
@@ -153,7 +162,7 @@ export default function Candidature() {
           <div role="alert" style={{ background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.4)", color: "#fca5a5", borderRadius: "0.75rem", padding: "1rem 1.1rem", lineHeight: 1.6 }}>
             {loadError}
           </div>
-        ) : positions.length === 0 ? (
+        ) : positions.filter((x)=>(category==="Tutte"||(x.category||x.department||"Altro")===category)).length === 0 ? (
           <div
             className="card"
             style={{
@@ -166,7 +175,7 @@ export default function Candidature() {
           >
             <Briefcase size={44} color="#00e5ff" style={{ margin: "0 auto 1rem" }} />
             <h2 style={{ fontSize: "1.45rem", marginBottom: "0.75rem" }}>
-              Al momento non ci sono posizioni aperte
+              {category==="Tutte" ? "Al momento non ci sono posizioni aperte" : `Nessuna posizione aperta in ${category}`}
             </h2>
             <p style={{ color: "var(--text-muted)", lineHeight: 1.7, marginBottom: "1.75rem" }}>
               Non stiamo cercando nuove persone per il team in questo periodo.
@@ -180,7 +189,7 @@ export default function Candidature() {
         ) : (
           <>
             <div style={{ display: "flex", flexDirection: "column", gap: "1rem", marginBottom: "2.5rem" }}>
-              {positions.map((position) => (
+              {positions.filter((x)=>(category==="Tutte"||(x.category||x.department||"Altro")===category)).map((position) => (
                 <article
                   key={position._id}
                   className="card"
@@ -193,7 +202,7 @@ export default function Candidature() {
                 >
                   <h2 style={{ fontSize: "1.45rem", marginBottom: "0.5rem" }}>{position.title}</h2>
                   <p style={{ color: "var(--text-dim)", fontSize: "0.9rem", marginBottom: "1rem", display: "flex", gap: "1rem", flexWrap: "wrap" }}>
-                    {position.department && <span>{position.department}</span>}
+                    <span>{position.category || position.department || "Altro"}</span><span>{position.openings || 1} {(position.openings||1)===1?"posto disponibile":"posti disponibili"}</span>
                     {position.location && (
                       <span>
                         <MapPin size={14} style={{ verticalAlign: "-2px" }} /> {position.location}
@@ -204,6 +213,7 @@ export default function Candidature() {
                   <p style={{ color: "var(--text-muted)", lineHeight: 1.7, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
                     {position.description}
                   </p>
+                  {position.lookingFor && (<><h3 style={{ fontSize: "1rem", margin: "1.25rem 0 0.5rem" }}>Cosa cerchiamo</h3><p style={{ color: "var(--text-muted)", lineHeight: 1.7, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{position.lookingFor}</p></>)}
                   {position.requirements && (
                     <>
                       <h3 style={{ fontSize: "1rem", margin: "1.25rem 0 0.5rem" }}>Requisiti</h3>

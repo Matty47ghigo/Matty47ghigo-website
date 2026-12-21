@@ -552,6 +552,9 @@ QuoteRequestSchema.index({ email: 1, createdAt: -1 });
 const JobPositionSchema = new mongoose.Schema({
     title: { type: String, required: true, trim: true, maxlength: 120 },
     department: { type: String, default: '', trim: true, maxlength: 80 },
+    category: { type: String, default: 'Altro', trim: true, maxlength: 80, index: true },
+    openings: { type: Number, default: 1, min: 1, max: 99 },
+    lookingFor: { type: String, default: '', trim: true, maxlength: 4000 },
     location: { type: String, default: 'Da remoto (Italia)', trim: true, maxlength: 120 },
     employmentType: { type: String, default: '', trim: true, maxlength: 80 },
     description: { type: String, required: true, trim: true, maxlength: 6000 },
