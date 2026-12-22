@@ -604,6 +604,7 @@ const JobApplicationSchema = new mongoose.Schema({
     candidateReplies: { type: [{
         subject: String, message: String, emailMessageId: String,
         dedupeKey: String, attachmentNames: [String],
+        attachments: [{ attachmentId: { type: mongoose.Schema.Types.ObjectId }, fileName: String, mimeType: String, size: Number }],
         receivedAt: { type: Date, default: Date.now },
     }], default: [] },
     shareTokenHash: { type: String, default: '' },
@@ -625,6 +626,19 @@ const JobApplicationCvSchema = new mongoose.Schema({
     applicationId: { type: mongoose.Schema.Types.ObjectId, ref: 'JobApplication', required: true, unique: true, index: true },
     fileName: { type: String, required: true },
     mimeType: { type: String, required: true },
+    size: { type: Number, required: true },
+    data: { type: Buffer, required: true },
+    createdAt: { type: Date, default: Date.now }
+});
+
+// Allegati delle risposte email candidato (esempi lavori, screenshot):
+// su MongoDB, scaricabili solo da dashboard con jobs.view.
+const JobApplicationAttachmentSchema = new mongoose.Schema({
+    applicationId: { type: mongoose.Schema.Types.ObjectId, ref: 'JobApplication', required: true, index: true },
+    attachmentKey: { type: String, required: true, unique: true, index: true },
+    emailMessageId: { type: String, default: '' },
+    fileName: { type: String, required: true },
+    mimeType: { type: String, default: 'application/octet-stream' },
     size: { type: Number, required: true },
     data: { type: Buffer, required: true },
     createdAt: { type: Date, default: Date.now }
@@ -708,6 +722,7 @@ const QuoteRequest = mongoose.model('QuoteRequest', QuoteRequestSchema);
 const JobPosition = mongoose.model('JobPosition', JobPositionSchema);
 const JobApplication = mongoose.model('JobApplication', JobApplicationSchema);
 const JobApplicationCv = mongoose.model('JobApplicationCv', JobApplicationCvSchema);
+const JobApplicationAttachment = mongoose.model('JobApplicationAttachment', JobApplicationAttachmentSchema);
 const StaffRole = mongoose.model('StaffRole', StaffRoleSchema);
 const TelegramLoginToken = mongoose.model('TelegramLoginToken', TelegramLoginTokenSchema);
 const TwoFactorChallenge = mongoose.model('TwoFactorChallenge', TwoFactorChallengeSchema);
@@ -959,6 +974,7 @@ module.exports = {
     JobPosition,
     JobApplication,
     JobApplicationCv,
+    JobApplicationAttachment,
     StaffRole,
     TelegramLoginToken,
     TwoFactorChallenge,

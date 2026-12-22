@@ -409,7 +409,38 @@ const jobReplyTo = (application) => application.threadCode
     : 'business.matty47ghigo@gmail.com';
 const jobSubjectCode = (application) => application.threadCode ? ` [${application.threadCode}]` : '';
 const jobHeaders = (application) => application.threadCode ? { 'X-Candidatura-Codice': application.threadCode } : undefined;
-const jobReferences = (application) => [...(application.outboundMessageIds || []), ...(application.inboundMessageIds || [])].filter(Boolean);
+const jobThreadMessages = (application) => [
+    ...(application.replies || []).map((r) => ({ id: r.emailMessageId, date: r.sentAt })),
+    ...(application.candidateReplies || []).map((r) => ({ id: r.emailMessageId, date: r.receivedAt })),
+].filter((m) => m.id).sort((a, b) => new Date(a.date || 0) - new Date(b.date || 0));
+const jobReferences = (application) => {
+    const ids = jobThreadMessages(application).map((m) => m.id);
+    return ids.length ? ids : [...(application.outboundMessageIds || []), ...(application.inboundMessageIds || [])].filter(Boolean);
+};
+// In-Reply-To: ultima email DEL CANDIDATO (rispondi nel suo thread),
+// altrimenti ultima nostra.
+const jobInReplyTo = (application) => {
+    const inbound = [...(application.candidateReplies || [])]
+        .filter((r) => r.emailMessageId)
+        .sort((a, b) => new Date(a.receivedAt || 0) - new Date(b.receivedAt || 0));
+    if (inbound.length) return inbound[inbound.length - 1].emailMessageId;
+    const refs = jobReferences(application);
+    return refs[refs.length - 1] || undefined;
+};
+// Oggetto nel thread: Re: oggetto candidato, senza doppioni Re:/codice.
+const jobThreadSubject = (application, subject) => {
+    const last = [...(application.candidateReplies || [])]
+        .sort((a, b) => new Date(a.receivedAt || 0) - new Date(b.receivedAt || 0)).pop();
+    let base = String(subject || '').trim();
+    if (last?.subject && (!base || /^aggiornamento candidatura/i.test(base))) {
+        base = String(last.subject).replace(/\s*\[CAND-[A-Z0-9]{6}\]\s*/gi, '').trim();
+        if (!/^re\s*:/i.test(base)) base = `Re: ${base}`;
+    }
+    if (application.threadCode && !base.toUpperCase().includes(application.threadCode)) {
+        base = `${base} [${application.threadCode}]`;
+    }
+    return base;
+};
 
 // Conferma al candidato: candidatura ricevuta.
 const sendJobApplicationConfirmationEmail = async (application, position) => {
@@ -433,9 +464,9 @@ const sendJobCandidateReplyEmail = async (application, { subject, message, booki
         replyTo: jobReplyTo(application),
         headers: jobHeaders(application),
         messageId,
-        inReplyTo: jobReferences(application).slice(-1)[0] || undefined,
+        inReplyTo: jobInReplyTo(application),
         references: jobReferences(application).length ? jobReferences(application) : undefined,
-        subject: `${subject || `Aggiornamento candidatura — ${application.positionTitle}`}${jobSubjectCode(application)}`,
+        subject: jobThreadSubject(application, subject || `Aggiornamento candidatura — ${application.positionTitle}`),
         html: `<div style="font-family:'Inter',sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;background:#fff"><div style="background:#050505;padding:24px;text-align:center"><h1 style="color:#00e5ff;margin:0;font-size:23px">Matty47ghigo Studios</h1></div><div style="padding:32px;color:#1e293b;line-height:1.7"><p>Ciao <b>${escapeHtml(String(application.name).split(' ')[0])}</b>,</p>${textToHtml(message)}${booking}<p>A presto,<br><b>Mattia — Matty47ghigo Studios</b></p></div></div>`,
         text: `Ciao ${String(application.name).split(' ')[0]},
 
@@ -456,6 +487,8 @@ const sendJobAcceptedEmail = async (application) => {
         to: application.email,
         replyTo: jobReplyTo(application),
         headers: jobHeaders(application),
+        inReplyTo: jobInReplyTo(application),
+        references: jobReferences(application).length ? jobReferences(application) : undefined,
         subject: `Candidatura accettata — ${application.positionTitle}${jobSubjectCode(application)}`,
         html: `<div style="font-family:'Inter',sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;background:#fff"><div style="background:#050505;padding:24px;text-align:center"><h1 style="color:#00e5ff;margin:0">Matty47ghigo Studios</h1></div><div style="padding:32px;color:#1e293b;line-height:1.7"><p>Ciao <b>${escapeHtml(String(application.name).split(' ')[0])}</b>,</p><p>siamo felici di dirti che la tua candidatura per <b>${escapeHtml(application.positionTitle)}</b> è stata <b>accettata</b> 🎉</p><p>Ti ricontatteremo presto a questa email con i prossimi passi.</p><p>A presto,<br><b>Mattia — Matty47ghigo Studios</b></p></div></div>`,
         text: `Ciao ${String(application.name).split(' ')[0]},

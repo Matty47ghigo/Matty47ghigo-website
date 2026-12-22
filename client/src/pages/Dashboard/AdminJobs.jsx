@@ -214,7 +214,11 @@ export default function AdminJobs() {
     setDeleteAppConfirm("");
     setSelected(application);
     setNotesDraft(application.notes || "");
-    setReplySubject(`Aggiornamento candidatura — ${application.positionTitle || ""}`);
+    const lastCandidate = [...(application.candidateReplies || [])]
+      .sort((a, b) => new Date(a.receivedAt || 0) - new Date(b.receivedAt || 0)).pop();
+    setReplySubject(lastCandidate?.subject
+      ? (/^re\s*:/i.test(lastCandidate.subject) ? lastCandidate.subject : `Re: ${lastCandidate.subject}`)
+      : `Aggiornamento candidatura — ${application.positionTitle || ""}`);
     setReplyMessage("");
     setIncludeBooking(false);
     setError("");
@@ -263,6 +267,18 @@ export default function AdminJobs() {
     } catch (err) {
       setError(err.response?.data?.message || "Eliminazione non riuscita.");
     }
+  };
+
+  const downloadAttachment = async (att) => {
+    setError("");
+    try {
+      const res = await api.get(`/api/admin/jobs/applications/${selected._id}/attachments/${att.attachmentId}`, { responseType: "blob" });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement("a");
+      a.href = url; a.download = att.fileName || "allegato";
+      document.body.appendChild(a); a.click(); a.remove();
+      URL.revokeObjectURL(url);
+    } catch { setError("Download allegato non riuscito."); }
   };
 
   const downloadCv = async (application) => {
@@ -626,13 +642,16 @@ export default function AdminJobs() {
                           <h5 style={{marginBottom:"0.5rem"}}>Conversazione email</h5>
                           {[
                             ...(selected.replies||[]).map((r)=>({who:"Tu (dashboard)",date:r.sentAt,subject:r.subject,message:r.message,bookingUrl:r.bookingUrl,mine:true})),
-                            ...(selected.candidateReplies||[]).map((r)=>({who:selected.name,date:r.receivedAt,subject:r.subject,message:r.message,attachmentNames:r.attachmentNames,mine:false})),
+                            ...(selected.candidateReplies||[]).map((r)=>({who:selected.name,date:r.receivedAt,subject:r.subject,message:r.message,attachmentNames:r.attachmentNames,attachments:r.attachments,mine:false})),
                           ].sort((a,b)=>new Date(a.date)-new Date(b.date)).map((r,i)=>(
                             <div key={i} style={{border:`1px solid ${r.mine?"var(--border-subtle)":"rgba(0,229,255,0.45)"}`,background:r.mine?"transparent":"rgba(0,229,255,0.06)",borderRadius:"0.75rem",padding:"0.8rem",marginBottom:"0.5rem",color:"var(--text-muted)",fontSize:"0.88rem",lineHeight:1.6,whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>
                               <b style={{color:"white"}}>{r.who}</b> · {formatDate(r.date)}<br/>
                               <b style={{color:"white"}}>{r.subject}</b><br/>{r.message}
                               {r.bookingUrl && <><br/>Colloquio: {r.bookingUrl}</>}
-                              {(r.attachmentNames||[]).length>0 && <><br/>📎 Allegati nella mail: {r.attachmentNames.join(", ")} (aprili dalla casella business)</>}
+                              {(r.attachments||[]).map((att,j)=>(
+                                <span key={j}><br/><button type="button" onClick={()=>downloadAttachment(att)} style={{background:"transparent",border:"1px solid rgba(0,229,255,0.45)",color:"#00e5ff",borderRadius:"0.6rem",padding:"0.35rem 0.8rem",cursor:"pointer",fontWeight:700,fontSize:"0.82rem"}}>📎 Scarica {att.fileName} ({Math.max(1,Math.round((att.size||0)/1024))} KB)</button></span>
+                              ))}
+                              {(r.attachments||[]).length===0 && (r.attachmentNames||[]).length>0 && <><br/>📎 Allegati nella mail: {r.attachmentNames.join(", ")}</>}
                             </div>
                           ))}
                         </div>

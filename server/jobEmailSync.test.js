@@ -48,4 +48,6 @@ assert.ok(first.filter.inboundDedupeKeys.$nin.includes(first.keys[0]));
 assert.strictEqual(first.update.$inc.unreadCandidateMessages, 1);
 assert.strictEqual(first.update.$push.candidateReplies.message, 'Ecco i miei lavori: link1');
 
+const withAtt = buildAtomicJobImport({ ...args, attachments: [{ attachmentId: 'a1', fileName: 'lavori.pdf', mimeType: 'application/pdf', size: 123 }] });
+assert.strictEqual(withAtt.update.$push.candidateReplies.attachments[0].fileName, 'lavori.pdf');
 console.log('jobEmailSync.test.js OK');

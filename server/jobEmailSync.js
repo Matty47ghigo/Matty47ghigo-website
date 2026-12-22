@@ -11,7 +11,8 @@
 // anche con sync ripetute o concorrenti.
 const { ImapFlow } = require('imapflow');
 const { simpleParser } = require('mailparser');
-const { JobApplication } = require('./db');
+const crypto = require('crypto');
+const { JobApplication, JobApplicationAttachment } = require('./db');
 const { sendJobCandidateReplyNotificationEmail } = require('./email');
 const {
     normalizeMessageId,
@@ -51,7 +52,7 @@ const isPlausibleCandidateReply = ({ application, fromEmail, subject, date }) =>
         || (application.positionTitle && s.includes(String(application.positionTitle).toLowerCase()));
 };
 
-const buildAtomicJobImport = ({ application, fromEmail, subject, content, messageId, date, attachmentNames }) => {
+const buildAtomicJobImport = ({ application, fromEmail, subject, content, messageId, date, attachmentNames, attachments }) => {
     const normalizedId = normalizeMessageId(messageId);
     const cleanContent = stripQuotedHistory(content);
     const keys = buildDedupeKeys({
@@ -82,6 +83,7 @@ const buildAtomicJobImport = ({ application, fromEmail, subject, content, messag
                 emailMessageId: normalizedId,
                 dedupeKey: keys[0],
                 attachmentNames: (attachmentNames || []).slice(0, 20),
+                attachments: (attachments || []).slice(0, 10),
                 receivedAt: date || new Date(),
             },
         },
@@ -91,6 +93,49 @@ const buildAtomicJobImport = ({ application, fromEmail, subject, content, messag
     };
     return { filter, update, keys, normalizedId, content: cleanContent };
 };
+
+const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024;
+const MAX_ATTACHMENTS_TOTAL = 15 * 1024 * 1024;
+// Salva gli allegati PRIMA dell'import atomico con chiave
+// deterministica (upsert): sync ripetute non li duplicano e un
+// import gia' avvenuto li ritrova gia' salvati.
+async function persistAttachments({ application, messageId, dedupeSeed, parsedAttachments }) {
+    const saved = [];
+    const skipped = [];
+    let total = 0;
+    const list = (parsedAttachments || []).slice(0, 10);
+    for (let i = 0; i < list.length; i += 1) {
+        const att = list[i];
+        const fileName = String(att.filename || `allegato-${i + 1}`).replace(/[\/"]/g, '_').slice(0, 200);
+        const data = att.content && Buffer.isBuffer(att.content) ? att.content : Buffer.from(att.content || '');
+        if (!data.length) continue;
+        if (data.length > MAX_ATTACHMENT_SIZE || total + data.length > MAX_ATTACHMENTS_TOTAL) {
+            skipped.push(`${fileName} (troppo grande: aprilo dalla casella business)`);
+            continue;
+        }
+        total += data.length;
+        const attachmentKey = crypto.createHash('sha256')
+            .update([String(application._id), dedupeSeed, i, fileName, data.length].join('|'))
+            .digest('hex');
+        const doc = await JobApplicationAttachment.findOneAndUpdate(
+            { attachmentKey },
+            {
+                $setOnInsert: {
+                    applicationId: application._id,
+                    attachmentKey,
+                    emailMessageId: normalizeMessageId(messageId),
+                    fileName,
+                    mimeType: String(att.contentType || 'application/octet-stream').slice(0, 120),
+                    size: data.length,
+                    data,
+                },
+            },
+            { upsert: true, new: true }
+        );
+        saved.push({ attachmentId: doc._id, fileName, mimeType: doc.mimeType, size: doc.size });
+    }
+    return { saved, skipped };
+}
 
 async function syncJobEmails({ force = false } = {}) {
     const now = Date.now();
@@ -161,9 +206,18 @@ async function syncJobEmails({ force = false } = {}) {
                     if (fromEmail !== String(application.email).toLowerCase()) continue;
 
                     const content = stripQuotedHistory(parsed.text || '');
-                    const attachmentNames = (parsed.attachments || [])
-                        .map((a) => String(a.filename || 'allegato').slice(0, 200));
-                    if (!content && !attachmentNames.length) continue;
+                    if (!content && !(parsed.attachments || []).length) continue;
+                    const { saved: savedAttachments, skipped } = await persistAttachments({
+                        application,
+                        messageId: parsed.messageId,
+                        dedupeSeed: normalizeMessageId(parsed.messageId)
+                            || `${fromEmail}|${parsed.date || ''}|${subject}`,
+                        parsedAttachments: parsed.attachments,
+                    });
+                    const attachmentNames = [
+                        ...savedAttachments.map((a) => a.fileName),
+                        ...skipped,
+                    ];
 
                     const atomic = buildAtomicJobImport({
                         application, fromEmail, subject,
@@ -171,6 +225,7 @@ async function syncJobEmails({ force = false } = {}) {
                         messageId: parsed.messageId,
                         date: parsed.date || new Date(),
                         attachmentNames,
+                        attachments: savedAttachments,
                     });
                     const updated = await JobApplication.findOneAndUpdate(
                         atomic.filter, atomic.update, { new: true }
@@ -195,4 +250,4 @@ async function syncJobEmails({ force = false } = {}) {
     } finally { syncInFlight = null; }
 }
 
-module.exports = { syncJobEmails, extractThreadCode, isPlausibleCandidateReply, buildAtomicJobImport };
+module.exports = { syncJobEmails, extractThreadCode, isPlausibleCandidateReply, buildAtomicJobImport, persistAttachments, MAX_ATTACHMENT_SIZE };

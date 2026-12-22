@@ -13,7 +13,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const mongoose = require('mongoose');
-const { JobPosition, JobApplication, JobApplicationCv } = require('./db');
+const { JobPosition, JobApplication, JobApplicationCv, JobApplicationAttachment } = require('./db');
 const { verifyToken, isAdmin, requirePermission } = require('./authMiddleware');
 const {
     sendJobApplicationNotificationEmail,
@@ -409,6 +409,7 @@ router.delete('/admin/jobs/positions/:id', verifyToken, isAdmin, async (req, res
         if (!position) return res.status(404).json({ message: 'Posizione non trovata' });
         const applications = await JobApplication.find({ positionId: position._id }).select('_id');
         await JobApplicationCv.deleteMany({ applicationId: { $in: applications.map((a) => a._id) } });
+        await JobApplicationAttachment.deleteMany({ applicationId: { $in: applications.map((a) => a._id) } });
         await JobApplication.deleteMany({ positionId: position._id });
         await JobPosition.deleteOne({ _id: position._id });
         return res.json({ message: `Posizione eliminata con ${applications.length} candidature.` });
@@ -578,6 +579,7 @@ router.delete('/admin/jobs/applications/:id', verifyToken, isAdmin, async (req, 
         const application = await JobApplication.findById(req.params.id);
         if (!application) return res.status(404).json({ message: 'Candidatura non trovata' });
         await JobApplicationCv.deleteMany({ applicationId: application._id });
+        await JobApplicationAttachment.deleteMany({ applicationId: application._id });
         await JobApplication.deleteOne({ _id: application._id });
         return res.json({ message: 'Candidatura eliminata.' });
     } catch (error) {
@@ -604,6 +606,29 @@ router.get('/admin/jobs/applications/:id/cv', verifyToken, requirePermission('jo
     } catch (error) {
         console.error('Admin job CV download error:', error);
         if (!res.headersSent) return res.status(500).json({ message: 'Errore download CV' });
+        return res.end();
+    }
+});
+
+// Scarica allegato risposta candidato: solo dashboard jobs.view.
+router.get('/admin/jobs/applications/:id/attachments/:attachmentId', verifyToken, requirePermission('jobs.view'), async (req, res) => {
+    try {
+        if (!isValidId(req.params.id) || !isValidId(req.params.attachmentId)) {
+            return res.status(404).json({ message: 'Allegato non trovato' });
+        }
+        const att = await JobApplicationAttachment.findOne({
+            _id: req.params.attachmentId, applicationId: req.params.id,
+        });
+        if (!att) return res.status(404).json({ message: 'Allegato non trovato' });
+        const safeName = String(att.fileName).replace(/["\r\n]/g, '_');
+        res.setHeader('Content-Type', att.mimeType || 'application/octet-stream');
+        res.setHeader('Content-Length', att.size);
+        res.setHeader('Content-Disposition', `attachment; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(att.fileName)}`);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.end(att.data);
+    } catch (error) {
+        console.error('Admin job attachment download error:', error);
+        if (!res.headersSent) return res.status(500).json({ message: 'Errore download allegato' });
         return res.end();
     }
 });
