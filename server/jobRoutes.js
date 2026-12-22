@@ -21,6 +21,7 @@ const {
     sendJobCandidateReplyEmail,
     sendJobAcceptedEmail,
 } = require('./email');
+const { syncJobEmails } = require('./jobEmailSync');
 
 const router = express.Router();
 const jsonSmall = express.json({ limit: '256kb' });
@@ -58,6 +59,9 @@ const serializeApplication = (a) => {
     const obj = a.toObject ? a.toObject() : { ...a };
     delete obj.ipHash;
     delete obj.shareTokenHash;
+    delete obj.outboundMessageIds;
+    delete obj.inboundMessageIds;
+    delete obj.inboundDedupeKeys;
     delete obj.notificationEmailError;
     return obj;
 };
@@ -70,6 +74,21 @@ const cleanHttpUrl = (value) => {
         if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
         return u.toString();
     } catch { return null; }
+};
+
+const generateThreadCode = async () => {
+    for (let i = 0; i < 20; i += 1) {
+        const code = `CAND-${crypto.randomBytes(4).toString('hex').slice(0, 6).toUpperCase()}`;
+        if (!(await JobApplication.exists({ threadCode: code }))) return code;
+    }
+    return `CAND-${Date.now().toString(36).slice(-6).toUpperCase()}`;
+};
+const ensureThreadCode = async (application) => {
+    if (!application.threadCode) {
+        application.threadCode = await generateThreadCode();
+        await application.save();
+    }
+    return application.threadCode;
 };
 
 // CV: solo PDF/DOC/DOCX, verificati dai magic bytes (non fidarsi
@@ -251,6 +270,7 @@ router.post('/jobs/applications', jsonApplication, async (req, res) => {
             cvMimeType: cv ? cv.mimeType : '',
             cvSize: cv ? cv.size : 0,
             status: 'new',
+            threadCode: await generateThreadCode(),
             ipHash,
         });
 
@@ -301,11 +321,33 @@ router.post('/jobs/applications', jsonApplication, async (req, res) => {
 // --- Dashboard: badge nuove candidature ---
 router.get('/admin/jobs/unread-count', verifyToken, requirePermission('jobs.view'), async (req, res) => {
     try {
-        const newCount = await JobApplication.countDocuments({ status: 'new' });
-        return res.json({ newCount });
+        await syncJobEmails().catch(() => {});
+        const [newCount, unreadReplies] = await Promise.all([
+            JobApplication.countDocuments({ status: 'new' }),
+            JobApplication.aggregate([{ $group: { _id: null, total: { $sum: '$unreadCandidateMessages' } } }]),
+        ]);
+        return res.json({ newCount: newCount + (unreadReplies[0]?.total || 0), unreadReplies: unreadReplies[0]?.total || 0 });
     } catch (error) {
         console.error('Jobs unread count error:', error);
         return res.status(500).json({ message: 'Errore caricamento candidature' });
+    }
+});
+
+// --- Dashboard: sincronizza risposte email candidato (manuale) ---
+router.post('/admin/jobs/sync-email', verifyToken, requirePermission('jobs.view'), async (req, res) => {
+    try {
+        const result = await syncJobEmails({ force: true });
+        return res.json({
+            message: result.error
+                ? `Sincronizzazione non riuscita: ${result.error}`
+                : result.imported
+                    ? `Sincronizzate: ${result.imported} ${result.imported === 1 ? 'nuova risposta candidato' : 'nuove risposte candidato'} ✅`
+                    : 'Email sincronizzate: nessuna nuova risposta candidato.',
+            ...result,
+        });
+    } catch (error) {
+        console.error('Jobs sync error:', error);
+        return res.status(500).json({ message: 'Sincronizzazione email non riuscita.' });
     }
 });
 
@@ -379,6 +421,7 @@ router.delete('/admin/jobs/positions/:id', verifyToken, isAdmin, async (req, res
 // --- Dashboard: candidature (filtro posizione/stato) ---
 router.get('/admin/jobs/applications', verifyToken, requirePermission('jobs.view'), async (req, res) => {
     try {
+        await syncJobEmails().catch(() => {});
         const filter = {};
         if (req.query.positionId && isValidId(req.query.positionId)) {
             filter.positionId = req.query.positionId;
@@ -397,6 +440,23 @@ router.get('/admin/jobs/applications', verifyToken, requirePermission('jobs.view
     } catch (error) {
         console.error('Admin job applications error:', error);
         return res.status(500).json({ message: 'Errore caricamento candidature' });
+    }
+});
+
+// Apertura candidatura: segna lette le risposte candidato.
+router.post('/admin/jobs/applications/:id/read', verifyToken, requirePermission('jobs.view'), async (req, res) => {
+    try {
+        if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Candidatura non trovata' });
+        const application = await JobApplication.findByIdAndUpdate(
+            req.params.id,
+            { $set: { unreadCandidateMessages: 0 } },
+            { new: true }
+        );
+        if (!application) return res.status(404).json({ message: 'Candidatura non trovata' });
+        return res.json({ application: serializeApplication(application) });
+    } catch (error) {
+        console.error('Admin job application read error:', error);
+        return res.status(500).json({ message: 'Errore apertura candidatura' });
     }
 });
 
@@ -421,7 +481,7 @@ router.patch('/admin/jobs/applications/:id', verifyToken, requirePermission('job
         await application.save();
         let extra = '';
         if (req.body?.status === 'accepted' && !wasAccepted) {
-            try { await sendJobAcceptedEmail(application); extra = ' Email «candidatura accettata» inviata.'; }
+            try { await ensureThreadCode(application); await sendJobAcceptedEmail(application); extra = ' Email «candidatura accettata» inviata.'; }
             catch (e) { console.error('Job accepted email error:', e.message); extra = ' Email di accettazione non riuscita: riprova con Rispondi via email.'; }
             const position = await JobPosition.findById(application.positionId);
             if (position) {
@@ -469,7 +529,7 @@ router.get('/jobs/private/:id', async (req,res)=>{
     res.setHeader('X-Robots-Tag','noindex, nofollow'); res.setHeader('Cache-Control','private, no-store');
     const a=await validShare(req.params.id, req.query.token);
     if(!a) return res.status(404).json({message:'Link non valido, scaduto o revocato.'});
-    const obj=serializeApplication(a); delete obj.notes; delete obj.replies;
+    const obj=serializeApplication(a); delete obj.notes; delete obj.replies; delete obj.candidateReplies; delete obj.threadCode;
     return res.json({application:obj,expiresAt:a.shareExpiresAt});
 });
 router.get('/jobs/private/:id/cv', async (req,res)=>{
@@ -494,8 +554,12 @@ router.post('/admin/jobs/applications/:id/reply', verifyToken, requirePermission
         const bookingUrl = req.body?.bookingUrl ? cleanHttpUrl(req.body.bookingUrl) : '';
         if (message.length < 2) return res.status(400).json({ message: 'Scrivi il messaggio da inviare al candidato.' });
         if (bookingUrl === null) return res.status(400).json({ message: 'Il link di prenotazione non sembra valido.' });
-        await sendJobCandidateReplyEmail(application, { subject, message, bookingUrl: bookingUrl || '' });
-        application.replies = [...(application.replies || []), { subject, message, bookingUrl: bookingUrl || '', sentAt: new Date() }];
+        await ensureThreadCode(application);
+        const messageId = `<candidatura-${application.threadCode.toLowerCase()}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}@matty47ghigo-studios.it>`;
+        await sendJobCandidateReplyEmail(application, { subject, message, bookingUrl: bookingUrl || '', messageId });
+        application.outboundMessageIds = [...(application.outboundMessageIds || []), messageId];
+        application.unreadCandidateMessages = 0;
+        application.replies = [...(application.replies || []), { subject, message, bookingUrl: bookingUrl || '', emailMessageId: messageId, sentAt: new Date() }];
         if (bookingUrl && ['new','reviewing'].includes(application.status)) application.status = 'interview';
         else if (application.status === 'new') application.status = 'reviewing';
         application.updatedAt = new Date();

@@ -404,31 +404,46 @@ ${rows.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\nEsperienza:\n${application.e
     });
 };
 
+const jobReplyTo = (application) => application.threadCode
+    ? `business.matty47ghigo+candidatura-${String(application.threadCode).toLowerCase()}@gmail.com`
+    : 'business.matty47ghigo@gmail.com';
+const jobSubjectCode = (application) => application.threadCode ? ` [${application.threadCode}]` : '';
+const jobHeaders = (application) => application.threadCode ? { 'X-Candidatura-Codice': application.threadCode } : undefined;
+const jobReferences = (application) => [...(application.outboundMessageIds || []), ...(application.inboundMessageIds || [])].filter(Boolean);
+
 // Conferma al candidato: candidatura ricevuta.
 const sendJobApplicationConfirmationEmail = async (application, position) => {
     await transporter.sendMail({
         from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
         to: application.email,
-        subject: `Candidatura ricevuta — ${String(position?.title || application.positionTitle || 'Matty47ghigo Studios').slice(0, 80)}`,
+        replyTo: jobReplyTo(application),
+        headers: jobHeaders(application),
+        subject: `Candidatura ricevuta — ${String(position?.title || application.positionTitle || 'Matty47ghigo Studios').slice(0, 80)}${jobSubjectCode(application)}`,
         html: `<div style="font-family:'Inter',sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;background:#fff"><div style="background:#050505;padding:28px 20px;text-align:center"><h1 style="color:#00e5ff;margin:0;font-size:24px">Matty47ghigo Studios</h1></div><div style="padding:36px 32px;color:#1e293b;line-height:1.7"><p>Ciao <b>${escapeHtml(String(application.name).split(' ')[0])}</b>,</p><p>grazie per esserti candidato/a per la posizione <b>${escapeHtml(position?.title || application.positionTitle)}</b>. Abbiamo ricevuto la tua candidatura${application.cvFileName ? ' e il tuo CV' : ''} e la valuteremo con calma.</p><p>Se il tuo profilo sarà in linea con quello che cerchiamo, ti ricontatteremo a questa email.</p><p>A presto,<br><b>Matty47ghigo Studios</b></p></div><div style="background:#f1f5f9;padding:16px;text-align:center;font-size:11px;color:#94a3b8">© 2026 Matty47ghigo Studios</div></div>`,
         text: `Ciao ${String(application.name).split(' ')[0]},\n\ngrazie per esserti candidato/a per la posizione ${position?.title || application.positionTitle}. Abbiamo ricevuto la tua candidatura${application.cvFileName ? ' e il tuo CV' : ''} e la valuteremo con calma. Se il tuo profilo sarà in linea, ti ricontatteremo a questa email.\n\nA presto,\nMatty47ghigo Studios`
     });
 };
 
 // Risposta dashboard -> candidato (con eventuale link prenotazione colloquio).
-const sendJobCandidateReplyEmail = async (application, { subject, message, bookingUrl }) => {
+const sendJobCandidateReplyEmail = async (application, { subject, message, bookingUrl, messageId }) => {
     const booking = bookingUrl ? `<p style="margin:24px 0;text-align:center"><a href="${escapeHtml(bookingUrl)}" style="display:inline-block;padding:14px 30px;background:#050505;color:#00e5ff;text-decoration:none;border-radius:12px;font-weight:700">Prenota il colloquio</a></p><p style="font-size:13px;color:#64748b">Oppure copia questo link: ${escapeHtml(bookingUrl)}</p>` : '';
     await transporter.sendMail({
         from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
         to: application.email,
-        replyTo: 'business.matty47ghigo@gmail.com',
-        subject: subject || `Aggiornamento candidatura — ${application.positionTitle}`,
+        replyTo: jobReplyTo(application),
+        headers: jobHeaders(application),
+        messageId,
+        inReplyTo: jobReferences(application).slice(-1)[0] || undefined,
+        references: jobReferences(application).length ? jobReferences(application) : undefined,
+        subject: `${subject || `Aggiornamento candidatura — ${application.positionTitle}`}${jobSubjectCode(application)}`,
         html: `<div style="font-family:'Inter',sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;background:#fff"><div style="background:#050505;padding:24px;text-align:center"><h1 style="color:#00e5ff;margin:0;font-size:23px">Matty47ghigo Studios</h1></div><div style="padding:32px;color:#1e293b;line-height:1.7"><p>Ciao <b>${escapeHtml(String(application.name).split(' ')[0])}</b>,</p>${textToHtml(message)}${booking}<p>A presto,<br><b>Mattia — Matty47ghigo Studios</b></p></div></div>`,
         text: `Ciao ${String(application.name).split(' ')[0]},
 
 ${message}${bookingUrl ? `
 
 Prenota il colloquio: ${bookingUrl}` : ''}
+
+Rispondi direttamente a questa email per continuare la conversazione: la tua risposta arriva nella nostra dashboard e ti rispondiamo da lì.
 
 A presto,
 Mattia — Matty47ghigo Studios`
@@ -439,8 +454,9 @@ const sendJobAcceptedEmail = async (application) => {
     await transporter.sendMail({
         from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
         to: application.email,
-        replyTo: 'business.matty47ghigo@gmail.com',
-        subject: `Candidatura accettata — ${application.positionTitle}`,
+        replyTo: jobReplyTo(application),
+        headers: jobHeaders(application),
+        subject: `Candidatura accettata — ${application.positionTitle}${jobSubjectCode(application)}`,
         html: `<div style="font-family:'Inter',sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;background:#fff"><div style="background:#050505;padding:24px;text-align:center"><h1 style="color:#00e5ff;margin:0">Matty47ghigo Studios</h1></div><div style="padding:32px;color:#1e293b;line-height:1.7"><p>Ciao <b>${escapeHtml(String(application.name).split(' ')[0])}</b>,</p><p>siamo felici di dirti che la tua candidatura per <b>${escapeHtml(application.positionTitle)}</b> è stata <b>accettata</b> 🎉</p><p>Ti ricontatteremo presto a questa email con i prossimi passi.</p><p>A presto,<br><b>Mattia — Matty47ghigo Studios</b></p></div></div>`,
         text: `Ciao ${String(application.name).split(' ')[0]},
 
@@ -448,6 +464,17 @@ siamo felici di dirti che la tua candidatura per ${application.positionTitle} è
 
 A presto,
 Mattia — Matty47ghigo Studios`
+    });
+};
+
+// Notifica a Mattia: candidato ha risposto via email, gia' in dashboard.
+const sendJobCandidateReplyNotificationEmail = async (application, content) => {
+    await transporter.sendMail({
+        from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
+        to: ADMIN_NOTIFICATION_EMAIL,
+        subject: `💬 Nuova risposta candidatura da ${String(application.name).slice(0, 80)}${jobSubjectCode(application)}`,
+        html: `<div style="font-family:'Inter',sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;background:#fff"><div style="background:#050505;padding:28px 20px;text-align:center;border-bottom:4px solid #00e5ff"><h1 style="color:#fff;margin:0;font-size:23px">Nuova risposta candidatura 💬</h1></div><div style="padding:32px;color:#1e293b"><p><b>${escapeHtml(application.name)}</b> (${escapeHtml(application.email)}) ha risposto per <b>${escapeHtml(application.positionTitle)}</b>.</p><div style="background:#f8fafc;padding:20px;border-radius:12px;border:1px solid #f1f5f9;margin:22px 0;line-height:1.6">${textToHtml(content)}</div><div style="text-align:center"><a href="${APP_URL}/dashboard/jobs" style="display:inline-block;padding:14px 34px;background:#050505;color:#00e5ff;text-decoration:none;border-radius:12px;font-weight:700">Rispondi dalla Dashboard</a></div></div></div>`,
+        text: `${application.name} (${application.email}) ha risposto alla candidatura ${application.positionTitle}:\n\n${content}\n\nRispondi dalla dashboard: ${APP_URL}/dashboard/jobs`
     });
 };
 
@@ -471,5 +498,6 @@ module.exports = {
     sendJobApplicationNotificationEmail,
     sendJobApplicationConfirmationEmail,
     sendJobCandidateReplyEmail,
-    sendJobAcceptedEmail
+    sendJobAcceptedEmail,
+    sendJobCandidateReplyNotificationEmail
 };

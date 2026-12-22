@@ -591,7 +591,21 @@ const JobApplicationSchema = new mongoose.Schema({
         index: true
     },
     notes: { type: String, default: '', trim: true, maxlength: 4000 },
-    replies: { type: [{ subject: String, message: String, bookingUrl: String, sentAt: { type: Date, default: Date.now } }], default: [] },
+    replies: { type: [{ subject: String, message: String, bookingUrl: String, emailMessageId: String, sentAt: { type: Date, default: Date.now } }], default: [] },
+    // Conversazione email candidato: codice univoco in oggetto e
+    // Reply-To business+ candidatura-<codice>, risposte importate
+    // dalla casella business (come i preventivi), dedupe atomica.
+    threadCode: { type: String, unique: true, sparse: true, index: true },
+    outboundMessageIds: [{ type: String }],
+    inboundMessageIds: [{ type: String }],
+    inboundDedupeKeys: [{ type: String }],
+    unreadCandidateMessages: { type: Number, default: 0 },
+    lastCandidateReplyAt: Date,
+    candidateReplies: { type: [{
+        subject: String, message: String, emailMessageId: String,
+        dedupeKey: String, attachmentNames: [String],
+        receivedAt: { type: Date, default: Date.now },
+    }], default: [] },
     shareTokenHash: { type: String, default: '' },
     shareExpiresAt: { type: Date, default: null },
     notificationEmailSent: { type: Boolean, default: false },

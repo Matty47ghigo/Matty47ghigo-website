@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Briefcase, Download, Mail, Phone, Plus, Trash2 } from "lucide-react";
+import { Briefcase, Download, Mail, Phone, Plus, RefreshCw, Trash2 } from "lucide-react";
 import api from "../../utils/api";
 
 const POSITION_STATUS = {
@@ -97,7 +97,27 @@ export default function AdminJobs() {
 
   useEffect(() => {
     load();
+    // Risposte email candidato sincronizzate dal server (apertura
+    // dashboard + ogni minuto mentre resta aperta, come Preventivi).
+    const timer = setInterval(load, 60000);
+    return () => clearInterval(timer);
   }, [load]);
+
+  const syncEmail = async () => {
+    setError(""); setNotice("");
+    try {
+      const res = await api.post("/api/admin/jobs/sync-email");
+      setNotice(res.data.message || "Email sincronizzate.");
+      await load(); refreshBadge();
+      if (selected) {
+        const fresh = await api.get("/api/admin/jobs/applications");
+        const mine = (fresh.data.applications || []).find((a) => a._id === selected._id);
+        if (mine) setSelected(mine);
+      }
+    } catch (err) {
+      setError(err.response?.data?.message || "Sincronizzazione email non riuscita.");
+    }
+  };
 
   const refreshBadge = () => window.dispatchEvent(new Event("jobs-updated"));
 
@@ -183,7 +203,14 @@ export default function AdminJobs() {
     }
   };
 
-  const openApplication = (application) => {
+  const openApplication = async (application) => {
+    if (application.unreadCandidateMessages > 0) {
+      try {
+        const res = await api.post(`/api/admin/jobs/applications/${application._id}/read`);
+        application = res.data.application;
+        load(); refreshBadge();
+      } catch { /* badge resta, candidatura si apre comunque */ }
+    }
     setDeleteAppConfirm("");
     setSelected(application);
     setNotesDraft(application.notes || "");
@@ -271,11 +298,14 @@ export default function AdminJobs() {
           </span>
         )}
       </div>
+      <button type="button" className="btn-secondary" onClick={syncEmail} style={{ width: "auto", padding: "0.65rem 1.2rem", marginBottom: "1rem" }}>
+        <RefreshCw size={15} /> Sincronizza risposte email
+      </button>
       <p style={{ color: "var(--text-muted)", marginBottom: "1.5rem", lineHeight: 1.6 }}>
         Crea gli annunci di lavoro per categoria (Team Media, Team Sviluppo…), con posti disponibili e cosa cerchi. Metti e metti «Aperta sul sito» solo quelle che
         vuoi pubblicare su <b style={{ color: "white" }}>/candidature</b>: bozze e
         chiuse non si vedono. Le candidature arrivano qui con CV scaricabile e
-        notifica email sulla tua mail principale.
+        notifica email sulla tua mail principale. Se il candidato risponde via email, la risposta arriva qui nella sua candidatura (sync all'apertura, ogni minuto e col pulsante sopra) e puoi rispondergli dalla dashboard.
       </p>
 
       {error && (
@@ -465,7 +495,7 @@ export default function AdminJobs() {
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", alignItems: "center", marginBottom: "0.35rem" }}>
                     <b style={{ overflowWrap: "anywhere" }}>{application.name}</b>
-                    <span style={badge(st)}>{st.label}</span>
+                    <span style={badge(st)}>{application.unreadCandidateMessages > 0 ? `Nuova risposta (${application.unreadCandidateMessages})` : st.label}</span>
                   </div>
                   <div style={{ color: "var(--text-muted)", fontSize: "0.85rem", overflowWrap: "anywhere" }}>
                     {application.positionTitle} · {formatDate(application.createdAt)}
@@ -591,7 +621,22 @@ export default function AdminJobs() {
                       <label style={{display:"flex",gap:"0.6rem",alignItems:"center",color:"var(--text-muted)",margin:"0.75rem 0",cursor:"pointer"}}><input type="checkbox" checked={includeBooking} onChange={(e)=>setIncludeBooking(e.target.checked)} style={{width:"18px",height:"18px"}} /> Includi link prenotazione colloquio</label>
                       {includeBooking && (<div className="input-group"><label className="input-label" htmlFor="booking-url">Link prenotazione colloquio</label><input id="booking-url" className="input-field" type="url" value={bookingUrl} onChange={(e)=>setBookingUrl(e.target.value)} /></div>)}
                       <button type="button" className="btn-primary" disabled={sendingReply} onClick={sendReply} style={{width:"auto",padding:"0.85rem 1.6rem",opacity:sendingReply?0.65:1}}>{sendingReply ? "Invio…" : includeBooking ? "Invia email con link colloquio" : "Invia email al candidato"}</button>
-                      {(selected.replies||[]).length>0 && (<div style={{marginTop:"1.5rem"}}><h5 style={{marginBottom:"0.5rem"}}>Email inviate</h5>{[...selected.replies].reverse().map((r,i)=>(<div key={i} style={{border:"1px solid var(--border-subtle)",borderRadius:"0.75rem",padding:"0.8rem",marginBottom:"0.5rem",color:"var(--text-muted)",fontSize:"0.88rem",lineHeight:1.6}}><b style={{color:"white"}}>{r.subject}</b> · {formatDate(r.sentAt)}<br/>{r.message}{r.bookingUrl && <><br/>Colloquio: {r.bookingUrl}</>}</div>))}</div>)}
+                      {((selected.replies||[]).length>0 || (selected.candidateReplies||[]).length>0) && (
+                        <div style={{marginTop:"1.5rem"}}>
+                          <h5 style={{marginBottom:"0.5rem"}}>Conversazione email</h5>
+                          {[
+                            ...(selected.replies||[]).map((r)=>({who:"Tu (dashboard)",date:r.sentAt,subject:r.subject,message:r.message,bookingUrl:r.bookingUrl,mine:true})),
+                            ...(selected.candidateReplies||[]).map((r)=>({who:selected.name,date:r.receivedAt,subject:r.subject,message:r.message,attachmentNames:r.attachmentNames,mine:false})),
+                          ].sort((a,b)=>new Date(a.date)-new Date(b.date)).map((r,i)=>(
+                            <div key={i} style={{border:`1px solid ${r.mine?"var(--border-subtle)":"rgba(0,229,255,0.45)"}`,background:r.mine?"transparent":"rgba(0,229,255,0.06)",borderRadius:"0.75rem",padding:"0.8rem",marginBottom:"0.5rem",color:"var(--text-muted)",fontSize:"0.88rem",lineHeight:1.6,whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>
+                              <b style={{color:"white"}}>{r.who}</b> · {formatDate(r.date)}<br/>
+                              <b style={{color:"white"}}>{r.subject}</b><br/>{r.message}
+                              {r.bookingUrl && <><br/>Colloquio: {r.bookingUrl}</>}
+                              {(r.attachmentNames||[]).length>0 && <><br/>📎 Allegati nella mail: {r.attachmentNames.join(", ")} (aprili dalla casella business)</>}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </>
                 ) : (
