@@ -25,8 +25,13 @@ const AdminCoupons = () => {
         duration: 'once',
         maxRedemptions: 100,
         currency: 'eur',
-        minAmount: 0
+        minAmount: 0,
+        validUntil: '',
+        excludesConsultations: false
     });
+    const [validityEdits, setValidityEdits] = useState({});
+    const [busyId, setBusyId] = useState(null);
+    const [confirmDeactivateId, setConfirmDeactivateId] = useState(null);
     const [message, setMessage] = useState({ type: '', text: '' });
     const [copiedId, setCopiedId] = useState(null);
     const [deletingId, setDeletingId] = useState(null);
@@ -38,6 +43,7 @@ const AdminCoupons = () => {
     const fetchCoupons = async () => {
         try {
             const response = await fetch('/api/shop/admin/coupons', {
+                credentials: 'include',
                 headers: {
                     'x-user-id': JSON.parse(localStorage.getItem('user') || '{}')._id || ''
                 }
@@ -74,6 +80,7 @@ const AdminCoupons = () => {
         try {
             const response = await fetch('/api/shop/admin/coupons/create', {
                 method: 'POST',
+                credentials: 'include',
                 headers: {
                     'Content-Type': 'application/json',
                     'x-user-id': JSON.parse(localStorage.getItem('user') || '{}')._id || ''
@@ -92,7 +99,9 @@ const AdminCoupons = () => {
                     duration: 'once',
                     maxRedemptions: 100,
                     currency: 'eur',
-                    minAmount: 0
+                    minAmount: 0,
+                    validUntil: '',
+                    excludesConsultations: false
                 });
                 setShowForm(false);
                 fetchCoupons();
@@ -114,6 +123,7 @@ const AdminCoupons = () => {
         try {
             const response = await fetch(`/api/shop/admin/coupons/${couponId}`, {
                 method: 'DELETE',
+                credentials: 'include',
                 headers: {
                     'x-user-id': JSON.parse(localStorage.getItem('user') || '{}')._id || ''
                 }
@@ -133,6 +143,39 @@ const AdminCoupons = () => {
         } finally {
             setDeletingId(null);
         }
+    };
+
+    const handleSaveValidity = async (coupon) => {
+        const validUntil = validityEdits[coupon.id] ?? coupon.validity?.validUntil ?? '';
+        setBusyId(coupon.id);
+        try {
+            const response = await fetch(`/api/shop/admin/coupons/${coupon.id}/validity`, {
+                method: 'POST', credentials: 'include',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ validUntil: validUntil || null })
+            });
+            const data = await response.json();
+            setMessage({ type: data.success ? 'success' : 'error', text: data.message || data.error || 'Validità aggiornata su Stripe' });
+            if (data.success) fetchCoupons();
+        } catch (error) {
+            setMessage({ type: 'error', text: 'Errore aggiornamento validità su Stripe' });
+        } finally { setBusyId(null); }
+    };
+
+    const handleDeactivate = async (couponId) => {
+        setBusyId(couponId);
+        try {
+            const response = await fetch(`/api/shop/admin/coupons/${couponId}/deactivate`, {
+                method: 'POST', credentials: 'include',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            const data = await response.json();
+            setMessage({ type: data.success ? 'success' : 'error', text: data.message || data.error || 'Codice disattivato su Stripe' });
+            setConfirmDeactivateId(null);
+            if (data.success) fetchCoupons();
+        } catch (error) {
+            setMessage({ type: 'error', text: 'Errore disattivazione su Stripe' });
+        } finally { setBusyId(null); }
     };
 
     const copyToClipboard = (text, id) => {
@@ -493,6 +536,35 @@ const AdminCoupons = () => {
                             </div>
                         </div>
 
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: '1rem' }}>
+                            <div>
+                                <label style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                                    Valido fino al (vuoto = senza scadenza)
+                                </label>
+                                <input
+                                    type="date"
+                                    value={formData.validUntil}
+                                    onChange={(e) => setFormData({ ...formData, validUntil: e.target.value })}
+                                    style={{ width: '100%', padding: '0.75rem 1rem', background: 'rgba(255,255,255,0.05)', border: '1px solid var(--border-subtle)', borderRadius: '0.75rem', color: 'white', fontSize: '0.9rem', outline: 'none', colorScheme: 'dark' }}
+                                />
+                                <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginTop: '0.35rem' }}>
+                                    Scadenza salvata su Stripe (coupon + promotion code), fine giornata Europe/Rome.
+                                </p>
+                            </div>
+                            <label style={{ display: 'flex', gap: '0.6rem', alignItems: 'flex-start', padding: '0.75rem 1rem', background: 'rgba(255,255,255,0.05)', border: '1px solid var(--border-subtle)', borderRadius: '0.75rem', cursor: 'pointer' }}>
+                                <input
+                                    type="checkbox"
+                                    checked={formData.excludesConsultations}
+                                    onChange={(e) => setFormData({ ...formData, excludesConsultations: e.target.checked })}
+                                    style={{ width: '18px', height: '18px', marginTop: '2px' }}
+                                />
+                                <span style={{ fontSize: '0.9rem' }}>
+                                    <strong>Solo sito, non valido per le consulenze</strong>
+                                    <br /><span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>Come SCONTO30 e IDENTITAI: il checkout rifiuta il codice con consulenze nel carrello.</span>
+                                </span>
+                            </label>
+                        </div>
+
                         <button
                             type="submit"
                             disabled={loading}
@@ -671,6 +743,48 @@ const AdminCoupons = () => {
                                         )}
                                     </div>
                                 </div>
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', margin: '0.5rem 0' }}>
+                                    <span style={{
+                                        fontSize: '0.75rem', fontWeight: 700, padding: '0.25rem 0.6rem', borderRadius: '50px',
+                                        background: coupon.validity?.status === 'active' ? 'rgba(34,197,94,0.15)' : coupon.validity?.status === 'expired' ? 'rgba(239,68,68,0.15)' : 'rgba(245,158,11,0.15)',
+                                        color: coupon.validity?.status === 'active' ? '#22c55e' : coupon.validity?.status === 'expired' ? '#ef4444' : '#f59e0b',
+                                        border: `1px solid ${coupon.validity?.status === 'active' ? '#22c55e' : coupon.validity?.status === 'expired' ? '#ef4444' : '#f59e0b'}`
+                                    }}>
+                                        {coupon.validity?.status === 'active' ? '● Attivo su Stripe' : coupon.validity?.status === 'expired' ? '● Scaduto' : '● Disattivato'}
+                                    </span>
+                                    <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                                        {coupon.validity?.validUntil ? `Valido fino al ${new Date(coupon.validity.validUntil + 'T12:00:00').toLocaleDateString('it')}` : 'Senza scadenza'}
+                                    </span>
+                                </div>
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', marginBottom: '0.5rem' }}>
+                                    <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Valido fino al</label>
+                                    <input
+                                        type="date"
+                                        value={validityEdits[coupon.id] ?? coupon.validity?.validUntil ?? ''}
+                                        onChange={(e) => setValidityEdits({ ...validityEdits, [coupon.id]: e.target.value })}
+                                        style={{ padding: '0.45rem 0.6rem', background: 'rgba(255,255,255,0.05)', border: '1px solid var(--border-subtle)', borderRadius: '0.6rem', color: 'white', fontSize: '0.85rem', colorScheme: 'dark' }}
+                                    />
+                                    <button
+                                        type="button"
+                                        disabled={busyId === coupon.id}
+                                        onClick={() => handleSaveValidity(coupon)}
+                                        style={{ padding: '0.45rem 0.9rem', borderRadius: '50px', background: 'rgba(0,229,255,0.12)', border: '1px solid var(--accent)', color: 'white', fontWeight: 700, cursor: 'pointer', fontSize: '0.8rem' }}
+                                    >
+                                        {busyId === coupon.id ? 'Salvataggio…' : 'Salva validità su Stripe'}
+                                    </button>
+                                    {coupon.validity?.status === 'active' && (confirmDeactivateId === coupon.id ? (
+                                        <>
+                                            <span style={{ fontSize: '0.8rem', color: '#f59e0b' }}>Disattivare davvero?</span>
+                                            <button type="button" disabled={busyId === coupon.id} onClick={() => handleDeactivate(coupon.id)} style={{ padding: '0.45rem 0.9rem', borderRadius: '50px', background: 'rgba(239,68,68,0.15)', border: '1px solid #ef4444', color: '#ef4444', fontWeight: 700, cursor: 'pointer', fontSize: '0.8rem' }}>Sì, disattiva</button>
+                                            <button type="button" onClick={() => setConfirmDeactivateId(null)} style={{ padding: '0.45rem 0.9rem', borderRadius: '50px', background: 'rgba(255,255,255,0.05)', border: '1px solid var(--border-subtle)', color: 'white', cursor: 'pointer', fontSize: '0.8rem' }}>Annulla</button>
+                                        </>
+                                    ) : (
+                                        <button type="button" onClick={() => setConfirmDeactivateId(coupon.id)} style={{ padding: '0.45rem 0.9rem', borderRadius: '50px', background: 'rgba(255,255,255,0.05)', border: '1px solid var(--border-subtle)', color: 'var(--text-muted)', fontWeight: 700, cursor: 'pointer', fontSize: '0.8rem' }}>Disattiva</button>
+                                    ))}
+                                </div>
+                                <p style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: '0.5rem' }}>
+                                    Stripe non modifica la scadenza esistente: salvando, il codice viene ricreato su Stripe con la nuova data (stesso codice e sconto, uso per-utente intatto). Data vuota = senza scadenza.
+                                </p>
                                 {coupon.perUserUsage?.users?.length > 0 && (
                                     <div style={{ marginTop: '0.75rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
                                         {coupon.perUserUsage.users.slice(0, 10).map((u, i) => (
