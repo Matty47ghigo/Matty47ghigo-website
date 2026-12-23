@@ -12,7 +12,12 @@ const { syncQuoteEmails } = require('./quoteEmailSync');
 const { logActivity } = require('./activityLog');
 
 const router = express.Router();
-const PROJECT_TYPES = ['sito-web', 'ecommerce', 'bot-automazioni', 'consulenza', 'social', 'altro'];
+const {
+    PROJECT_TYPES,
+    IDENTITAI_CHECK_VALUE,
+    IDENTITAI_CHECK_LABEL,
+    isIdentitaiCheckExpired,
+} = require('./quoteProjectTypes');
 const BUDGETS = ['', 'Fino a 300€', '300–800€', '800–2.000€', 'Oltre 2.000€', 'Da definire'];
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(String(id || ''));
 const clean = (value, max) => String(value ?? '').trim().slice(0, max);
@@ -65,6 +70,9 @@ router.post('/quotes', async (req, res) => {
         const email = clean(body.email, 254).toLowerCase();
         const phone = clean(body.phone, 40);
         const projectType = PROJECT_TYPES.includes(body.projectType) ? body.projectType : 'sito-web';
+        if (projectType === IDENTITAI_CHECK_VALUE && isIdentitaiCheckExpired()) {
+            return res.status(400).json({ message: 'Il check profilo Instagram della collaborazione IdentitAI era valido solo fino al 30 aprile 2027. Scegli un altro tipo di progetto.' });
+        }
         const description = clean(body.description, 4000);
         const budget = BUDGETS.includes(body.budget) ? body.budget : clean(body.budget, 80);
 
@@ -108,7 +116,7 @@ router.post('/quotes', async (req, res) => {
             lastMessageAt: new Date(),
         });
 
-        logActivity({ category: 'preventivi', type: 'quote_received', description: `Nuovo preventivo ricevuto da ${name} (${projectType})`, actorName: name, actorEmail: email, meta: { projectType } });
+        logActivity({ category: 'preventivi', type: 'quote_received', description: `Nuovo preventivo ricevuto da ${name} (${projectType === IDENTITAI_CHECK_VALUE ? IDENTITAI_CHECK_LABEL : projectType})`, actorName: name, actorEmail: email, meta: { projectType } });
         // Notifica immediata a Mattia su mattiaghigo60@gmail.com
         // (mittente business; import risposte dalla casella business invariato).
         // Se l'email fallisce la richiesta resta comunque salvata e

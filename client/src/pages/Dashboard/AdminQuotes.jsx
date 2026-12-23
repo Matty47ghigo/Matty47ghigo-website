@@ -8,6 +8,8 @@ const PROJECT_LABELS = {
   "bot-automazioni": "Bot e automazioni",
   consulenza: "Consulenza",
   social: "Social media",
+  "check-instagram-identitai":
+    "Check profilo Instagram — collaborazione IdentitAI (valido fino al 30 aprile 2027)",
   altro: "Altro",
 };
 

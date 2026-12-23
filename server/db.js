@@ -504,7 +504,7 @@ const QuoteRequestSchema = new mongoose.Schema({
     phone: { type: String, default: '', trim: true, maxlength: 40 },
     projectType: {
         type: String,
-        enum: ['sito-web', 'ecommerce', 'bot-automazioni', 'consulenza', 'social', 'altro'],
+        enum: ['sito-web', 'ecommerce', 'bot-automazioni', 'consulenza', 'social', 'check-instagram-identitai', 'altro'],
         default: 'sito-web'
     },
     description: { type: String, required: true, trim: true, maxlength: 4000 },

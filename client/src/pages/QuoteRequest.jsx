@@ -3,12 +3,22 @@ import { Link } from "react-router-dom";
 import { ArrowLeft, ArrowRight, CheckCircle2 } from "lucide-react";
 import api from "../utils/api";
 
+// Collaborazione IdentitAI: check gratuito promesso nel Reel,
+// selezionabile solo fino al 30 aprile 2027 (fine giornata Europe/Rome).
+const IDENTITAI_CHECK_VALUE = "check-instagram-identitai";
+const IDENTITAI_CHECK_LABEL =
+  "Check profilo Instagram — collaborazione IdentitAI (valido fino al 30 aprile 2027)";
+const IDENTITAI_CHECK_EXPIRES_AT = Date.UTC(2027, 3, 30, 21, 59, 59, 999);
+
 const PROJECT_TYPES = [
   { value: "sito-web", label: "Sito web" },
   { value: "ecommerce", label: "E-commerce / Shop online" },
   { value: "bot-automazioni", label: "Bot e automazioni" },
   { value: "consulenza", label: "Consulenza" },
   { value: "social", label: "Social media" },
+  ...(Date.now() <= IDENTITAI_CHECK_EXPIRES_AT
+    ? [{ value: IDENTITAI_CHECK_VALUE, label: IDENTITAI_CHECK_LABEL }]
+    : []),
   { value: "altro", label: "Altro" },
 ];
 
@@ -194,7 +204,11 @@ export default function QuoteRequest() {
                 id="quote-description"
                 className="input-field"
                 rows={6}
-                placeholder="Cosa vuoi realizzare? Per chi, con quali funzioni, entro quando?"
+                placeholder={
+                  form.projectType === IDENTITAI_CHECK_VALUE
+                    ? "Scrivi il tuo profilo Instagram (es. @nomeprofilo) e cosa vuoi migliorare: ti mandiamo il check gratuito con 3 idee."
+                    : "Cosa vuoi realizzare? Per chi, con quali funzioni, entro quando?"
+                }
                 value={form.description}
                 onChange={update("description")}
                 required
