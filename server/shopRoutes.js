@@ -220,9 +220,13 @@ async function prepareDiscount(req, { code, clientDiscount, subtotal, reserve = 
     if (!user) throw discountError('Per usare un codice sconto devi accedere con un account registrato: ogni sconto vale una sola volta per utente.', 401);
     const resolved = await resolveStripeDiscount(upper, subtotal);
     // Esclusione consulenze dinamica da metadata Stripe (codici creati da
-    // Dashboard con «solo sito»), oltre alla lista fissa SCONTO30/IDENTITAI.
-    const excludesConsultations = resolved.coupon?.metadata?.excludes_consultations === 'true'
-        || resolved.promo?.metadata?.excludes_consultations === 'true';
+    // Dashboard con «solo sito»), oltre alla lista fissa (SCONTO30).
+    // Il metadata del coupon è autorevole: un 'false' esplicito (es.
+    // IDENTITAI, valido per tutto il sito) vince su un 'true' residuo
+    // nel promotion code, che Stripe non lascia sempre aggiornare.
+    const couponExcludes = resolved.coupon?.metadata?.excludes_consultations;
+    const excludesConsultations = couponExcludes === 'true'
+        || (couponExcludes !== 'false' && resolved.promo?.metadata?.excludes_consultations === 'true');
     if (excludesConsultations && (items || []).some(isConsultationItem)) {
         throw discountError(`Il codice ${upper} vale solo per il sito e non per le consulenze.`);
     }
@@ -235,10 +239,12 @@ async function prepareDiscount(req, { code, clientDiscount, subtotal, reserve = 
 }
 
 // Codici validi solo per sito/altri prodotti, mai per le consulenze:
-// SCONTO30 (newsletter) e IDENTITAI (20%, Reel IdentitAI, scadenza
-// 30/04/2027 su Stripe). L'esclusione è lato server perché il checkout
-// usa line item ad hoc e applies_to di Stripe non troverebbe corrispondenza.
-const SITE_ONLY_DISCOUNT_CODES = new Set(['SCONTO30', 'IDENTITAI']);
+// SCONTO30 (newsletter). IDENTITAI (20%, Reel IdentitAI, scadenza
+// 30/04/2027 su Stripe) vale invece per tutto il sito, consulenze
+// incluse (decisione Mattia 23/12/2026). L'esclusione è lato server
+// perché il checkout usa line item ad hoc e applies_to di Stripe non
+// troverebbe corrispondenza.
+const SITE_ONLY_DISCOUNT_CODES = new Set(['SCONTO30']);
 
 // Regole prodotto dei codici (codici solo-sito e consulenze gratuite),
 // valide per ogni metodo di pagamento, non solo Stripe.
@@ -460,7 +466,7 @@ router.post('/checkout/create-session', async (req, res) => {
         // prima di creare la sessione.
         const upperCode = (couponCode || '').toUpperCase();
 
-        // I codici solo-sito (SCONTO30, IDENTITAI) NON valgono per le
+        // I codici solo-sito (SCONTO30) NON valgono per le
         // consulenze. Il coupon Stripe non si può restringere a posteriori
         // e applies_to non funzionerebbe con i line item ad hoc, quindi
         // l'esclusione è applicata qui.

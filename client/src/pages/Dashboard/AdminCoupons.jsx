@@ -560,7 +560,7 @@ const AdminCoupons = () => {
                                 />
                                 <span style={{ fontSize: '0.9rem' }}>
                                     <strong>Solo sito, non valido per le consulenze</strong>
-                                    <br /><span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>Come SCONTO30 e IDENTITAI: il checkout rifiuta il codice con consulenze nel carrello.</span>
+                                    <br /><span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>Come SCONTO30: il checkout rifiuta il codice con consulenze nel carrello.</span>
                                 </span>
                             </label>
                         </div>
