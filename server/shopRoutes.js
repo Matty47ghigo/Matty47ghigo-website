@@ -198,13 +198,19 @@ async function prepareDiscount(req, { code, clientDiscount, subtotal, reserve = 
     return { user, ...resolved };
 }
 
-// Regole prodotto dei codici (SCONTO30 e consulenze gratuite), valide per
-// ogni metodo di pagamento, non solo Stripe.
+// Codici validi solo per sito/altri prodotti, mai per le consulenze:
+// SCONTO30 (newsletter) e IDENTITAI (20%, Reel IdentitAI, scadenza
+// 30/04/2027 su Stripe). L'esclusione è lato server perché il checkout
+// usa line item ad hoc e applies_to di Stripe non troverebbe corrispondenza.
+const SITE_ONLY_DISCOUNT_CODES = new Set(['SCONTO30', 'IDENTITAI']);
+
+// Regole prodotto dei codici (codici solo-sito e consulenze gratuite),
+// valide per ogni metodo di pagamento, non solo Stripe.
 function validateCouponRules(items, code) {
     const upper = normalizeCode(code);
     if (!upper) return;
-    if (upper === 'SCONTO30' && items.some(isConsultationItem)) {
-        throw discountError('Il codice SCONTO30 vale solo per il sito e non per le consulenze. Per la consulenza gratuita usa il codice che hai ricevuto via email.');
+    if (SITE_ONLY_DISCOUNT_CODES.has(upper) && items.some(isConsultationItem)) {
+        throw discountError(`Il codice ${upper} vale solo per il sito e non per le consulenze. Per la consulenza gratuita usa il codice che hai ricevuto via email.`);
     }
     const parsedGift = parseConsultationGiftCode(upper);
     if (parsedGift && !isIssuableGiftCode(upper)) {
@@ -418,13 +424,12 @@ router.post('/checkout/create-session', async (req, res) => {
         // prima di creare la sessione.
         const upperCode = (couponCode || '').toUpperCase();
 
-        // SCONTO30 (30€, codice creato da Mattia per il sito) NON vale per le
-        // consulenze: resta valido solo per il sito / gli altri prodotti.
-        // Il coupon Stripe non si può restringere a posteriori (l'update
-        // permette solo nome/metadata) e applies_to non funzionerebbe con i
-        // line item ad hoc, quindi l'esclusione è applicata qui.
-        if (upperCode === 'SCONTO30' && items.some(isConsultationItem)) {
-            return res.status(400).json({ error: 'Il codice SCONTO30 vale solo per il sito e non per le consulenze. Per la consulenza gratuita usa il codice che hai ricevuto via email.' });
+        // I codici solo-sito (SCONTO30, IDENTITAI) NON valgono per le
+        // consulenze. Il coupon Stripe non si può restringere a posteriori
+        // e applies_to non funzionerebbe con i line item ad hoc, quindi
+        // l'esclusione è applicata qui.
+        if (SITE_ONLY_DISCOUNT_CODES.has(upperCode) && items.some(isConsultationItem)) {
+            return res.status(400).json({ error: `Il codice ${upperCode} vale solo per il sito e non per le consulenze. Per la consulenza gratuita usa il codice che hai ricevuto via email.` });
         }
 
         // Codici consulenza gratuita CONSULENZA-<PRODOTTO>-<ORE>H (es.
@@ -600,6 +605,7 @@ router.post('/checkout/create-subscription', async (req, res) => {
             return res.status(400).json({ error: 'Per le sottoscrizioni è possibile selezionare un solo prodotto' });
         }
 
+        validateCouponRules(items, couponCode);
         const [item] = await resolveCatalogItems(items);
         const periodDays = billingPeriod === 'year' ? 365 : 30;
 
@@ -1359,7 +1365,7 @@ function couponDisplayInfo(coupon) {
             consultationDetail: `Solo ${parsed.name} per ${parsed.hours} ${parsed.hours === 1 ? 'ora' : 'ore'}${noLongerIssuable ? ' — non più emettibile (tetto max 2 ore gratuite)' : ''}`,
         };
     }
-    if (id === 'SCONTO30') {
+    if (SITE_ONLY_DISCOUNT_CODES.has(id)) {
         return {
             appliesTo: 'Solo sito e altri prodotti (escluse le consulenze)',
             validForConsultations: false,
