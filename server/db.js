@@ -725,7 +725,7 @@ TelegramLoginTokenSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 3600 });
 // Registro attività Dashboard («Attività recente»): eventi
 // leggibili (accessi, ticket, account, assistenza, shop,
 // preventivi, candidature, sistema). Mai password/codici/token
-// o contenuti interi. Retention 90 giorni (TTL su createdAt).
+// o contenuti interi. Retention 365 giorni (TTL su createdAt).
 const ActivityLogSchema = new mongoose.Schema({
     category: { type: String, required: true, index: true },
     type: { type: String, required: true },
@@ -735,11 +735,15 @@ const ActivityLogSchema = new mongoose.Schema({
     actorEmail: { type: String, default: '' },
     targetUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     meta: { type: mongoose.Schema.Types.Mixed, default: {} },
-    createdAt: { type: Date, default: Date.now, expires: 90 * 24 * 3600 },
+    // Backfill storico: chiave dedupe unica, rieseguire non duplica.
+    dedupeKey: { type: String, default: null },
+    historical: { type: Boolean, default: false },
+    createdAt: { type: Date, default: Date.now, expires: 365 * 24 * 3600 },
 });
 ActivityLogSchema.index({ createdAt: -1 });
 ActivityLogSchema.index({ category: 1, createdAt: -1 });
 ActivityLogSchema.index({ actorId: 1, createdAt: -1 });
+ActivityLogSchema.index({ dedupeKey: 1 }, { unique: true, partialFilterExpression: { dedupeKey: { $type: 'string' } } });
 
 // --- Models ---
 

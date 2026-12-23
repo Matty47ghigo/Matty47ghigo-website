@@ -25,7 +25,7 @@ const {
     rememberedDeviceExpiresAt, rememberedSessionTtlMs,
 } = require('./rememberedDevice');
 const { generateToken, sanitizeUser, verifyToken, isAdmin, requirePermission, getAccess, setTokenCookie } = require('./authMiddleware');
-const { logActivity, ACTIVITY_CATEGORIES, CATEGORY_PERMISSIONS } = require('./activityLog');
+const { logActivity, ACTIVITY_CATEGORIES, CATEGORY_PERMISSIONS, backfillActivityLog } = require('./activityLog');
 
 // Configure authenticator for better compatibility
 // window: 1 allows for 1 step tolerance (previous and current time step)
@@ -3049,6 +3049,8 @@ app.get('/api/activity/recent', verifyToken, async (req, res) => {
     try {
         const access = await getAccess(req.userId);
         if (!access) return res.status(404).json({ message: 'Utente non trovato' });
+        // Backfill storico idempotente alla prima apertura owner.
+        if (access.isOwner) await backfillActivityLog().catch(() => {});
         const category = ACTIVITY_CATEGORIES.includes(req.query.category) ? req.query.category : null;
         const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 30));
         let filter;
@@ -3070,7 +3072,7 @@ app.get('/api/activity/recent', verifyToken, async (req, res) => {
                 id: String(i._id), category: i.category, type: i.type,
                 description: i.description, actorName: i.actorName || '',
                 actorEmail: access.isOwner ? (i.actorEmail || '') : '',
-                meta: i.meta || {}, createdAt: i.createdAt,
+                meta: i.meta || {}, historical: !!i.historical, createdAt: i.createdAt,
             })),
             scope: access.isOwner ? 'all' : 'limited',
         });

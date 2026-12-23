@@ -64,7 +64,7 @@ const Home = () => {
         return days === 1 ? 'ieri' : `${days} giorni fa`;
     };
     const formatWhen = (iso) => new Date(iso).toLocaleString('it-IT', {
-        timeZone: 'Europe/Rome', day: '2-digit', month: '2-digit',
+        timeZone: 'Europe/Rome', day: '2-digit', month: '2-digit', year: 'numeric',
         hour: '2-digit', minute: '2-digit',
     });
 
@@ -145,7 +145,7 @@ const Home = () => {
                                     <div style={{ minWidth: 0 }}>
                                         <p className="text-sm" style={{ margin: 0 }}>{item.description}</p>
                                         <p className="text-xs text-dim" style={{ margin: '0.15rem 0 0' }}>
-                                            {meta.label}{who ? ` · ${who}` : ''} · {formatWhen(item.createdAt)} ({relativeTime(item.createdAt)})
+                                            {meta.label}{item.historical ? ' · storico' : ''}{who ? ` · ${who}` : ''} · {formatWhen(item.createdAt)} ({relativeTime(item.createdAt)})
                                         </p>
                                     </div>
                                 </div>
