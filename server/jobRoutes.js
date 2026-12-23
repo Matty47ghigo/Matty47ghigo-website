@@ -14,6 +14,7 @@ const express = require('express');
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const { JobPosition, JobApplication, JobApplicationCv, JobApplicationAttachment } = require('./db');
+const { logActivity } = require('./activityLog');
 const { verifyToken, isAdmin, requirePermission } = require('./authMiddleware');
 const {
     sendJobApplicationNotificationEmail,
@@ -307,6 +308,7 @@ router.post('/jobs/applications', jsonApplication, async (req, res) => {
             console.error('Job confirmation email error:', emailError.message);
         }
         await application.save().catch(() => {});
+        logActivity({ category: 'candidature', type: 'application_received', description: `Nuova candidatura di ${name} per ${position.title}`, actorName: name, actorEmail: email, meta: { position: position.title } });
 
         return res.status(201).json({
             message: 'Candidatura inviata. Ti abbiamo mandato un\'email di conferma.',
@@ -495,6 +497,7 @@ router.patch('/admin/jobs/applications/:id', verifyToken, requirePermission('job
                 }
             }
         }
+        if (req.body?.status !== undefined) logActivity({ category: 'candidature', type: 'application_status', description: `Candidatura di ${application.name} (${application.positionTitle}): stato ${application.status}`, actor: req.user, meta: { status: application.status } });
         return res.json({ message: `Candidatura aggiornata.${extra}`, application: serializeApplication(application) });
     } catch (error) {
         console.error('Admin job application patch error:', error);
@@ -565,6 +568,7 @@ router.post('/admin/jobs/applications/:id/reply', verifyToken, requirePermission
         else if (application.status === 'new') application.status = 'reviewing';
         application.updatedAt = new Date();
         await application.save();
+        logActivity({ category: 'candidature', type: 'application_reply', description: `Risposta inviata alla candidatura di ${application.name} (${application.positionTitle})${bookingUrl ? ' con link colloquio' : ''}`, actor: req.user, meta: { status: application.status } });
         return res.json({ message: bookingUrl ? 'Email con link colloquio inviata al candidato ✅' : 'Email inviata al candidato ✅', application: serializeApplication(application) });
     } catch (error) {
         console.error('Job candidate reply error:', error);

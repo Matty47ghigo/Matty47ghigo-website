@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { Order, User, Product, DiscountRedemption, Newsletter } = require('./db');
+const { logActivity } = require('./activityLog');
 const jwt = require('jsonwebtoken');
 const Stripe = require('stripe');
 const { verifyToken, requirePermission } = require('./authMiddleware');
@@ -1138,6 +1139,7 @@ router.post('/orders', async (req, res) => {
             expiresAt: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000) // 5 days to pay
         });
         await attachReservationOrder(authUserId, prepared.code, order);
+        logActivity({ category: 'shop', type: 'order_created', description: `Nuovo ordine ${orderNumber} creato`, targetUserId: authUserId, actorName: billingInfo?.fullName || billingInfo?.firstName || '', actorEmail: order.receiptEmail || '', meta: { orderNumber, total: effectiveTotal } });
         if (authUserId) {
             await User.findByIdAndUpdate(authUserId, {
                 lastOrderId: order._id,
@@ -1267,6 +1269,7 @@ router.patch('/orders/:id/status', verifyToken, requirePermission('orders.manage
             { status, ...(status === 'completed' ? { completedAt: new Date() } : {}) },
             { new: true }
         );
+        if (order) logActivity({ category: 'shop', type: 'order_status', description: `Ordine ${order.orderNumber || ''}: stato ${status}`, actor: req.user, targetUserId: order.userId, meta: { orderNumber: order.orderNumber || '', status } });
         if (order && status === 'completed') await finalizeOrder(order);
         if (order && status === 'cancelled') await releaseDiscountForOrder(order);
 

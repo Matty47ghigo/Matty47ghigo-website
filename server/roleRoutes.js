@@ -4,6 +4,7 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const { User, StaffRole, PERMISSIONS, isAdminEmail } = require('./db');
+const { logActivity } = require('./activityLog');
 const { verifyToken, isAdmin, getAccess, sanitizeUser } = require('./authMiddleware');
 
 const router = express.Router();
@@ -85,6 +86,7 @@ router.post('/admin/roles', verifyToken, isAdmin, async (req, res) => {
             permissions: cleanPermissions(req.body?.permissions),
             createdBy: req.userId,
         });
+        logActivity({ category: 'assistenza', type: 'role_created', description: `Ruolo personale creato: ${role.name}`, actor: req.user });
         res.status(201).json(await roleWithCount(role.toObject()));
     } catch (error) {
         console.error('Role create error:', error);
@@ -108,6 +110,7 @@ router.put('/admin/roles/:id', verifyToken, isAdmin, async (req, res) => {
         if (req.body?.permissions !== undefined) role.permissions = cleanPermissions(req.body.permissions);
         role.updatedAt = new Date();
         await role.save();
+        logActivity({ category: 'assistenza', type: 'role_updated', description: `Ruolo personale modificato: ${role.name}`, actor: req.user });
         res.json(await roleWithCount(role.toObject()));
     } catch (error) {
         console.error('Role update error:', error);
@@ -123,6 +126,7 @@ router.delete('/admin/roles/:id', verifyToken, isAdmin, async (req, res) => {
         // Chi aveva il ruolo torna cliente normale, account intatto.
         const unassigned = await User.updateMany({ staffRoleId: role._id }, { $set: { staffRoleId: null } });
         await StaffRole.deleteOne({ _id: role._id });
+        logActivity({ category: 'assistenza', type: 'role_deleted', description: `Ruolo personale eliminato: ${role.name}`, actor: req.user });
         res.json({ message: 'Ruolo eliminato', unassigned: unassigned.modifiedCount || 0 });
     } catch (error) {
         console.error('Role delete error:', error);
@@ -149,6 +153,7 @@ router.put('/admin/users/:id/staff-role', verifyToken, isAdmin, async (req, res)
         target.staffRoleId = role ? role._id : null;
         target.isAdmin = false;
         await target.save();
+        logActivity({ category: 'assistenza', type: 'staff_role_assigned', description: role ? `Ruolo ${role.name} assegnato a ${target.name || ''} ${target.surname || ''}`.trim() : `Ruolo personale rimosso a ${target.name || ''} ${target.surname || ''}`.trim(), actor: req.user, targetUserId: target._id });
         res.json({
             _id: target._id,
             email: target.email,

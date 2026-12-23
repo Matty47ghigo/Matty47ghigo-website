@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const cookieParser = require('cookie-parser');
 const jwt = require('jsonwebtoken');
 const { OAuth2Client } = require('google-auth-library');
-const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, TelegramLoginToken, TwoFactorChallenge, RememberedDevice, LoginAttempt, PhoneVerification, EmailVerification, SocialCompletion, PhoneUnlinkBackup, MigrationMarker, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles, cleanPicture, refreshEffectivePicture, applySocialPicture } = require('./db');
+const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, TelegramLoginToken, TwoFactorChallenge, RememberedDevice, LoginAttempt, PhoneVerification, EmailVerification, SocialCompletion, PhoneUnlinkBackup, MigrationMarker, ActivityLog, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles, cleanPicture, refreshEffectivePicture, applySocialPicture } = require('./db');
 const { isSmsVerificationConfigured, sendPhoneVerificationCode, checkPhoneVerificationCode } = require('./topsmsVerify');
 const { sendVerificationEmail, sendTicketClosedEmail, sendAdminNotification, send2FACodeEmail, sendEmailVerificationCodeEmail } = require('./email');
 const { TWO_FACTOR_METHODS, isRealEmail, effectiveTwoFactorMethods, emailIsVerified, twoFactorAvailability, maskEmail, maskPhone, contactCompletion } = require('./authVerification');
@@ -25,6 +25,7 @@ const {
     rememberedDeviceExpiresAt, rememberedSessionTtlMs,
 } = require('./rememberedDevice');
 const { generateToken, sanitizeUser, verifyToken, isAdmin, requirePermission, getAccess, setTokenCookie } = require('./authMiddleware');
+const { logActivity, ACTIVITY_CATEGORIES, CATEGORY_PERMISSIONS } = require('./activityLog');
 
 // Configure authenticator for better compatibility
 // window: 1 allows for 1 step tolerance (previous and current time step)
@@ -714,6 +715,7 @@ app.post('/api/auth/register', async (req, res) => {
         emailRecord.consumedAt = new Date();
         phoneRecord.consumedAt = new Date();
         await Promise.all([emailRecord.save(), phoneRecord.save()]);
+        logActivity({ category: 'account', type: 'register', description: `Nuovo account registrato: ${newUser.name || ''} ${newUser.surname || ''}`.trim(), actor: newUser });
         res.json({ message: "Registrazione completata! Email e numero verificati: ora puoi accedere." });
     } catch (error) {
         if (error.code === 11000 && error.keyPattern?.phone) {
@@ -787,7 +789,7 @@ app.post('/api/auth/login', async (req, res) => {
         }
         await clearLoginFailures(req, identifier);
 
-        const result = await handleTwoFactorCheck(user, req);
+        const result = await handleTwoFactorCheck(user, req, byPhone ? 'telefono' : 'email');
         if (result.completionRequired) return res.json(result);
         if (result.requires2FA) {
             return res.json({
@@ -864,6 +866,7 @@ app.post('/api/auth/2fa/login-verify', async (req, res) => {
             // questo browser non resta ricordato.
             await revokeRememberedDeviceFromReq(req, res);
         }
+        logActivity({ category: 'accessi', type: 'login_2fa', description: rememberDevice ? 'Accesso riuscito con codice 2FA, dispositivo ricordato per 30 giorni' : 'Accesso riuscito con codice 2FA', actor: user, meta: { rememberDevice } });
         const jwtToken = generateToken(user._id, user.email, sessionTtlMs);
         setTokenCookie(res, jwtToken, sessionTtlMs);
         res.json({
@@ -880,6 +883,13 @@ app.post('/api/auth/2fa/login-verify', async (req, res) => {
 // Logout endpoint: revoca anche il dispositivo ricordato di
 // questo browser, cosi' al prossimo login serve di nuovo la 2FA.
 app.post('/api/auth/logout', async (req, res) => {
+    try {
+        const decoded = req.cookies?.token ? jwt.verify(req.cookies.token, process.env.JWT_SECRET) : null;
+        if (decoded?.userId) {
+            const u = await User.findById(decoded.userId).select('name surname email').lean().catch(() => null);
+            if (u) logActivity({ category: 'accessi', type: 'logout', description: 'Uscita (logout) effettuata', actor: u });
+        }
+    } catch { /* token scaduto: logout resta valido */ }
     await revokeRememberedDeviceFromReq(req, res);
     res.clearCookie('token', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/' });
     res.json({ message: 'Logout effettuato con successo' });
@@ -888,7 +898,7 @@ app.post('/api/auth/logout', async (req, res) => {
 // Helper: dopo il primo fattore, se la 2FA e' attiva crea la
 // challenge monouso e NON crea nessuna sessione. La sessione
 // nasce solo in /api/auth/2fa/login-verify col codice giusto.
-const handleTwoFactorCheck = async (user, req = null) => {
+const handleTwoFactorCheck = async (user, req = null, method = 'email') => {
     if (user?.completionRequired) return user;
     if (user.isTwoFactorEnabled) {
         const device = req ? await findRememberedDevice(req, user._id) : null;
@@ -898,6 +908,7 @@ const handleTwoFactorCheck = async (user, req = null) => {
             await device.save().catch(() => {});
             user.lastLogin = new Date();
             await user.save();
+            logActivity({ category: 'accessi', type: 'login_remembered', description: `Accesso riuscito con ${method} (dispositivo ricordato, niente codice)`, actor: user, meta: { method } });
             return {
                 requires2FA: false,
                 user: sanitizeUser(user),
@@ -911,6 +922,7 @@ const handleTwoFactorCheck = async (user, req = null) => {
     }
     user.lastLogin = new Date();
     await user.save();
+    logActivity({ category: 'accessi', type: 'login', description: `Accesso riuscito con ${method}`, actor: user, meta: { method } });
     return { requires2FA: false, user: sanitizeUser(user), sessionTtlMs: DEFAULT_SESSION_TTL_MS };
 };
 
@@ -1081,6 +1093,8 @@ app.post('/api/auth/social/complete', async (req, res) => {
         await record.save();
         if (emailRecord) { emailRecord.consumedAt = new Date(); await emailRecord.save(); }
         if (phoneRecord) { phoneRecord.consumedAt = new Date(); await phoneRecord.save(); }
+        logActivity({ category: 'account', type: 'register_social', description: `Nuovo account creato con ${record.provider}: ${created.name || ''} ${created.surname || ''}`.trim(), actor: created, meta: { method: record.provider } });
+        logActivity({ category: 'accessi', type: 'login', description: `Accesso riuscito con ${record.provider}`, actor: created, meta: { method: record.provider } });
         setTokenCookie(res, generateToken(created._id, created.email));
         return res.json({ message: 'Account creato: email e numero verificati ✓', user: sanitizeUser(created) });
     } catch (error) {
@@ -1421,7 +1435,7 @@ app.post('/api/auth/google', async (req, res) => {
             externalId: payload.sub
         });
         if (req.body?.link) return res.json({ message: 'Account Google collegato', linked: true, user: sanitizeUser(user) });
-        const result = await handleTwoFactorCheck(user, req);
+        const result = await handleTwoFactorCheck(user, req, 'Google');
         if (result.completionRequired) return res.json(result);
         if (result.requires2FA) {
             return res.json({ message: "2FA_REQUIRED", userId: result.userId, tempId: result.tempId });
@@ -1473,7 +1487,7 @@ app.post('/api/auth/github', async (req, res) => {
         const nameParts = (userRes.data.name || userRes.data.login).split(' ');
         const user = await resolveSocialUser(req, { name: nameParts[0], surname: nameParts.slice(1).join(' '), email: normalizeEmail(email), emailVerified: true, phone: userRes.data.phone || null, picture: userRes.data.avatar_url, provider: 'github', externalId: userRes.data.id.toString() });
         if (req.body?.link) return res.json({ message: 'Account GitHub collegato', linked: true, user: sanitizeUser(user) });
-        const result = await handleTwoFactorCheck(user, req);
+        const result = await handleTwoFactorCheck(user, req, 'GitHub');
         if (result.completionRequired) return res.json(result);
         if (result.requires2FA) return res.json({ message: "2FA_REQUIRED", userId: result.userId, tempId: result.tempId });
         setTokenCookie(res, generateToken(result.user._id, result.user.email, result.sessionTtlMs || DEFAULT_SESSION_TTL_MS), result.sessionTtlMs || DEFAULT_SESSION_TTL_MS);
@@ -1531,7 +1545,7 @@ app.post('/api/auth/discord', async (req, res) => {
         });
         if (req.body?.link) return res.json({ message: 'Account Discord collegato', linked: true, user: sanitizeUser(user) });
 
-        const result = await handleTwoFactorCheck(user, req);
+        const result = await handleTwoFactorCheck(user, req, 'Discord');
         if (result.completionRequired) return res.json(result);
         if (result.requires2FA) {
             return res.json({
@@ -1619,7 +1633,7 @@ app.post('/api/auth/telegram', async (req, res) => {
         });
         if (req.body?.link) return res.json({ message: 'Account Telegram collegato', linked: true, user: sanitizeUser(user) });
 
-        const result = await handleTwoFactorCheck(user, req);
+        const result = await handleTwoFactorCheck(user, req, 'Telegram');
         if (result.completionRequired) return res.json(result);
         if (result.requires2FA) {
             return res.json({
@@ -1921,7 +1935,7 @@ app.post('/api/auth/telegram/bot/poll', async (req, res) => {
         if (req.body?.link) {
             return res.json({ status: 'confirmed', message: 'Account Telegram collegato', linked: true, user: sanitizeUser(user) });
         }
-        const result = await handleTwoFactorCheck(user, req);
+        const result = await handleTwoFactorCheck(user, req, 'Telegram');
         if (result.completionRequired) return res.json({ status: 'confirmed', ...result });
         if (result.requires2FA) {
             return res.json({ status: 'confirmed', message: '2FA_REQUIRED', userId: result.userId, tempId: result.tempId });
@@ -2077,6 +2091,7 @@ app.post('/api/tickets', verifyToken, async (req, res) => {
                 });
                 existing.status = 'open';
                 await existing.save();
+                logActivity({ category: 'ticket', type: wasClosed ? 'ticket_reopened' : 'ticket_message', description: wasClosed ? `Ticket riaperto: ${existing.subject || 'assistenza'}` : `Nuovo messaggio nel ticket: ${existing.subject || 'assistenza'}`, actor: user, targetUserId: userId, meta: { ticketId: String(existing._id) } });
                 await existing.populate('messages.senderId', 'name picture');
                 return res.json(existing);
             }
@@ -2104,6 +2119,7 @@ app.post('/api/tickets', verifyToken, async (req, res) => {
             messages
         });
 
+        logActivity({ category: 'ticket', type: 'ticket_opened', description: `Nuovo ticket aperto: ${subject}`, actor: user, targetUserId: userId, meta: { ticketId: String(ticket._id), orderNumber: ticket.orderNumber || '' } });
         await ticket.populate('messages.senderId', 'name picture');
         await sendAdminNotification(user.name, subject, problem, ticket._id);
         res.json(ticket);
@@ -2144,6 +2160,7 @@ app.post('/api/tickets/reopen', verifyToken, async (req, res) => {
         });
         ticket.status = 'open';
         await ticket.save();
+        logActivity({ category: 'ticket', type: wasClosed ? 'ticket_reopened' : 'ticket_message', description: wasClosed ? `Ticket riaperto: ${ticket.subject || 'assistenza'}` : `Ticket assistenza aggiornato: ${ticket.subject || 'assistenza'}`, actor: user, targetUserId: req.userId, meta: { ticketId: String(ticket._id), orderNumber: ticket.orderNumber || '' } });
         await ticket.populate('messages.senderId', 'name picture');
         res.json(ticket);
     } catch (error) {
@@ -2393,6 +2410,8 @@ app.post('/api/tickets/:id/message', verifyToken, async (req, res) => {
         }
 
         await ticket.save();
+        const sender = await User.findById(userId).select('name surname email').lean().catch(() => null);
+        logActivity({ category: role === 'admin' ? 'assistenza' : 'ticket', type: role === 'admin' ? 'ticket_reply_staff' : 'ticket_message', description: role === 'admin' ? `Assistenza ha risposto al ticket: ${ticket.subject || 'assistenza'}` : `Nuovo messaggio nel ticket: ${ticket.subject || 'assistenza'}`, actor: sender, targetUserId: ticket.userId, meta: { ticketId: String(ticket._id) } });
         await ticket.populate('messages.senderId', 'name picture'); // Populate for return
 
         res.json(ticket);
@@ -2414,6 +2433,11 @@ app.patch('/api/tickets/:id', async (req, res) => {
         if (feedbackComment !== undefined) ticket.feedbackComment = feedbackComment;
 
         await ticket.save();
+        if (status) {
+            const actor = req.userId ? await User.findById(req.userId).select('name surname email').lean().catch(() => null) : null;
+            const label = { closed: 'Ticket chiuso', open: 'Ticket riaperto', answered: 'Ticket segnato come risposto' }[status] || `Ticket aggiornato (${status})`;
+            logActivity({ category: req.isAdminUser ? 'assistenza' : 'ticket', type: `ticket_${status}`, description: `${label}: ${ticket.subject || 'assistenza'}`, actor, targetUserId: ticket.userId, meta: { ticketId: String(ticket._id), status } });
+        }
         await ticket.populate('messages.senderId', 'name picture'); // Populate for return
 
         if (status === 'closed') {
@@ -2662,6 +2686,8 @@ app.post('/api/auth/2fa/remembered-devices/revoke', verifyToken, async (req, res
     try {
         if (req.body.all === true) {
             await revokeAllRememberedDevices(req.userId, res);
+            const u = await User.findById(req.userId).select('name surname email').lean().catch(() => null);
+            logActivity({ category: 'account', type: 'devices_revoked', description: 'Tutti i dispositivi ricordati scollegati', actor: u });
             return res.json({ message: 'Tutti i dispositivi ricordati sono stati scollegati: al prossimo accesso servirà di nuovo il codice 2FA.' });
         }
         const id = String(req.body.id || '');
@@ -2672,6 +2698,8 @@ app.post('/api/auth/2fa/remembered-devices/revoke', verifyToken, async (req, res
         const isCurrent = currentToken && device.tokenHash === sha256Hex(currentToken);
         await RememberedDevice.deleteOne({ _id: device._id });
         if (isCurrent) clearRememberedDeviceCookie(res);
+        const u2 = await User.findById(req.userId).select('name surname email').lean().catch(() => null);
+        logActivity({ category: 'account', type: 'device_revoked', description: 'Dispositivo ricordato scollegato', actor: u2 });
         return res.json({ message: 'Dispositivo scollegato: al prossimo accesso da lì servirà di nuovo il codice 2FA.' });
     } catch (error) {
         return res.status(500).json({ message: 'Revoca dispositivo non riuscita.' });
@@ -3011,6 +3039,44 @@ app.post('/api/auth/2fa/send-sms-code', async (req, res) => {
     } catch (error) {
         console.error("Send 2FA SMS Error:", error.message);
         res.status(500).json({ message: "Errore durante l'invio del codice SMS" });
+    }
+});
+
+
+// Attività recente Dashboard: proprietario vede tutto, staff
+// solo categorie del suo ruolo (+ proprie), cliente solo proprie.
+app.get('/api/activity/recent', verifyToken, async (req, res) => {
+    try {
+        const access = await getAccess(req.userId);
+        if (!access) return res.status(404).json({ message: 'Utente non trovato' });
+        const category = ACTIVITY_CATEGORIES.includes(req.query.category) ? req.query.category : null;
+        const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 30));
+        let filter;
+        if (access.isOwner) {
+            filter = category ? { category } : {};
+        } else {
+            const allowed = Object.entries(CATEGORY_PERMISSIONS)
+                .filter(([, perm]) => access.has(perm)).map(([cat]) => cat);
+            const own = { $or: [{ actorId: req.userId }, { targetUserId: req.userId }] };
+            if (category) {
+                filter = allowed.includes(category) ? { category } : { category, ...own };
+            } else {
+                filter = { $or: [{ category: { $in: allowed } }, own] };
+            }
+        }
+        const items = await ActivityLog.find(filter).sort({ createdAt: -1 }).limit(limit).lean();
+        return res.json({
+            items: items.map((i) => ({
+                id: String(i._id), category: i.category, type: i.type,
+                description: i.description, actorName: i.actorName || '',
+                actorEmail: access.isOwner ? (i.actorEmail || '') : '',
+                meta: i.meta || {}, createdAt: i.createdAt,
+            })),
+            scope: access.isOwner ? 'all' : 'limited',
+        });
+    } catch (error) {
+        console.error('Activity recent error:', error.message);
+        return res.status(500).json({ message: 'Errore caricamento attività recente' });
     }
 });
 

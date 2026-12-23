@@ -9,6 +9,7 @@ const { QuoteRequest } = require('./db');
 const { verifyToken, isAdmin, requirePermission } = require('./authMiddleware');
 const { sendQuoteNotificationEmail, sendQuoteReplyEmail } = require('./email');
 const { syncQuoteEmails } = require('./quoteEmailSync');
+const { logActivity } = require('./activityLog');
 
 const router = express.Router();
 const PROJECT_TYPES = ['sito-web', 'ecommerce', 'bot-automazioni', 'consulenza', 'social', 'altro'];
@@ -107,6 +108,7 @@ router.post('/quotes', async (req, res) => {
             lastMessageAt: new Date(),
         });
 
+        logActivity({ category: 'preventivi', type: 'quote_received', description: `Nuovo preventivo ricevuto da ${name} (${projectType})`, actorName: name, actorEmail: email, meta: { projectType } });
         // Notifica immediata a Mattia su mattiaghigo60@gmail.com
         // (mittente business; import risposte dalla casella business invariato).
         // Se l'email fallisce la richiesta resta comunque salvata e
@@ -232,6 +234,7 @@ router.post('/admin/quotes/:id/reply', verifyToken, requirePermission('quotes.re
         quote.lastMessageAt = new Date();
         quote.updatedAt = new Date();
         await quote.save();
+        logActivity({ category: 'preventivi', type: 'quote_reply', description: `Risposta inviata al preventivo di ${quote.name}`, actor: req.user, meta: { projectType: quote.projectType } });
         return res.json({ message: 'Risposta inviata al cliente via email.', quote: serializeQuote(quote) });
     } catch (error) {
         console.error('Quote reply error:', error);

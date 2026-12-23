@@ -721,6 +721,26 @@ const TelegramLoginTokenSchema = new mongoose.Schema({
 // Pulizia automatica dei token vecchi (un'ora dopo la scadenza).
 TelegramLoginTokenSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 3600 });
 
+
+// Registro attività Dashboard («Attività recente»): eventi
+// leggibili (accessi, ticket, account, assistenza, shop,
+// preventivi, candidature, sistema). Mai password/codici/token
+// o contenuti interi. Retention 90 giorni (TTL su createdAt).
+const ActivityLogSchema = new mongoose.Schema({
+    category: { type: String, required: true, index: true },
+    type: { type: String, required: true },
+    description: { type: String, required: true },
+    actorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
+    actorName: { type: String, default: '' },
+    actorEmail: { type: String, default: '' },
+    targetUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
+    meta: { type: mongoose.Schema.Types.Mixed, default: {} },
+    createdAt: { type: Date, default: Date.now, expires: 90 * 24 * 3600 },
+});
+ActivityLogSchema.index({ createdAt: -1 });
+ActivityLogSchema.index({ category: 1, createdAt: -1 });
+ActivityLogSchema.index({ actorId: 1, createdAt: -1 });
+
 // --- Models ---
 
 const User = mongoose.model('User', UserSchema);
@@ -751,6 +771,7 @@ const EmailVerification = mongoose.model('EmailVerification', EmailVerificationS
 const SocialCompletion = mongoose.model('SocialCompletion', SocialCompletionSchema);
 const PhoneUnlinkBackup = mongoose.model('PhoneUnlinkBackup', PhoneUnlinkBackupSchema);
 const MigrationMarker = mongoose.model('MigrationMarker', MigrationMarkerSchema);
+const ActivityLog = mongoose.model('ActivityLog', ActivityLogSchema);
 
 // --- Helpers ---
 
@@ -1004,6 +1025,7 @@ module.exports = {
     SocialCompletion,
     PhoneUnlinkBackup,
     MigrationMarker,
+    ActivityLog,
     PERMISSIONS,
     getAdminStatus,
     incrementVisitors,

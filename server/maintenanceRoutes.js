@@ -24,6 +24,7 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { AdminConfig, MaintenanceAttempt, ensureMongoConnection } = require('./db');
+const { logActivity } = require('./activityLog');
 const { verifyToken, isAdmin, requirePermission, getAccess } = require('./authMiddleware');
 
 const router = express.Router();
@@ -213,6 +214,7 @@ router.put('/admin/maintenance', verifyToken, requirePermission('maintenance.man
         await config.save();
         configCache = config;
         configCacheAt = Date.now();
+        if (typeof req.body?.enabled === 'boolean') logActivity({ category: 'sistema', type: req.body.enabled ? 'maintenance_on' : 'maintenance_off', description: req.body.enabled ? 'Manutenzione sito attivata' : 'Manutenzione sito disattivata', actor: req.user });
         return res.json(publicState(config, hasBypass(req, config)));
     } catch (error) {
         console.error('Maintenance update error:', error.message);
