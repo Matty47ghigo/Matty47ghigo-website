@@ -288,6 +288,17 @@ const Profile = () => {
     }
   };
 
+  const revokeRememberedDevice = async (id) => {
+    setLoading(true);
+    try {
+      const res = await api.post("/api/auth/2fa/remembered-devices/revoke", id ? { id } : { all: true });
+      await refresh2FAStatus();
+      showSecurity(res.data.message, true);
+    } catch (err) {
+      showSecurity(err.response?.data?.message || "Revoca dispositivo non riuscita");
+    } finally { setLoading(false); }
+  };
+
   const toggleTwoFactorMethod = async (method) => {
     // Stato fresco: se il numero e' stato appena collegato/verificato
     // in questa pagina, SMS deve risultare subito disponibile.
@@ -969,6 +980,36 @@ const Profile = () => {
                     </div>
                   );
                 })}
+              </div>
+              <div className="flex-col gap-3" style={{ background: "rgba(255,255,255,0.02)", padding: "0.75rem", borderRadius: "0.75rem" }}>
+                <p style={{ fontSize: "0.8rem", fontWeight: 700 }}>Dispositivi ricordati (30 giorni)</p>
+                <p className="text-muted" style={{ fontSize: "0.72rem", lineHeight: 1.5 }}>
+                  Se al login spunti «Ricorda questo dispositivo per 30 giorni», quel browser resta loggato e non chiede il codice 2FA per 30 giorni. Logout, cambio password o modifica della 2FA li scollegano subito.
+                </p>
+                {(twoFactorStatus?.rememberedDevices || []).length === 0 ? (
+                  <p className="text-muted" style={{ fontSize: "0.72rem" }}>Nessun dispositivo ricordato.</p>
+                ) : (
+                  <>
+                    {(twoFactorStatus.rememberedDevices || []).map((device) => (
+                      <div key={device.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
+                        <span style={{ fontSize: "0.72rem", lineHeight: 1.5 }}>
+                          {device.current ? "Questo browser · " : ""}
+                          Scade il {new Date(device.expiresAt).toLocaleDateString("it-IT")}
+                          {device.lastUsedAt ? ` · ultimo uso ${new Date(device.lastUsedAt).toLocaleDateString("it-IT")}` : ""}
+                          {device.userAgent ? <span style={{ display: "block", color: "var(--text-dim)", wordBreak: "break-word" }}>{device.userAgent}</span> : null}
+                        </span>
+                        <button type="button" disabled={loading} onClick={() => revokeRememberedDevice(device.id)}
+                          style={{ fontSize: "0.7rem", background: "none", border: "none", color: "#f87171", textDecoration: "underline", cursor: "pointer" }}>
+                          Scollega
+                        </button>
+                      </div>
+                    ))}
+                    <button type="button" disabled={loading} onClick={() => revokeRememberedDevice(null)}
+                      className="btn-secondary" style={{ fontSize: "0.72rem", alignSelf: "flex-start" }}>
+                      Scollega tutti i dispositivi ricordati
+                    </button>
+                  </>
+                )}
               </div>
               {!is2FAEnabled ? (
                 <div className="flex-col gap-3">

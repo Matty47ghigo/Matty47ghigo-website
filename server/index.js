@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const cookieParser = require('cookie-parser');
 const jwt = require('jsonwebtoken');
 const { OAuth2Client } = require('google-auth-library');
-const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, TelegramLoginToken, TwoFactorChallenge, LoginAttempt, PhoneVerification, EmailVerification, SocialCompletion, PhoneUnlinkBackup, MigrationMarker, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles, cleanPicture, refreshEffectivePicture, applySocialPicture } = require('./db');
+const { User, Ticket, Order, Stats, AdminConfig, Product, Category, Newsletter, DiscountRedemption, Delivery, TelegramLoginToken, TwoFactorChallenge, RememberedDevice, LoginAttempt, PhoneVerification, EmailVerification, SocialCompletion, PhoneUnlinkBackup, MigrationMarker, getAdminStatus, incrementVisitors, isAdminEmail, fixAdminRoles, cleanPicture, refreshEffectivePicture, applySocialPicture } = require('./db');
 const { isSmsVerificationConfigured, sendPhoneVerificationCode, checkPhoneVerificationCode } = require('./topsmsVerify');
 const { sendVerificationEmail, sendTicketClosedEmail, sendAdminNotification, send2FACodeEmail, sendEmailVerificationCodeEmail } = require('./email');
 const { TWO_FACTOR_METHODS, isRealEmail, effectiveTwoFactorMethods, emailIsVerified, twoFactorAvailability, maskEmail, maskPhone, contactCompletion } = require('./authVerification');
@@ -19,6 +19,11 @@ const quoteRoutes = require('./quoteRoutes');
 const jobRoutes = require('./jobRoutes');
 const { router: maintenanceRoutes, maintenanceMiddleware } = require('./maintenanceRoutes');
 const { authenticator } = require('otplib');
+const {
+    REMEMBERED_DEVICE_COOKIE, REMEMBERED_DEVICE_TTL_MS, DEFAULT_SESSION_TTL_MS,
+    isRememberedDeviceToken, rememberedDeviceCookieOptions,
+    rememberedDeviceExpiresAt, rememberedSessionTtlMs,
+} = require('./rememberedDevice');
 const { generateToken, sanitizeUser, verifyToken, isAdmin, requirePermission, getAccess, setTokenCookie } = require('./authMiddleware');
 
 // Configure authenticator for better compatibility
@@ -221,6 +226,59 @@ const loadTwoFactorChallenge = async (tempId) => {
     if (!challenge || challenge.usedAt || challenge.expiresAt <= Date.now()) return null;
     if (challenge.attempts >= TWO_FACTOR_MAX_ATTEMPTS) return null;
     return challenge;
+};
+
+// --- Dispositivo ricordato 30 giorni ---
+// Creato solo dopo codice 2FA corretto + checkbox spuntata.
+// Cookie httpOnly/Secure(in produzione)/SameSite=Lax; nel DB
+// solo hash del token, legato all'utente, scadenza 30 giorni.
+// Al login successivo, dopo il primo fattore, un dispositivo
+// valido salta la challenge 2FA e la sessione dura fino alla
+// scadenza del dispositivo (max 30 giorni).
+const rememberedDeviceTokenFromReq = (req) => {
+    const token = String(req?.cookies?.[REMEMBERED_DEVICE_COOKIE] || '').trim();
+    return isRememberedDeviceToken(token) ? token : null;
+};
+const findRememberedDevice = async (req, userId = null) => {
+    const token = rememberedDeviceTokenFromReq(req);
+    if (!token) return null;
+    const device = await RememberedDevice.findOne({ tokenHash: sha256Hex(token) });
+    if (!device) return null;
+    if (device.expiresAt <= new Date()) {
+        await RememberedDevice.deleteOne({ _id: device._id }).catch(() => {});
+        return null;
+    }
+    if (userId && String(device.userId) !== String(userId)) return null;
+    return device;
+};
+const clearRememberedDeviceCookie = (res) => {
+    const { maxAge, ...options } = rememberedDeviceCookieOptions(0);
+    res.clearCookie(REMEMBERED_DEVICE_COOKIE, options);
+};
+const revokeRememberedDeviceFromReq = async (req, res = null) => {
+    const token = rememberedDeviceTokenFromReq(req);
+    if (token) await RememberedDevice.deleteOne({ tokenHash: sha256Hex(token) }).catch(() => {});
+    if (res) clearRememberedDeviceCookie(res);
+};
+const revokeAllRememberedDevices = async (userId, res = null) => {
+    await RememberedDevice.deleteMany({ userId }).catch(() => {});
+    if (res) clearRememberedDeviceCookie(res);
+};
+const createRememberedDevice = async (user, req, res) => {
+    // Rotazione: il vecchio token di questo browser non vale piu'.
+    await revokeRememberedDeviceFromReq(req);
+    const token = crypto.randomBytes(32).toString('base64url');
+    const expiresAt = rememberedDeviceExpiresAt();
+    await RememberedDevice.create({
+        tokenHash: sha256Hex(token),
+        userId: user._id,
+        userAgent: String(req.headers['user-agent'] || '').slice(0, 300),
+        ipHash: requestIpHash(req),
+        expiresAt,
+        lastUsedAt: new Date(),
+    });
+    res.cookie(REMEMBERED_DEVICE_COOKIE, token, rememberedDeviceCookieOptions());
+    return expiresAt;
 };
 
 // --- Verifica SMS numero (TopSMS) ---
@@ -739,8 +797,8 @@ app.post('/api/auth/login', async (req, res) => {
             });
         }
 
-        const token = generateToken(result.user._id, result.user.email);
-        setTokenCookie(res, token);
+        const token = generateToken(result.user._id, result.user.email, result.sessionTtlMs || DEFAULT_SESSION_TTL_MS);
+        setTokenCookie(res, token, result.sessionTtlMs || DEFAULT_SESSION_TTL_MS);
         res.json({ message: "Login effettuato", user: sanitizeUser(result.user) });
     } catch (error) {
         res.status(500).json({ message: "Errore interno" });
@@ -795,17 +853,35 @@ app.post('/api/auth/2fa/login-verify', async (req, res) => {
         user.lastLogin = new Date();
         await user.save();
 
-        const jwtToken = generateToken(user._id, user.email);
-        setTokenCookie(res, jwtToken);
-        res.json({ message: "Login effettuato", user: sanitizeUser(user) });
+        const rememberDevice = req.body.rememberDevice === true;
+        let sessionTtlMs = DEFAULT_SESSION_TTL_MS;
+        let rememberedDeviceExpires = null;
+        if (rememberDevice) {
+            rememberedDeviceExpires = await createRememberedDevice(user, req, res);
+            sessionTtlMs = REMEMBERED_DEVICE_TTL_MS;
+        } else {
+            // Checkbox non spuntata: comportamento attuale e
+            // questo browser non resta ricordato.
+            await revokeRememberedDeviceFromReq(req, res);
+        }
+        const jwtToken = generateToken(user._id, user.email, sessionTtlMs);
+        setTokenCookie(res, jwtToken, sessionTtlMs);
+        res.json({
+            message: "Login effettuato",
+            user: sanitizeUser(user),
+            rememberedDevice: rememberDevice,
+            rememberedDeviceExpiresAt: rememberedDeviceExpires,
+        });
     } catch (error) {
         res.status(500).json({ message: "Errore durante la verifica del login 2FA" });
     }
 });
 
-// Logout endpoint
-app.post('/api/auth/logout', (req, res) => {
-    res.clearCookie('token');
+// Logout endpoint: revoca anche il dispositivo ricordato di
+// questo browser, cosi' al prossimo login serve di nuovo la 2FA.
+app.post('/api/auth/logout', async (req, res) => {
+    await revokeRememberedDeviceFromReq(req, res);
+    res.clearCookie('token', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/' });
     res.json({ message: 'Logout effettuato con successo' });
 });
 
@@ -815,12 +891,27 @@ app.post('/api/auth/logout', (req, res) => {
 const handleTwoFactorCheck = async (user, req = null) => {
     if (user?.completionRequired) return user;
     if (user.isTwoFactorEnabled) {
+        const device = req ? await findRememberedDevice(req, user._id) : null;
+        const sessionTtlMs = device ? rememberedSessionTtlMs(device.expiresAt) : 0;
+        if (device && sessionTtlMs > 0) {
+            device.lastUsedAt = new Date();
+            await device.save().catch(() => {});
+            user.lastLogin = new Date();
+            await user.save();
+            return {
+                requires2FA: false,
+                user: sanitizeUser(user),
+                sessionTtlMs,
+                rememberedDevice: true,
+                rememberedDeviceExpiresAt: device.expiresAt,
+            };
+        }
         const tempId = await createTwoFactorChallenge(user, req);
         return { requires2FA: true, userId: user._id, tempId, ...twoFactorChallengeInfo(user) };
     }
     user.lastLogin = new Date();
     await user.save();
-    return { requires2FA: false, user: sanitizeUser(user) };
+    return { requires2FA: false, user: sanitizeUser(user), sessionTtlMs: DEFAULT_SESSION_TTL_MS };
 };
 
 // --- Account multi-metodo ---
@@ -1166,6 +1257,7 @@ app.post('/api/auth/set-password', verifyToken, async (req, res) => {
         const salt = await bcrypt.genSalt(10);
         user.passwordHash = await bcrypt.hash(password, salt);
         await user.save();
+        await revokeAllRememberedDevices(user._id, res);
 
         res.json({ message: "Password impostata correttamente. Ora puoi accedere anche via email." });
     } catch (error) {
@@ -1223,6 +1315,7 @@ app.post('/api/auth/reset-password', async (req, res) => {
         user.resetPasswordToken = undefined;
         user.resetPasswordExpires = undefined;
         await user.save();
+        await revokeAllRememberedDevices(user._id, res);
 
         res.json({ message: "Password aggiornata con successo! Ora puoi accedere." });
     } catch (error) {
@@ -1333,8 +1426,8 @@ app.post('/api/auth/google', async (req, res) => {
         if (result.requires2FA) {
             return res.json({ message: "2FA_REQUIRED", userId: result.userId, tempId: result.tempId });
         }
-        const jwtToken = generateToken(result.user._id, result.user.email);
-        setTokenCookie(res, jwtToken);
+        const jwtToken = generateToken(result.user._id, result.user.email, result.sessionTtlMs || DEFAULT_SESSION_TTL_MS);
+        setTokenCookie(res, jwtToken, result.sessionTtlMs || DEFAULT_SESSION_TTL_MS);
         res.json({ message: "Google login successful", user: result.user });
     } catch (error) {
         const googleError = error.response?.data?.error;
@@ -1383,7 +1476,7 @@ app.post('/api/auth/github', async (req, res) => {
         const result = await handleTwoFactorCheck(user, req);
         if (result.completionRequired) return res.json(result);
         if (result.requires2FA) return res.json({ message: "2FA_REQUIRED", userId: result.userId, tempId: result.tempId });
-        setTokenCookie(res, generateToken(result.user._id, result.user.email));
+        setTokenCookie(res, generateToken(result.user._id, result.user.email, result.sessionTtlMs || DEFAULT_SESSION_TTL_MS), result.sessionTtlMs || DEFAULT_SESSION_TTL_MS);
         res.json({ message: "Accesso GitHub effettuato", user: result.user });
     } catch (error) {
         console.error("GitHub Auth Error:", error.response?.data?.error || error.message);
@@ -1448,8 +1541,8 @@ app.post('/api/auth/discord', async (req, res) => {
             });
         }
 
-        const token = generateToken(result.user._id, result.user.email);
-        setTokenCookie(res, token);
+        const token = generateToken(result.user._id, result.user.email, result.sessionTtlMs || DEFAULT_SESSION_TTL_MS);
+        setTokenCookie(res, token, result.sessionTtlMs || DEFAULT_SESSION_TTL_MS);
         res.json({ message: "Discord login successful", user: result.user });
     } catch (error) {
         console.error("Discord Auth Error:", error.response?.data || error.message);
@@ -1536,8 +1629,8 @@ app.post('/api/auth/telegram', async (req, res) => {
             });
         }
 
-        const token = generateToken(result.user._id, result.user.email);
-        setTokenCookie(res, token);
+        const token = generateToken(result.user._id, result.user.email, result.sessionTtlMs || DEFAULT_SESSION_TTL_MS);
+        setTokenCookie(res, token, result.sessionTtlMs || DEFAULT_SESSION_TTL_MS);
         res.json({ message: "Telegram login successful", user: result.user });
     } catch (error) {
         console.error("Telegram Auth Error:", error.message);
@@ -1833,7 +1926,7 @@ app.post('/api/auth/telegram/bot/poll', async (req, res) => {
         if (result.requires2FA) {
             return res.json({ status: 'confirmed', message: '2FA_REQUIRED', userId: result.userId, tempId: result.tempId });
         }
-        setTokenCookie(res, generateToken(result.user._id, result.user.email));
+        setTokenCookie(res, generateToken(result.user._id, result.user.email, result.sessionTtlMs || DEFAULT_SESSION_TTL_MS), result.sessionTtlMs || DEFAULT_SESSION_TTL_MS);
         return res.json({ status: 'confirmed', message: 'Telegram login successful', user: result.user });
     } catch (error) {
         console.error('Telegram bot login poll error:', error.message);
@@ -2542,9 +2635,46 @@ app.get('/api/auth/2fa/status', verifyToken, async (req, res) => {
             phoneMasked: maskPhone(user.phone),
             phoneVerified: !!(user.phone && user.phoneVerifiedAt),
             smsConfigured: isSmsVerificationConfigured(),
+            rememberedDevices: await (async () => {
+                const currentToken = rememberedDeviceTokenFromReq(req);
+                const currentHash = currentToken ? sha256Hex(currentToken) : null;
+                const devices = await RememberedDevice.find({ userId: user._id, expiresAt: { $gt: new Date() } })
+                    .sort({ lastUsedAt: -1 }).lean();
+                return devices.map((d) => ({
+                    id: String(d._id),
+                    userAgent: d.userAgent || '',
+                    createdAt: d.createdAt,
+                    lastUsedAt: d.lastUsedAt,
+                    expiresAt: d.expiresAt,
+                    current: !!currentHash && d.tokenHash === currentHash,
+                }));
+            })(),
         });
     } catch (error) {
         res.status(500).json({ message: "Errore lettura stato 2FA" });
+    }
+});
+
+// Revoca dispositivi ricordati da Profilo -> Sicurezza:
+// singolo (id) oppure tutti. Se revoco questo browser, il
+// cookie viene anche cancellato.
+app.post('/api/auth/2fa/remembered-devices/revoke', verifyToken, async (req, res) => {
+    try {
+        if (req.body.all === true) {
+            await revokeAllRememberedDevices(req.userId, res);
+            return res.json({ message: 'Tutti i dispositivi ricordati sono stati scollegati: al prossimo accesso servirà di nuovo il codice 2FA.' });
+        }
+        const id = String(req.body.id || '');
+        if (!/^[a-f0-9]{24}$/i.test(id)) return res.status(400).json({ message: 'Dispositivo non valido.' });
+        const device = await RememberedDevice.findOne({ _id: id, userId: req.userId });
+        if (!device) return res.status(404).json({ message: 'Dispositivo non trovato.' });
+        const currentToken = rememberedDeviceTokenFromReq(req);
+        const isCurrent = currentToken && device.tokenHash === sha256Hex(currentToken);
+        await RememberedDevice.deleteOne({ _id: device._id });
+        if (isCurrent) clearRememberedDeviceCookie(res);
+        return res.json({ message: 'Dispositivo scollegato: al prossimo accesso da lì servirà di nuovo il codice 2FA.' });
+    } catch (error) {
+        return res.status(500).json({ message: 'Revoca dispositivo non riuscita.' });
     }
 });
 
@@ -2612,9 +2742,10 @@ app.post('/api/auth/2fa/methods', verifyToken, async (req, res) => {
             user.twoFactorMethods = requested;
             user.isTwoFactorEnabled = true;
             await user.save();
+            await revokeAllRememberedDevices(user._id, res);
             if (challenge) { challenge.usedAt = new Date(); await challenge.save(); }
             return res.json({
-                message: 'Metodi 2FA aggiornati: al login scegli tra quelli attivi.',
+                message: 'Metodi 2FA aggiornati: al login scegli tra quelli attivi. Dispositivi ricordati scollegati.',
                 methods: effectiveTwoFactorMethods(user),
             });
         }
@@ -2637,6 +2768,7 @@ app.post('/api/auth/2fa/methods', verifyToken, async (req, res) => {
         user.isTwoFactorEnabled = true;
         user.twoFactorBackupCodes = backupCodes.map(hashBackupCode);
         await user.save();
+        await revokeAllRememberedDevices(user._id, res);
         return res.json({ message: 'Verifica in due passaggi attivata!', methods: requested, backupCodes });
     } catch (error) {
         console.error('2FA methods error:', error.message);
@@ -2739,6 +2871,7 @@ app.post('/api/auth/2fa/verify', verifyToken, async (req, res) => {
         user.twoFactorMethods = [...new Set([...current, 'totp'])];
         if (backupCodes) user.twoFactorBackupCodes = backupCodes.map(hashBackupCode);
         await user.save();
+        await revokeAllRememberedDevices(user._id, res);
         res.json({
             message: "App autenticazione aggiunta!",
             methods: user.twoFactorMethods,
@@ -2772,8 +2905,9 @@ app.post('/api/auth/2fa/backup-codes', verifyToken, async (req, res) => {
         const backupCodes = generateBackupCodes();
         user.twoFactorBackupCodes = backupCodes.map(hashBackupCode);
         await user.save();
+        await revokeAllRememberedDevices(user._id, res);
         if (challenge) { challenge.usedAt = new Date(); await challenge.save(); }
-        res.json({ message: "Nuovi codici backup generati: salvali, i vecchi non funzionano piu'.", backupCodes });
+        res.json({ message: "Nuovi codici backup generati: salvali, i vecchi non funzionano piu'. Dispositivi ricordati scollegati.", backupCodes });
     } catch (error) {
         res.status(500).json({ message: "Errore rigenerazione codici backup" });
     }
@@ -2804,8 +2938,9 @@ app.post('/api/auth/2fa/disable', verifyToken, async (req, res) => {
         user.twoFactorPendingExpires = undefined;
         user.twoFactorBackupCodes = [];
         await user.save();
+        await revokeAllRememberedDevices(user._id, res);
         if (challenge) { challenge.usedAt = new Date(); await challenge.save(); }
-        res.json({ message: "Autenticazione a due fattori disabilitata" });
+        res.json({ message: "Autenticazione a due fattori disabilitata. Dispositivi ricordati scollegati." });
     } catch (error) {
         res.status(500).json({ message: "Errore durante la disabilitazione" });
     }

@@ -99,20 +99,22 @@ const requirePermission = (...perms) => async (req, res, next) => {
     }
 };
 
-const generateToken = (userId, email) => {
+const DEFAULT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const generateToken = (userId, email, ttlMs = DEFAULT_SESSION_TTL_MS) => {
     return jwt.sign(
         { userId, email },
         process.env.JWT_SECRET,
-        { expiresIn: '7d' }
+        { expiresIn: Math.max(60, Math.floor(ttlMs / 1000)) }
     );
 };
 
-const setTokenCookie = (res, token) => {
+const setTokenCookie = (res, token, ttlMs = DEFAULT_SESSION_TTL_MS) => {
     res.cookie('token', token, {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
         sameSite: 'strict',
-        maxAge: 7 * 24 * 60 * 60 * 1000
+        path: '/',
+        maxAge: ttlMs
     });
 };
 

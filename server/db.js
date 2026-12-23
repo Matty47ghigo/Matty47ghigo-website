@@ -680,6 +680,23 @@ const TwoFactorChallengeSchema = new mongoose.Schema({
 });
 TwoFactorChallengeSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 3600 });
 
+// Dispositivo ricordato dopo login 2FA riuscito (checkbox
+// "Ricorda questo dispositivo per 30 giorni"). Nel DB sta solo
+// l'hash SHA-256 del token cookie, legato all'utente, con
+// scadenza 30 giorni. Revoca: logout, cambio password,
+// modifica/disattivazione 2FA o revoca manuale da Sicurezza.
+const RememberedDeviceSchema = new mongoose.Schema({
+    tokenHash: { type: String, required: true, unique: true, index: true },
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    userAgent: { type: String, default: '' },
+    ipHash: { type: String, default: '', index: true },
+    expiresAt: { type: Date, required: true },
+    lastUsedAt: { type: Date, default: Date.now },
+    createdAt: { type: Date, default: Date.now }
+});
+RememberedDeviceSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+RememberedDeviceSchema.index({ userId: 1, expiresAt: 1 });
+
 // Login Telegram tramite bot: token monouso generato dal sito,
 // confermato quando l'utente preme Avvia sul bot (/start login_<token>).
 // Nel DB sta solo l'hash SHA-256 del token, mai il token in chiaro.
@@ -726,6 +743,7 @@ const JobApplicationAttachment = mongoose.model('JobApplicationAttachment', JobA
 const StaffRole = mongoose.model('StaffRole', StaffRoleSchema);
 const TelegramLoginToken = mongoose.model('TelegramLoginToken', TelegramLoginTokenSchema);
 const TwoFactorChallenge = mongoose.model('TwoFactorChallenge', TwoFactorChallengeSchema);
+const RememberedDevice = mongoose.model('RememberedDevice', RememberedDeviceSchema);
 const MaintenanceAttempt = mongoose.model('MaintenanceAttempt', MaintenanceAttemptSchema);
 const LoginAttempt = mongoose.model('LoginAttempt', LoginAttemptSchema);
 const PhoneVerification = mongoose.model('PhoneVerification', PhoneVerificationSchema);
@@ -978,6 +996,7 @@ module.exports = {
     StaffRole,
     TelegramLoginToken,
     TwoFactorChallenge,
+    RememberedDevice,
     MaintenanceAttempt,
     LoginAttempt,
     PhoneVerification,

@@ -28,6 +28,7 @@ const Login = () => {
   );
   const [tempId, setTempId] = useState(localStorage.getItem("tempId") || "");
   const [verificationCode, setVerificationCode] = useState("");
+  const [rememberDevice, setRememberDevice] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
   // Check for 2FA data on mount
@@ -94,6 +95,7 @@ const Login = () => {
         userId: tempUserId || localStorage.getItem("tempUserId"),
         tempId: tempId || localStorage.getItem("tempId"),
         token: verificationCode,
+        rememberDevice,
       });
       localStorage.removeItem("tempUserId");
       localStorage.removeItem("tempId");
@@ -341,6 +343,31 @@ const Login = () => {
                   }}
                 />
               </div>
+
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: "0.6rem",
+                  fontSize: "0.8rem",
+                  lineHeight: 1.45,
+                  color: "var(--text-muted)",
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={rememberDevice}
+                  onChange={(e) => setRememberDevice(e.target.checked)}
+                  style={{ marginTop: "0.15rem", width: "1rem", height: "1rem", flexShrink: 0 }}
+                />
+                <span>
+                  Ricorda questo dispositivo per 30 giorni
+                  <span style={{ display: "block", fontSize: "0.7rem", color: "var(--text-dim)" }}>
+                    Resti loggato e non ti chiedo il codice 2FA su questo browser per 30 giorni. Non spuntarla su computer condivisi.
+                  </span>
+                </span>
+              </label>
 
               <button disabled={loading} className="btn-primary">
                 {loading ? "Verifica..." : "Verifica & Accedi"}
