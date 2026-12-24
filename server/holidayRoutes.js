@@ -10,7 +10,7 @@ const { AdminConfig, User, ensureMongoConnection } = require('./db');
 const { verifyToken, requirePermission } = require('./authMiddleware');
 const { logActivity } = require('./activityLog');
 const {
-    HOLIDAYS, EFFECTS, INTENSITIES, COLOR_THEMES,
+    HOLIDAYS, EFFECTS, INTENSITIES, SOUNDS, COLOR_THEMES,
     mergeHolidaySettings, validateHolidaySettings, publicHoliday,
     activateDiscount, deactivateCode,
 } = require('./holidays');
@@ -30,6 +30,7 @@ const adminPayload = (settings) => ({
     holidays: HOLIDAYS,
     effects: EFFECTS,
     intensities: INTENSITIES,
+    sounds: SOUNDS,
     themes: COLOR_THEMES,
 });
 

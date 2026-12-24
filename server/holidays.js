@@ -8,6 +8,7 @@
 
 const EFFECTS = ['neve', 'cuori', 'coriandoli', 'fuochi', 'uova', 'zucche', 'stelle', 'foglie', 'sole', 'fiori', 'nessuno'];
 const INTENSITIES = ['leggera', 'normale', 'forte'];
+const SOUNDS = ['campanelle', 'pop', 'sparkle', 'fuochi', 'cuore', 'monete', 'nessuno'];
 const COLOR_THEMES = {
     natale: { bg: '#14532d', fg: '#ffffff' },
     rosso: { bg: '#991b1b', fg: '#ffffff' },
@@ -36,6 +37,12 @@ const HOLIDAYS = [
     { id: 'cyber-monday', name: 'Cyber Monday', emoji: '💻', effect: 'stelle', theme: 'viola', banner: '💻 Cyber Monday su Matty47ghigo Studios' },
 ];
 const HOLIDAY_IDS = HOLIDAYS.map((h) => h.id);
+const DEFAULT_SOUNDS = {
+    natale: 'campanelle', capodanno: 'fuochi', 'saldi-gennaio': 'monete',
+    'san-valentino': 'cuore', 'festa-papa': 'pop', pasqua: 'sparkle',
+    'festa-mamma': 'sparkle', 'saldi-estivi': 'pop', 'back-to-school': 'pop',
+    halloween: 'pop', 'black-friday': 'monete', 'cyber-monday': 'sparkle',
+};
 
 const normalizeCode = (code) => String(code || '').trim().toUpperCase();
 const hex = (v, fallback) => (/^#[0-9a-fA-F]{6}$/.test(String(v || '')) ? String(v).toLowerCase() : fallback);
@@ -53,6 +60,9 @@ function defaultItem(h) {
         code: '',
         percent: null,
         excludesConsultations: false,
+        soundEnabled: true,
+        sound: DEFAULT_SOUNDS[h.id] || 'pop',
+        volume: 40,
     };
 }
 
@@ -75,6 +85,9 @@ function mergeHolidaySettings(saved) {
             code: normalizeCode(s.code),
             percent: Number.isFinite(Number(s.percent)) && Number(s.percent) > 0 ? Number(s.percent) : null,
             excludesConsultations: s.excludesConsultations === true,
+            soundEnabled: s.soundEnabled !== false,
+            sound: SOUNDS.includes(s.sound) ? s.sound : d.sound,
+            volume: Number.isFinite(Number(s.volume)) ? Math.min(100, Math.max(0, Math.round(Number(s.volume)))) : d.volume,
         };
     }
     return {
@@ -123,6 +136,7 @@ function publicHoliday(settings) {
             effect: item.effect, intensity: item.intensity,
             showEffect: item.showEffect, showBanner: item.showBanner,
             banner, bg: item.bg, fg: item.fg, discount,
+            soundEnabled: item.soundEnabled, sound: item.sound, volume: item.volume,
         },
     };
 }
@@ -200,7 +214,7 @@ async function activateDiscount(stripe, holiday, item) {
 }
 
 module.exports = {
-    EFFECTS, INTENSITIES, COLOR_THEMES, HOLIDAYS, HOLIDAY_IDS,
+    EFFECTS, INTENSITIES, SOUNDS, COLOR_THEMES, HOLIDAYS, HOLIDAY_IDS,
     mergeHolidaySettings, validateHolidaySettings, publicHoliday,
     activateDiscount, deactivateCode, normalizeCode,
 };

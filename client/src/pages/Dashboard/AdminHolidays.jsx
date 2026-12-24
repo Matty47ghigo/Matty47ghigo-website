@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { PartyPopper } from "lucide-react";
 import api from "../../utils/api";
-import { HolidayBanner, HolidayParticles } from "../../components/HolidayEffects";
+import { HolidayBanner, HolidayParticles, playHolidaySound } from "../../components/HolidayEffects";
 
 // Dashboard -> Festività commerciali: per ogni ricorrenza che fa
 // comprare, Mattia sceglie effetto, intensità, striscia, colori e
@@ -13,6 +13,10 @@ const EFFECT_LABELS = {
   fuochi: "🎆 Fuochi d'artificio", uova: "🥚 Uova e pulcini",
   zucche: "🎃 Zucche", stelle: "⭐ Stelle", foglie: "🍂 Foglie",
   sole: "☀️ Sole", fiori: "🌸 Fiori", nessuno: "Nessun effetto",
+};
+const SOUND_LABELS = {
+  campanelle: "🔔 Campanelle", pop: "🫧 Pop", sparkle: "✨ Sparkle",
+  fuochi: "🎆 Fuochi", cuore: "❤️ Cuore", monete: "🪙 Monete", nessuno: "Nessun suono",
 };
 const THEME_LABELS = {
   natale: "Verde Natale", rosso: "Rosso", nero: "Nero e oro",
@@ -212,6 +216,36 @@ export default function AdminHolidays() {
                 </label>
               </div>
 
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, marginTop: 12 }}>
+                <div>
+                  <span style={labelStyle}>Suono sui pulsanti principali</span>
+                  <select style={inputStyle} value={item.sound} disabled={!canManage}
+                    onChange={(e) => updateItem(h.id, { sound: e.target.value })}>
+                    {(data.sounds || Object.keys(SOUND_LABELS)).map((snd) => <option key={snd} value={snd}>{SOUND_LABELS[snd] || snd}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <span style={labelStyle}>Volume suono: {item.volume}%</span>
+                  <input style={{ width: "100%" }} type="range" min="0" max="100" step="5"
+                    value={item.volume} disabled={!canManage}
+                    onChange={(e) => updateItem(h.id, { volume: Number(e.target.value) })} />
+                </div>
+                <div style={{ display: "flex", gap: 14, alignItems: "center", alignSelf: "end", paddingBottom: 6 }}>
+                  <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <input type="checkbox" checked={item.soundEnabled} disabled={!canManage}
+                      onChange={(e) => updateItem(h.id, { soundEnabled: e.target.checked })} />
+                    Suono acceso
+                  </label>
+                  <button type="button" onClick={() => playHolidaySound(item.sound, item.volume)}>
+                    ▶ Anteprima suono
+                  </button>
+                </div>
+              </div>
+              <p style={{ opacity: 0.7, fontSize: "0.85rem" }}>
+                Il suono parte solo al click su pulsanti principali e azioni positive
+                (acquista, carrello, preventivo, prenota…), mai da solo.
+              </p>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, marginTop: 12 }}>
                 <div>
                   <span style={labelStyle}>Codice sconto (stesso ogni anno)</span>

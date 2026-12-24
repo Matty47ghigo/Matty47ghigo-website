@@ -20,6 +20,54 @@ const EFFECT_CHARS = {
 };
 const COUNTS = { leggera: 18, normale: 36, forte: 64 };
 
+
+// Suoni festività generati con WebAudio, nessun file esterno.
+// Solo dopo interazione utente (click), mai autoplay.
+let audioCtx = null;
+const SOUND_PATTERNS = {
+  campanelle: [[1568, 0, 0.18], [2093, 0.09, 0.22], [2637, 0.18, 0.28]],
+  pop: [[520, 0, 0.09], [780, 0.05, 0.1]],
+  sparkle: [[1319, 0, 0.12], [1760, 0.07, 0.14], [2349, 0.14, 0.18]],
+  fuochi: [[180, 0, 0.25], [880, 0.08, 0.2], [1320, 0.16, 0.22]],
+  cuore: [[392, 0, 0.16], [523, 0.12, 0.2]],
+  monete: [[988, 0, 0.1], [1319, 0.08, 0.16]],
+  nessuno: [],
+};
+export function playHolidaySound(type, volume = 40) {
+  const notes = SOUND_PATTERNS[type] || [];
+  if (!notes.length || !volume) return;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const master = audioCtx.createGain();
+    master.gain.value = Math.min(1, Math.max(0, volume / 100)) * 0.22;
+    master.connect(audioCtx.destination);
+    const now = audioCtx.currentTime;
+    for (const [freq, offset, dur] of notes) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type === "fuochi" && freq < 300 ? "triangle" : "sine";
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, now + offset);
+      gain.gain.exponentialRampToValueAtTime(1, now + offset + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + dur);
+      osc.connect(gain).connect(master);
+      osc.start(now + offset);
+      osc.stop(now + offset + dur + 0.02);
+    }
+  } catch (_) { /* audio non disponibile: silenzio */ }
+}
+
+const MAIN_ACTION = /acquista|carrello|preventivo|consulenza|prenota|invia|conferma|shop|scopri|inizia|contatta|checkout|paga|aggiungi|ordina|candidati/i;
+function isMainAction(el) {
+  if (!el) return false;
+  const cls = String(el.className || "");
+  if (/primary|cta/i.test(cls)) return true;
+  return MAIN_ACTION.test(el.textContent || "");
+}
+
 export function HolidayParticles({ effect, intensity, preview = false }) {
   const chars = EFFECT_CHARS[effect] || [];
   const particles = useMemo(() => {
@@ -101,6 +149,22 @@ export default function HolidayEffects() {
       .catch(() => { if (alive) setState({ effectsEnabled: false, active: null }); });
     return () => { alive = false; };
   }, [location.pathname]);
+
+  const activeForSound = state?.effectsEnabled ? state.active : null;
+  useEffect(() => {
+    if (!activeForSound?.soundEnabled || activeForSound.sound === "nessuno") return undefined;
+    let last = 0;
+    const onClick = (e) => {
+      const el = e.target.closest?.("button, a, [role='button']");
+      if (!el || el.disabled || !isMainAction(el)) return;
+      const now = Date.now();
+      if (now - last < 350) return;
+      last = now;
+      playHolidaySound(activeForSound.sound, activeForSound.volume);
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, [activeForSound?.soundEnabled, activeForSound?.sound, activeForSound?.volume]);
 
   if (!state?.effectsEnabled || !state.active) return null;
   if (location.pathname.startsWith("/dashboard")) return null;
