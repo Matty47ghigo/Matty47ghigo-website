@@ -14,6 +14,7 @@ import DashboardLayout from "./pages/Dashboard/Layout";
 import ProtectedRoute from "./components/ProtectedRoute";
 import CookieConsent from "./components/CookieConsent";
 import MaintenanceGate from "./components/MaintenanceGate";
+import HolidayEffects from "./components/HolidayEffects";
 import axios from "axios";
 import "./index.css";
 
@@ -75,6 +76,7 @@ function App() {
         {/* Cookie/analytics dentro il gate: in manutenzione si vede
             solo la pagina intera, niente banner o sito dietro. */}
         <MaintenanceGate>
+        <HolidayEffects />
         <CookieConsent />
         <Routes>
           <Route path="/" element={<Home />} />

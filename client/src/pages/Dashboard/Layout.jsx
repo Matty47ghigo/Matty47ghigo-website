@@ -28,6 +28,7 @@ import {
   ShieldCheck,
   FileText,
   Briefcase,
+  PartyPopper,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -52,6 +53,7 @@ import AdminRoles from "./AdminRoles";
 import AdminMaintenance from "./AdminMaintenance";
 import AdminQuotes from "./AdminQuotes";
 import AdminJobs from "./AdminJobs";
+import AdminHolidays from "./AdminHolidays";
 import api from "../../utils/api";
 
 const DashboardLayout = () => {
@@ -165,6 +167,7 @@ const DashboardLayout = () => {
     { name: "Ordini Shop", path: "/dashboard/admin-orders", icon: ShoppingCart, perm: "orders.view" },
     { name: "Prodotti", path: "/dashboard/admin-products", icon: Package, perm: "products.view" },
     { name: "Coupon", path: "/dashboard/coupons", icon: Tag, perm: "coupons.view" },
+    { name: "Festività", path: "/dashboard/holidays", icon: PartyPopper, perm: "coupons.view" },
     { name: "Analytics", path: "/dashboard/stats", icon: BarChart3, perm: "analytics.view" },
     { name: "Utenti", path: "/dashboard/users", icon: User, perm: "users.view" },
     { name: "Area Download Utenti", path: "/dashboard/admin-downloads", icon: Download, perm: "downloads.view" },
@@ -376,6 +379,7 @@ const DashboardLayout = () => {
             {can("orders.view") && <Route path="/admin-orders" element={<AdminOrders />} />}
             {can("products.view") && <Route path="/admin-products" element={<AdminProducts />} />}
             {can("coupons.view") && <Route path="/coupons" element={<AdminCoupons />} />}
+            {can("coupons.view") && <Route path="/holidays" element={<AdminHolidays />} />}
             {can("users.view") && <Route path="/users" element={<Users />} />}
             {can("downloads.view") && <Route path="/admin-downloads" element={<AdminDownloads />} />}
             {can("analytics.view") && <Route path="/stats" element={<AdminStats />} />}

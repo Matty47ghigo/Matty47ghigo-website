@@ -1441,3 +1441,56 @@ nav.liquid-glass {
     font-size: 1.45rem !important;
   }
 }
+
+/* Festività commerciali: striscia continua + particelle leggere.
+   Mai bloccanti: pointer-events none ovunque. */
+.holiday-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 36px;
+  z-index: 1200;
+  overflow: hidden;
+  pointer-events: none;
+  font-weight: 700;
+  font-size: 0.95rem;
+  line-height: 36px;
+  white-space: nowrap;
+}
+.holiday-banner-track {
+  display: inline-flex;
+  white-space: nowrap;
+  animation: holiday-marquee 28s linear infinite;
+  will-change: transform;
+}
+@keyframes holiday-marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.holiday-particles {
+  position: fixed;
+  inset: 0;
+  z-index: 1190;
+  overflow: hidden;
+  pointer-events: none;
+}
+.holiday-particle {
+  position: absolute;
+  top: -8%;
+  pointer-events: none;
+  opacity: 0.9;
+  animation-name: holiday-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+@keyframes holiday-fall {
+  0% { transform: translate3d(0, -5vh, 0) rotate(0deg); }
+  50% { transform: translate3d(var(--sway, 10px), 52vh, 0) rotate(120deg); }
+  100% { transform: translate3d(0, 108vh, 0) rotate(240deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .holiday-banner-track { animation: none; }
+  .holiday-particles { display: none; }
+}

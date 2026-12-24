@@ -350,7 +350,11 @@ const AdminConfigSchema = new mongoose.Schema({
         sessionId: { type: String, default: '' },
         updatedAt: Date,
         updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
-    }
+    },
+    // Festività commerciali (Dashboard -> Festività): effetto,
+    // intensità, striscia, colori e sconto per festività, riusati
+    // identici ogni anno. Forma gestita da server/holidays.js.
+    holidays: { type: mongoose.Schema.Types.Mixed, default: null }
 });
 
 // Tentativi codice manutenzione falliti (rate limit per IP hashata).
