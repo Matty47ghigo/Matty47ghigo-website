@@ -24,7 +24,7 @@ const COUNTS = { leggera: 18, normale: 36, forte: 64 };
 // Suoni festività: file brevi liberi da diritti CC0 (sintesi propria,
 // holidaySounds.LICENSE.md) + pattern WebAudio.
 // Solo dopo interazione utente (click), mai autoplay, lazy load.
-const SOUND_FILES = ["sleigh-bells", "carillon-natale", "campanelle-natale"];
+const SOUND_FILES = ["sleigh-bells", "carillon-natale", "campanelle-natale", "fuochi-champagne", "cassa-saldi", "cuore-arpa", "pop-caldo", "pulcino-primavera", "carillon-fiore", "onde-sole", "campanella-scuola", "zucca-pop", "cassa-black-friday", "blip-digitale"];
 const audioCache = {};
 let audioCtx = null;
 const SOUND_PATTERNS = {

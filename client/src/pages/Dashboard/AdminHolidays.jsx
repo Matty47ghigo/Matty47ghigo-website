@@ -15,7 +15,12 @@ const EFFECT_LABELS = {
   sole: "☀️ Sole", fiori: "🌸 Fiori", nessuno: "Nessun effetto",
 };
 const SOUND_LABELS = {
-  'sleigh-bells': "🛷 Sleigh bells (libero)", 'carillon-natale': "🎵 Carillon Natale (libero)", 'campanelle-natale': "🔔 Campanelle Natale (libero)", campanelle: "🔔 Campanelle (sintesi)", pop: "🫧 Pop", sparkle: "✨ Sparkle",
+  'sleigh-bells': "🛷 Sleigh bells (libero)", 'carillon-natale': "🎵 Carillon Natale (libero)", 'campanelle-natale': "🔔 Campanelle Natale (libero)",
+  'fuochi-champagne': "🥂 Fuochi e champagne (libero)", 'cassa-saldi': "🏷️ Cassa saldi (libero)", 'cuore-arpa': "❤️ Cuore e arpa (libero)",
+  'pop-caldo': "👔 Pop caldo (libero)", 'pulcino-primavera': "🐣 Pulcino primavera (libero)", 'carillon-fiore': "🌸 Carillon floreale (libero)",
+  'onde-sole': "☀️ Onde e sole (libero)", 'campanella-scuola': "🎒 Campanella scuola (libero)", 'zucca-pop': "🎃 Zucca pop (libero)",
+  'cassa-black-friday': "🛍️ Cassa Black Friday (libero)", 'blip-digitale': "💻 Blip digitale (libero)",
+  campanelle: "🔔 Campanelle (sintesi)", pop: "🫧 Pop", sparkle: "✨ Sparkle",
   fuochi: "🎆 Fuochi", cuore: "❤️ Cuore", monete: "🪙 Monete", nessuno: "Nessun suono",
 };
 const THEME_LABELS = {

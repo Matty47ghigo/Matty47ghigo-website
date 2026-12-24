@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-    HOLIDAYS, mergeHolidaySettings, validateHolidaySettings,
+    HOLIDAYS, SOUNDS, mergeHolidaySettings, validateHolidaySettings,
     publicHoliday, activateDiscount, deactivateCode,
 } = require('./holidays');
 
@@ -114,4 +114,19 @@ test('non tocca coupon esistenti non festività (es. SCONTO30)', async () => {
         /esiste già su Stripe/,
     );
     assert.equal(stripe._coupons.get('SCONTO30').amount_off, 3000);
+});
+
+test('suoni a tema CC0 default per ogni festività e migrazione vecchi default generici', () => {
+    const expected = {
+        natale: 'sleigh-bells', capodanno: 'fuochi-champagne', 'saldi-gennaio': 'cassa-saldi',
+        'san-valentino': 'cuore-arpa', 'festa-papa': 'pop-caldo', pasqua: 'pulcino-primavera',
+        'festa-mamma': 'carillon-fiore', 'saldi-estivi': 'onde-sole', 'back-to-school': 'campanella-scuola',
+        halloween: 'zucca-pop', 'black-friday': 'cassa-black-friday', 'cyber-monday': 'blip-digitale',
+    };
+    const s = mergeHolidaySettings({ items: { halloween: { sound: 'pop' }, pasqua: { sound: 'sparkle' }, capodanno: { sound: 'nessuno' } } });
+    for (const [id, sound] of Object.entries(expected)) {
+        assert.ok(SOUNDS.includes(sound), sound);
+        if (id !== 'capodanno') assert.equal(s.items[id].sound, sound, id);
+    }
+    assert.equal(s.items.capodanno.sound, 'nessuno');
 });
