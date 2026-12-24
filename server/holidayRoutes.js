@@ -12,7 +12,7 @@ const { logActivity } = require('./activityLog');
 const {
     HOLIDAYS, EFFECTS, INTENSITIES, SOUNDS, COLOR_THEMES,
     mergeHolidaySettings, validateHolidaySettings, publicHoliday,
-    activateDiscount, deactivateCode,
+    syncDiscount, discountSyncStatus, assertDiscountCodeAvailable, deactivateHolidayCode,
 } = require('./holidays');
 
 const router = express.Router();
@@ -25,14 +25,21 @@ async function getConfig() {
     return config;
 }
 
-const adminPayload = (settings) => ({
-    ...settings,
-    holidays: HOLIDAYS,
-    effects: EFFECTS,
-    intensities: INTENSITIES,
-    sounds: SOUNDS,
-    themes: COLOR_THEMES,
-});
+async function adminPayload(settings) {
+    const stripeSync = {};
+    for (const h of HOLIDAYS) {
+        stripeSync[h.id] = await discountSyncStatus(stripe, h, settings.items[h.id], settings.activeId === h.id);
+    }
+    return {
+        ...settings,
+        holidays: HOLIDAYS,
+        effects: EFFECTS,
+        intensities: INTENSITIES,
+        sounds: SOUNDS,
+        themes: COLOR_THEMES,
+        stripeSync,
+    };
+}
 
 // Stato pubblico: festività attiva, effetto, striscia, sconto.
 router.get('/holidays/active', async (req, res) => {
@@ -49,7 +56,7 @@ router.get('/holidays/active', async (req, res) => {
 router.get('/admin/holidays', verifyToken, requirePermission('coupons.view'), async (req, res) => {
     try {
         const config = await getConfig();
-        res.json(adminPayload(mergeHolidaySettings(config.holidays)));
+        res.json(await adminPayload(mergeHolidaySettings(config.holidays)));
     } catch (error) {
         console.error('Holidays admin get error:', error.message);
         res.status(500).json({ error: 'Errore caricamento festività' });
@@ -70,34 +77,33 @@ router.put('/admin/holidays', verifyToken, requirePermission('coupons.manage'), 
 
         // Sincronizza Stripe PRIMA di salvare: se Stripe rifiuta, le
         // impostazioni restano quelle precedenti.
-        // 1) Disattiva i codici che non devono più valere: festività
-        //    non più attiva, codice cambiato/rimosso, sconto di una
-        //    festività inattiva modificato.
-        const codesToDeactivate = new Set();
+        // 1) Controllo preventivo di tutti i codici: nessun codice
+        //    esistente non festività (es. SCONTO30) viene toccato.
+        for (const h of HOLIDAYS) await assertDiscountCodeAvailable(stripe, h, next.items[h.id]);
+
+        // 2) Codici rimossi/cambiati: disattiva solo quelli che
+        //    appartengono davvero alla stessa festività.
         for (const h of HOLIDAYS) {
             const oldItem = before.items[h.id];
             const newItem = next.items[h.id];
-            const wasActive = before.activeId === h.id;
-            const isActive = next.activeId === h.id;
-            if (oldItem.code && (!isActive || oldItem.code !== newItem.code)) codesToDeactivate.add(oldItem.code);
-            if (!wasActive && !isActive && newItem.code
-                && (oldItem.code !== newItem.code || oldItem.percent !== newItem.percent)) {
-                codesToDeactivate.add(newItem.code);
+            if (oldItem.code && oldItem.code !== newItem.code) {
+                await deactivateHolidayCode(stripe, h, oldItem.code);
             }
         }
-        // Il codice della festività attiva non va mai disattivato qui:
-        // activateDiscount sotto lo riattiva/aggiorna identico.
-        const activeItem = next.activeId ? next.items[next.activeId] : null;
-        if (activeItem?.code) codesToDeactivate.delete(activeItem.code);
-        for (const code of codesToDeactivate) await deactivateCode(stripe, code);
 
-        // 2) Attiva lo sconto salvato della festività attiva (stesso
-        //    codice/percentuale ogni anno), se impostato.
-        let discount = null;
-        if (next.activeId && activeItem.code && activeItem.percent) {
-            const holiday = HOLIDAYS.find((h) => h.id === next.activeId);
-            discount = await activateDiscount(stripe, holiday, activeItem);
+        // 3) Ogni sconto impostato viene creato/aggiornato su Stripe
+        //    subito al salvataggio, anche per festività inattive:
+        //    coupon + promotion code identici, promo attivo solo
+        //    mentre la festività è attiva. Stesso codice/percentuale
+        //    ogni anno; cambio percentuale = stesso codice aggiornato.
+        const discounts = {};
+        for (const h of HOLIDAYS) {
+            const item = next.items[h.id];
+            if (item.code && item.percent) {
+                discounts[h.id] = await syncDiscount(stripe, h, item, { active: next.activeId === h.id });
+            }
         }
+        const discount = next.activeId ? (discounts[next.activeId] || null) : null;
 
         config.holidays = next;
         config.markModified('holidays');
@@ -112,7 +118,7 @@ router.put('/admin/holidays', verifyToken, requirePermission('coupons.manage'), 
             actor,
             meta: { activeHoliday: next.activeId || '', effectsEnabled: next.effectsEnabled },
         });
-        res.json({ success: true, message: 'Festività salvate.', discount, ...adminPayload(next) });
+        res.json({ success: true, message: 'Festività salvate e sconti sincronizzati con Stripe.', discount, discounts, ...(await adminPayload(next)) });
     } catch (error) {
         console.error('Holidays admin put error:', error.message);
         res.status(error.status || 500).json({ error: error.message || 'Errore salvataggio festività' });

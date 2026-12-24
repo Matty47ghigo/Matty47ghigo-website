@@ -743,6 +743,16 @@ const AdminCoupons = () => {
                                         )}
                                     </div>
                                 </div>
+                                {coupon.metadata?.holiday_id && (
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', margin: '0.5rem 0' }}>
+                                        <span style={{ fontSize: '0.75rem', fontWeight: 800, padding: '0.25rem 0.6rem', borderRadius: '50px', background: 'rgba(34,197,94,0.15)', color: '#22c55e', border: '1px solid #22c55e' }}>
+                                            🎉 Festività: {coupon.metadata.holiday_name || coupon.metadata.holiday_id} — sincronizzato con Stripe
+                                        </span>
+                                        <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                                            Gestiscilo da Dashboard → Festività: attivo solo mentre la festività è attiva, stesso codice ogni anno.
+                                        </span>
+                                    </div>
+                                )}
                                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', margin: '0.5rem 0' }}>
                                     <span style={{
                                         fontSize: '0.75rem', fontWeight: 700, padding: '0.25rem 0.6rem', borderRadius: '50px',
@@ -756,6 +766,7 @@ const AdminCoupons = () => {
                                         {coupon.validity?.validUntil ? `Valido fino al ${new Date(coupon.validity.validUntil + 'T12:00:00').toLocaleDateString('it')}` : 'Senza scadenza'}
                                     </span>
                                 </div>
+                                {!coupon.metadata?.holiday_id && (<>
                                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', marginBottom: '0.5rem' }}>
                                     <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Valido fino al</label>
                                     <input
@@ -785,6 +796,7 @@ const AdminCoupons = () => {
                                 <p style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginBottom: '0.5rem' }}>
                                     Stripe non modifica la scadenza esistente: salvando, il codice viene ricreato su Stripe con la nuova data (stesso codice e sconto, uso per-utente intatto). Data vuota = senza scadenza.
                                 </p>
+                                </>)}
                                 {coupon.perUserUsage?.users?.length > 0 && (
                                     <div style={{ marginTop: '0.75rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
                                         {coupon.perUserUsage.users.slice(0, 10).map((u, i) => (
@@ -793,7 +805,7 @@ const AdminCoupons = () => {
                                     </div>
                                 )}
                             </div>
-                            <button
+                            {!coupon.metadata?.holiday_id && (<button
                                 onClick={() => handleDeleteCoupon(coupon.id)}
                                 disabled={deletingId === coupon.id}
                                 aria-label="Elimina coupon"
@@ -820,7 +832,7 @@ const AdminCoupons = () => {
                                 ) : (
                                     <Trash2 size={18} />
                                 )}
-                            </button>
+                            </button>)}
                         </motion.div>
                     ))}
                 </div>

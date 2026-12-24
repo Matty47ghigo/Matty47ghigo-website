@@ -269,13 +269,33 @@ export default function AdminHolidays() {
                   Solo sito, non valido per le consulenze
                 </label>
               </div>
+              {(() => {
+                const sync = data.stripeSync?.[h.id];
+                if (!sync) return null;
+                const colors = {
+                  synced: ["rgba(34,197,94,0.15)", "#22c55e"],
+                  unsynced: ["rgba(245,158,11,0.15)", "#f59e0b"],
+                  error: ["rgba(239,68,68,0.15)", "#ef4444"],
+                  none: ["rgba(255,255,255,0.06)", "inherit"],
+                }[sync.state] || ["rgba(255,255,255,0.06)", "inherit"];
+                return (
+                  <div style={{ marginTop: 10, display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+                    <span style={{ fontSize: "0.78rem", fontWeight: 800, padding: "0.3rem 0.7rem", borderRadius: 999, background: colors[0], color: colors[1], border: `1px solid ${colors[1]}` }}>
+                      {sync.state === "synced" ? "✓ " : sync.state === "none" ? "" : "⚠ "}{sync.label}
+                    </span>
+                    <span style={{ fontSize: "0.85rem", opacity: 0.8 }}>{sync.message}</span>
+                  </div>
+                );
+              })()}
               <p style={{ opacity: 0.7, fontSize: "0.85rem" }}>
-                Senza codice e percentuale: solo effetti e striscia. Con lo sconto impostato,
-                il codice vale solo mentre {h.name} è attiva e torna identico ogni anno.
+                Senza codice e percentuale: solo effetti e striscia. Salvando codice e percentuale,
+                coupon e codice vengono creati o aggiornati subito su Stripe (anche se {h.name} non è attiva)
+                e compaiono anche in Dashboard → Coupon. Il codice è attivo su Stripe solo mentre
+                {` ${h.name} `}è attiva, torna identico ogni anno e cambiando percentuale resta lo stesso codice.
               </p>
               <button
                 type="button" disabled={!canManage || saving}
-                onClick={() => save(payload(), `${h.name}: scelte e sconto salvati, riusati identici ogni anno.`)}
+                onClick={() => save(payload(), `${h.name}: scelte salvate e sconto sincronizzato con Stripe, riusato identico ogni anno.`)}
               >
                 Salva scelte {h.name}
               </button>

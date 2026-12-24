@@ -158,10 +158,35 @@ const PER_USER_METADATA = {
     redemption_enforcement: 'site_discount_redemptions',
 };
 
+async function listPromos(stripe, code) {
+    return (await stripe.promotionCodes.list({ code, limit: 100 })).data || [];
+}
+
+async function retrieveCoupon(stripe, code) {
+    try { return await stripe.coupons.retrieve(code); } catch (_) { return null; }
+}
+
+function assertHolidayCoupon(coupon, holiday, code) {
+    if (coupon && coupon.metadata?.holiday_id && coupon.metadata.holiday_id !== holiday.id) {
+        throw Object.assign(new Error(`Il codice ${code} è già lo sconto di un'altra festività.`), { status: 400 });
+    }
+    if (coupon && !coupon.metadata?.holiday_id) {
+        throw Object.assign(new Error(`Il codice ${code} esiste già su Stripe e non è uno sconto festività: scegli un altro codice.`), { status: 400 });
+    }
+}
+
+// Controllo preventivo senza modifiche: evita sincronizzazioni parziali
+// e non tocca mai coupon esistenti non festività (es. SCONTO30).
+async function assertDiscountCodeAvailable(stripe, holiday, item) {
+    const code = normalizeCode(item.code);
+    if (!code || !item.percent) return;
+    assertHolidayCoupon(await retrieveCoupon(stripe, code), holiday, code);
+}
+
 async function deactivateCode(stripe, code) {
     if (!code) return 0;
     let promos = [];
-    try { promos = (await stripe.promotionCodes.list({ code, limit: 100 })).data || []; } catch (_) { return 0; }
+    try { promos = await listPromos(stripe, code); } catch (_) { return 0; }
     let n = 0;
     for (const promo of promos.filter((p) => p.active)) {
         await stripe.promotionCodes.update(promo.id, { active: false });
@@ -170,28 +195,34 @@ async function deactivateCode(stripe, code) {
     return n;
 }
 
-// Attiva lo sconto salvato della festività: stesso codice e stessa
-// percentuale ogni anno. Se la percentuale è cambiata, ricrea il
-// coupon con lo stesso id/codice. Non tocca codici di altre
-// festività o coupon esistenti non festività (es. SCONTO30).
-async function activateDiscount(stripe, holiday, item) {
+// Disattiva solo se il codice appartiene davvero a questa festività.
+async function deactivateHolidayCode(stripe, holiday, code) {
+    code = normalizeCode(code);
+    if (!code) return 0;
+    const coupon = await retrieveCoupon(stripe, code);
+    if (!coupon || coupon.metadata?.holiday_id !== holiday.id) return 0;
+    return deactivateCode(stripe, code);
+}
+
+// Sincronizza lo sconto salvato su Stripe appena Mattia salva in
+// Dashboard -> Festività, anche se la festività non è attiva:
+// coupon + promotion code esistono identici su Stripe, con promo
+// attivo solo mentre la festività è attiva. Stesso codice e stessa
+// percentuale ogni anno; cambio percentuale = coupon ricreato con
+// lo stesso id/codice. Non tocca codici di altre festività o coupon
+// esistenti non festività (es. SCONTO30).
+async function syncDiscount(stripe, holiday, item, { active = false } = {}) {
     const code = normalizeCode(item.code);
     const percent = item.percent;
-    if (!code || !percent) return { active: false };
+    if (!code || !percent) return { active: false, synced: true, state: 'none' };
     const metadata = {
         ...PER_USER_METADATA,
         holiday_id: holiday.id,
         holiday_name: holiday.name,
         excludes_consultations: item.excludesConsultations ? 'true' : 'false',
     };
-    let coupon = null;
-    try { coupon = await stripe.coupons.retrieve(code); } catch (_) { coupon = null; }
-    if (coupon && coupon.metadata?.holiday_id && coupon.metadata.holiday_id !== holiday.id) {
-        throw Object.assign(new Error(`Il codice ${code} è già lo sconto di un'altra festività.`), { status: 400 });
-    }
-    if (coupon && !coupon.metadata?.holiday_id) {
-        throw Object.assign(new Error(`Il codice ${code} esiste già su Stripe e non è uno sconto festività: scegli un altro codice.`), { status: 400 });
-    }
+    let coupon = await retrieveCoupon(stripe, code);
+    assertHolidayCoupon(coupon, holiday, code);
     const needsRecreate = coupon && (coupon.percent_off !== percent || coupon.valid === false);
     if (needsRecreate) {
         await deactivateCode(stripe, code);
@@ -209,22 +240,77 @@ async function activateDiscount(stripe, holiday, item) {
     } else if (JSON.stringify(coupon.metadata || {}) !== JSON.stringify({ ...(coupon.metadata || {}), ...metadata })) {
         coupon = await stripe.coupons.update(coupon.id, { metadata: { ...(coupon.metadata || {}), ...metadata } });
     }
-    const promos = (await stripe.promotionCodes.list({ code, limit: 100 })).data || [];
-    let promo = promos.find((p) => p.active && (p.coupon?.id || p.coupon) === coupon.id);
-    if (!promo) {
-        const inactive = promos.find((p) => !p.active && (p.coupon?.id || p.coupon) === coupon.id);
-        if (inactive) {
-            try { promo = await stripe.promotionCodes.update(inactive.id, { active: true, metadata }); } catch (_) { promo = null; }
+    let promos = await listPromos(stripe, code);
+    let promo = promos.find((p) => (p.coupon?.id || p.coupon) === coupon.id && p.active === active)
+        || promos.find((p) => (p.coupon?.id || p.coupon) === coupon.id);
+    if (promo && promo.active !== active) {
+        try {
+            promo = await stripe.promotionCodes.update(promo.id, { active, metadata });
+        } catch (_) {
+            promo = null;
         }
     }
     if (!promo) {
-        promo = await stripe.promotionCodes.create({ coupon: coupon.id, code, active: true, metadata });
+        // Stripe non riattiva sempre un promotion code disattivato:
+        // in quel caso se ne crea uno nuovo con lo stesso codice.
+        promo = await stripe.promotionCodes.create({ coupon: coupon.id, code, active, metadata });
     }
-    return { active: true, code, percent, couponId: coupon.id, promotionCodeId: promo.id };
+    // Nessun altro promotion code dello stesso codice deve restare
+    // attivo quando la festività è spenta (o duplicato quando è accesa).
+    promos = await listPromos(stripe, code);
+    for (const other of promos.filter((p) => p.id !== promo.id && p.active)) {
+        await stripe.promotionCodes.update(other.id, { active: false });
+    }
+    return {
+        active, synced: true, state: 'synced', code, percent,
+        couponId: coupon.id, promotionCodeId: promo.id,
+    };
+}
+
+async function activateDiscount(stripe, holiday, item) {
+    return syncDiscount(stripe, holiday, item, { active: true });
+}
+
+// Stato reale su Stripe per mostrarlo in Dashboard -> Festività.
+async function discountSyncStatus(stripe, holiday, item, isActive) {
+    const code = normalizeCode(item.code);
+    const percent = item.percent;
+    if (!code || !percent) {
+        return { state: 'none', label: 'Nessuno sconto impostato', message: 'Imposta codice e percentuale e salva: verranno creati su Stripe.' };
+    }
+    try {
+        const coupon = await retrieveCoupon(stripe, code);
+        if (!coupon) {
+            return { state: 'unsynced', label: 'Non sincronizzato su Stripe', message: `Il coupon ${code} non esiste ancora su Stripe: premi Salva scelte ${holiday.name}.`, code, percent };
+        }
+        if (coupon.metadata?.holiday_id !== holiday.id) {
+            return { state: 'error', label: 'Errore sincronizzazione Stripe', message: `Il codice ${code} esiste su Stripe ma non è lo sconto di ${holiday.name}: scegli un altro codice.`, code, percent };
+        }
+        const promos = await listPromos(stripe, code);
+        const promo = promos.find((p) => (p.coupon?.id || p.coupon) === coupon.id);
+        const stripeActive = promos.some((p) => p.active && (p.coupon?.id || p.coupon) === coupon.id);
+        const problems = [];
+        if (coupon.percent_off !== percent) problems.push(`percentuale su Stripe ${coupon.percent_off ?? '—'}% invece di ${percent}%`);
+        if (coupon.valid === false) problems.push('coupon non valido su Stripe');
+        if (!promo) problems.push('promotion code assente su Stripe');
+        if (stripeActive !== !!isActive) problems.push(isActive ? 'codice non attivo su Stripe' : 'codice ancora attivo su Stripe');
+        if ((coupon.metadata?.excludes_consultations === 'true') !== !!item.excludesConsultations) problems.push('ambito consulenze diverso su Stripe');
+        if (problems.length) {
+            return { state: 'unsynced', label: 'Non sincronizzato su Stripe', message: `${code}: ${problems.join('; ')}. Premi Salva scelte ${holiday.name} per sincronizzare.`, code, percent, couponId: coupon.id, promotionCodeId: promo?.id || null, stripePercent: coupon.percent_off ?? null, stripeActive };
+        }
+        return {
+            state: 'synced', label: 'Sincronizzato su Stripe',
+            message: isActive ? `${code} -${percent}% attivo su Stripe.` : `${code} -${percent}% presente su Stripe e disattivato finché ${holiday.name} non è attiva.`,
+            code, percent, couponId: coupon.id, promotionCodeId: promo.id, stripePercent: coupon.percent_off, stripeActive,
+        };
+    } catch (error) {
+        return { state: 'error', label: 'Errore sincronizzazione Stripe', message: error.message || 'Stripe non raggiungibile.', code, percent };
+    }
 }
 
 module.exports = {
     EFFECTS, INTENSITIES, SOUNDS, COLOR_THEMES, HOLIDAYS, HOLIDAY_IDS,
     mergeHolidaySettings, validateHolidaySettings, publicHoliday,
-    activateDiscount, deactivateCode, normalizeCode,
+    activateDiscount, syncDiscount, discountSyncStatus, assertDiscountCodeAvailable,
+    deactivateCode, deactivateHolidayCode, normalizeCode,
 };

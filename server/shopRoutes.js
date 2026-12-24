@@ -1600,6 +1600,19 @@ router.post('/admin/coupons/create', verifyToken, requirePermission('coupons.man
 });
 
 
+
+// I coupon festività si gestiscono solo da Dashboard -> Festività,
+// così codice/percentuale/attivazione restano sincronizzati con Stripe.
+async function holidayCouponGuard(code) {
+    try {
+        const coupon = await stripe.coupons.retrieve(code);
+        if (coupon.metadata?.holiday_id) {
+            return `Il codice ${code} è lo sconto festività ${coupon.metadata.holiday_name || coupon.metadata.holiday_id}: gestiscilo da Dashboard → Festività, così resta sincronizzato con Stripe.`;
+        }
+    } catch (_) {}
+    return null;
+}
+
 // Modifica validità: Stripe non permette di modificare expires_at di un
 // promotion code né redeem_by di un coupon. Ricreazione trasparente:
 // disattiva i promotion code attivi e ne crea uno nuovo stesso codice con
@@ -1609,6 +1622,8 @@ router.post('/admin/coupons/create', verifyToken, requirePermission('coupons.man
 router.post('/admin/coupons/:id/validity', verifyToken, requirePermission('coupons.manage'), async (req, res) => {
     try {
         const code = normalizeCode(req.params.id);
+        const guard = await holidayCouponGuard(code);
+        if (guard) return res.status(400).json({ error: guard });
         const { validUntil } = req.body || {};
         const expiresAt = validUntil ? validUntilToEpoch(validUntil) : null;
         let coupon = await stripe.coupons.retrieve(code);
@@ -1658,6 +1673,8 @@ router.post('/admin/coupons/:id/validity', verifyToken, requirePermission('coupo
 router.post('/admin/coupons/:id/deactivate', verifyToken, requirePermission('coupons.manage'), async (req, res) => {
     try {
         const code = normalizeCode(req.params.id);
+        const guard = await holidayCouponGuard(code);
+        if (guard) return res.status(400).json({ error: guard });
         const promos = (await stripe.promotionCodes.list({ code, limit: 100 })).data;
         let deactivated = 0;
         for (const promo of promos.filter((x) => x.active)) {
@@ -1679,6 +1696,8 @@ router.post('/admin/coupons/:id/deactivate', verifyToken, requirePermission('cou
 router.delete('/admin/coupons/:id', verifyToken, requirePermission('coupons.manage'), async (req, res) => {
     try {
         const couponId = req.params.id;
+        const guard = await holidayCouponGuard(normalizeCode(couponId));
+        if (guard) return res.status(400).json({ error: guard });
 
         // Delete from Stripe
         try {

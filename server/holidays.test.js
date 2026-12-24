@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
     HOLIDAYS, SOUNDS, mergeHolidaySettings, validateHolidaySettings,
-    publicHoliday, activateDiscount, deactivateCode,
+    publicHoliday, activateDiscount, syncDiscount, discountSyncStatus, deactivateCode,
 } = require('./holidays');
 
 test('default: Natale attivo, neve, striscia Buon Natale, nessuno sconto inventato', () => {
@@ -129,4 +129,36 @@ test('suoni a tema CC0 default per ogni festività e migrazione vecchi default g
         if (id !== 'capodanno') assert.equal(s.items[id].sound, sound, id);
     }
     assert.equal(s.items.capodanno.sound, 'nessuno');
+});
+
+test('salvataggio festività inattiva crea subito coupon+promo su Stripe, promo disattivato; stato sincronizzazione', async () => {
+    const stripe = fakeStripe();
+    const capodanno = HOLIDAYS.find((h) => h.id === 'capodanno');
+    const item = { code: 'CAPODANNO15', percent: 15, excludesConsultations: false };
+
+    // Prima del salvataggio: non sincronizzato.
+    let status = await discountSyncStatus(stripe, capodanno, item, false);
+    assert.equal(status.state, 'unsynced');
+    assert.match(status.label, /Non sincronizzato/);
+
+    // Salva da Dashboard -> Festività senza attivare Capodanno:
+    // coupon e promotion code esistono su Stripe, promo inattivo.
+    const saved = await syncDiscount(stripe, capodanno, item, { active: false });
+    assert.equal(saved.synced, true);
+    assert.equal(stripe._coupons.get('CAPODANNO15').percent_off, 15);
+    assert.equal(stripe._coupons.get('CAPODANNO15').metadata.holiday_id, 'capodanno');
+    assert.equal(stripe._promos.filter((p) => p.code === 'CAPODANNO15' && p.active).length, 0);
+    status = await discountSyncStatus(stripe, capodanno, item, false);
+    assert.equal(status.state, 'synced');
+    assert.match(status.label, /Sincronizzato su Stripe/);
+
+    // Attivazione: stesso codice diventa attivo; percentuale cambiata
+    // da inattiva: stesso codice aggiornato su Stripe, promo spento.
+    await syncDiscount(stripe, capodanno, item, { active: true });
+    assert.equal(stripe._promos.filter((p) => p.code === 'CAPODANNO15' && p.active).length, 1);
+    await syncDiscount(stripe, capodanno, { ...item, percent: 20 }, { active: false });
+    assert.equal(stripe._coupons.get('CAPODANNO15').percent_off, 20);
+    assert.equal(stripe._promos.filter((p) => p.code === 'CAPODANNO15' && p.active).length, 0);
+    status = await discountSyncStatus(stripe, capodanno, { ...item, percent: 20 }, false);
+    assert.equal(status.state, 'synced');
 });
