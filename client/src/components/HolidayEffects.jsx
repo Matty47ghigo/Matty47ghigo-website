@@ -21,8 +21,11 @@ const EFFECT_CHARS = {
 const COUNTS = { leggera: 18, normale: 36, forte: 64 };
 
 
-// Suoni festività generati con WebAudio, nessun file esterno.
-// Solo dopo interazione utente (click), mai autoplay.
+// Suoni festività: file brevi liberi da diritti CC0 (sintesi propria,
+// holidaySounds.LICENSE.md) + pattern WebAudio.
+// Solo dopo interazione utente (click), mai autoplay, lazy load.
+const SOUND_FILES = ["sleigh-bells", "carillon-natale", "campanelle-natale"];
+const audioCache = {};
 let audioCtx = null;
 const SOUND_PATTERNS = {
   campanelle: [[1568, 0, 0.18], [2093, 0.09, 0.22], [2637, 0.18, 0.28]],
@@ -34,6 +37,20 @@ const SOUND_PATTERNS = {
   nessuno: [],
 };
 export function playHolidaySound(type, volume = 40) {
+  if (!volume) return;
+  if (SOUND_FILES.includes(type)) {
+    // Lazy: il modulo con i suoni CC0 si carica solo al primo click.
+    import("./holidaySoundsData.js").then(({ HOLIDAY_SOUND_DATA }) => {
+      try {
+        if (!audioCache[type]) audioCache[type] = new Audio(HOLIDAY_SOUND_DATA[type]);
+        const el = audioCache[type];
+        el.volume = Math.min(1, Math.max(0, volume / 100));
+        el.currentTime = 0;
+        el.play()?.catch(() => {});
+      } catch (_) { /* audio non disponibile: silenzio */ }
+    }).catch(() => {});
+    return;
+  }
   const notes = SOUND_PATTERNS[type] || [];
   if (!notes.length || !volume) return;
   try {

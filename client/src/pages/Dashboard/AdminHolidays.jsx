@@ -15,7 +15,7 @@ const EFFECT_LABELS = {
   sole: "☀️ Sole", fiori: "🌸 Fiori", nessuno: "Nessun effetto",
 };
 const SOUND_LABELS = {
-  campanelle: "🔔 Campanelle", pop: "🫧 Pop", sparkle: "✨ Sparkle",
+  'sleigh-bells': "🛷 Sleigh bells (libero)", 'carillon-natale': "🎵 Carillon Natale (libero)", 'campanelle-natale': "🔔 Campanelle Natale (libero)", campanelle: "🔔 Campanelle (sintesi)", pop: "🫧 Pop", sparkle: "✨ Sparkle",
   fuochi: "🎆 Fuochi", cuore: "❤️ Cuore", monete: "🪙 Monete", nessuno: "Nessun suono",
 };
 const THEME_LABELS = {
@@ -243,7 +243,7 @@ export default function AdminHolidays() {
                 </div>
               </div>
               <p style={{ opacity: 0.7, fontSize: "0.85rem" }}>
-                Il suono parte solo al click su pulsanti principali e azioni positive
+                Suoni natalizi liberi da diritti (CC0). Il suono parte solo al click su pulsanti principali e azioni positive
                 (acquista, carrello, preventivo, prenota…), mai da solo.
               </p>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, marginTop: 12 }}>

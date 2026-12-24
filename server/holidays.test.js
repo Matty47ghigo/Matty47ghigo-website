@@ -13,7 +13,7 @@ test('default: Natale attivo, neve, striscia Buon Natale, nessuno sconto inventa
     assert.equal(pub.active.effect, 'neve');
     assert.match(pub.active.banner, /Buon Natale da Matty47ghigo Studios/);
     assert.equal(pub.active.discount, null);
-    assert.equal(pub.active.sound, 'campanelle');
+    assert.equal(pub.active.sound, 'sleigh-bells');
     assert.equal(pub.active.soundEnabled, true);
     assert.equal(pub.active.volume, 40);
     assert.equal(HOLIDAYS.length, 12);

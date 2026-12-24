@@ -8,7 +8,9 @@
 
 const EFFECTS = ['neve', 'cuori', 'coriandoli', 'fuochi', 'uova', 'zucche', 'stelle', 'foglie', 'sole', 'fiori', 'nessuno'];
 const INTENSITIES = ['leggera', 'normale', 'forte'];
-const SOUNDS = ['campanelle', 'pop', 'sparkle', 'fuochi', 'cuore', 'monete', 'nessuno'];
+const SOUNDS = ['sleigh-bells', 'carillon-natale', 'campanelle-natale', 'campanelle', 'pop', 'sparkle', 'fuochi', 'cuore', 'monete', 'nessuno'];
+// Suoni file liberi da diritti (CC0, sintesi propria):
+// client/src/components/holidaySoundsData.js + LICENSE
 const COLOR_THEMES = {
     natale: { bg: '#14532d', fg: '#ffffff' },
     rosso: { bg: '#991b1b', fg: '#ffffff' },
@@ -38,7 +40,7 @@ const HOLIDAYS = [
 ];
 const HOLIDAY_IDS = HOLIDAYS.map((h) => h.id);
 const DEFAULT_SOUNDS = {
-    natale: 'campanelle', capodanno: 'fuochi', 'saldi-gennaio': 'monete',
+    natale: 'sleigh-bells', capodanno: 'fuochi', 'saldi-gennaio': 'monete',
     'san-valentino': 'cuore', 'festa-papa': 'pop', pasqua: 'sparkle',
     'festa-mamma': 'sparkle', 'saldi-estivi': 'pop', 'back-to-school': 'pop',
     halloween: 'pop', 'black-friday': 'monete', 'cyber-monday': 'sparkle',
@@ -86,7 +88,8 @@ function mergeHolidaySettings(saved) {
             percent: Number.isFinite(Number(s.percent)) && Number(s.percent) > 0 ? Number(s.percent) : null,
             excludesConsultations: s.excludesConsultations === true,
             soundEnabled: s.soundEnabled !== false,
-            sound: SOUNDS.includes(s.sound) ? s.sound : d.sound,
+            sound: (h.id === 'natale' && s.sound === 'campanelle') ? 'sleigh-bells'
+                : SOUNDS.includes(s.sound) ? s.sound : d.sound,
             volume: Number.isFinite(Number(s.volume)) ? Math.min(100, Math.max(0, Math.round(Number(s.volume)))) : d.volume,
         };
     }
