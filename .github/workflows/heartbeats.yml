@@ -2,7 +2,7 @@ name: Heartbeats
 
 on:
   schedule:
-    - cron: '0 * * * *'
+    - cron: '4,14,24,34,44,54 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 90
     steps:
       - name: Ping heartbeat dal backend Studios ogni 4 minuti
         env:
@@ -23,8 +23,8 @@ jobs:
         run: |
           set +e
           failed=0
-          for i in $(seq 1 15); do
-            echo "Heartbeat $i/15"
+          for i in $(seq 1 20); do
+            echo "Heartbeat $i/20"
             body_file=$(mktemp)
             http_code=$(curl --silent --show-error --max-time 60 \
               -H "Authorization: Bearer $CRON_SECRET" \
@@ -37,9 +37,9 @@ jobs:
             rm -f "$body_file"
             if [ "$curl_status" -ne 0 ] || [ "$http_code" != "200" ]; then
               failed=1
-              echo "::warning::Heartbeat $i/15 non riuscito (HTTP $http_code), continuo il loop"
+              echo "::warning::Heartbeat $i/20 non riuscito (HTTP $http_code), continuo il loop"
             fi
-            if [ "$i" -lt 15 ]; then
+            if [ "$i" -lt 20 ]; then
               sleep 240
             fi
           done
