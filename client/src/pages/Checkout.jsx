@@ -324,6 +324,59 @@ const Checkout = () => {
     }
   };
 
+  const createPayPalOrder = async () => {
+    try {
+      const user = JSON.parse(localStorage.getItem("user"));
+      const orderData = {
+        userId: user._id || user.id,
+        items: cart.map((item) => ({
+          productId: item.id || item._id,
+          name: item.name,
+          price: item.onSale && item.salePrice ? item.salePrice : item.price,
+          quantity: item.quantity || 1,
+          image: item.image,
+          options: item.options || {},
+        })),
+        billingInfo: {
+          ...billingInfo,
+          fullName: `${billingInfo.firstName} ${billingInfo.lastName}`,
+        },
+        discount: getDiscount(),
+        couponCode: couponDetails?.code || null,
+      };
+      const res = await axios.post("/api/shop/paypal/create-order", orderData);
+      return res.data.id;
+    } catch (err) {
+      console.error("PayPal create error:", err);
+      setError(err.response?.data?.error || "Errore creazione ordine PayPal");
+      return null;
+    }
+  };
+
+  const approvePayPalOrder = async (data) => {
+    try {
+      setLoading(true);
+      const internalOrderId = (
+        await axios.get(`/api/shop/orders/by-payment/${data.orderID}`)
+      ).data.orderId;
+      const { orderId } = await axios.post("/api/shop/paypal/capture-order", {
+        paypalOrderId: data.orderID,
+        orderId: internalOrderId,
+      });
+      navigate(`/checkout/success?order_id=${orderId}&method=paypal`);
+    } catch (err) {
+      console.error("PayPal capture error:", err);
+      setError("Errore finalizzazione pagamento PayPal");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const payPalButtonError = (err) => {
+    console.error("PayPal Button error:", err);
+    setError("Errore servizio PayPal");
+  };
+
   if (cart.length === 0) {
     return (
       <div
@@ -1738,80 +1791,28 @@ const Checkout = () => {
                                 "client-id":
                                   "BAAaYtiO2jkaYrWjnmbyxaCnKQLn4yQzRzjVhFOe3NlWVqrz0e8j8nQP2O8iVIqlYrLQXaatL6ZzSCiVto",
                                 currency: "EUR",
-                                components: "buttons,messages",
+                                locale: "it_IT",
+                                components: "buttons,messages,funding-eligibility",
+                                "enable-funding": "paylater",
                               }}
                             >
                               <PayPalButtons
                                 style={{ layout: "horizontal", height: 48 }}
                                 disabled={loading}
-                                createOrder={async () => {
-                                  try {
-                                    const user = JSON.parse(
-                                      localStorage.getItem("user"),
-                                    );
-                                    const orderData = {
-                                      userId: user._id || user.id,
-                                      items: cart.map((item) => ({
-                                        productId: item.id || item._id,
-                                        name: item.name,
-                                        price:
-                                          item.onSale && item.salePrice
-                                            ? item.salePrice
-                                            : item.price,
-                                        quantity: item.quantity || 1,
-                                        image: item.image,
-                                        options: item.options || {},
-                                      })),
-                                      billingInfo: {
-                                        ...billingInfo,
-                                        fullName: `${billingInfo.firstName} ${billingInfo.lastName}`,
-                                      },
-                                      discount: getDiscount(),
-                                      couponCode: couponDetails?.code || null,
-                                    };
-
-                                    const res = await axios.post(
-                                      "/api/shop/paypal/create-order",
-                                      orderData,
-                                    );
-                                    return res.data.id;
-                                  } catch (err) {
-                                    console.error("PayPal create error:", err);
-                                    setError(err.response?.data?.error || "Errore creazione ordine PayPal");
-                                    return null;
-                                  }
-                                }}
-                                onApprove={async (data, actions) => {
-                                  try {
-                                    setLoading(true);
-                                    const { orderId } = await axios.post(
-                                      "/api/shop/paypal/capture-order",
-                                      {
-                                        paypalOrderId: data.orderID,
-                                        orderId: (
-                                          await axios.get(
-                                            `/api/shop/orders/by-payment/${data.orderID}`,
-                                          )
-                                        ).data.orderId, // Need to find our internal ID
-                                      },
-                                    );
-                                    navigate(
-                                      `/checkout/success?order_id=${orderId}&method=paypal`,
-                                    );
-                                  } catch (err) {
-                                    console.error("PayPal capture error:", err);
-                                    setError(
-                                      "Errore finalizzazione pagamento PayPal",
-                                    );
-                                  } finally {
-                                    setLoading(false);
-                                  }
-                                }}
-                                onError={(err) => {
-                                  console.error("PayPal Button error:", err);
-                                  setError("Errore servizio PayPal");
-                                }}
+                                createOrder={createPayPalOrder}
+                                onApprove={approvePayPalOrder}
+                                onError={payPalButtonError}
                               />
+                              {getTotal() >= 30 && getTotal() <= 2000 && (
+                                <PayPalButtons
+                                  fundingSource="paylater"
+                                  style={{ layout: "horizontal", height: 48 }}
+                                  disabled={loading}
+                                  createOrder={createPayPalOrder}
+                                  onApprove={approvePayPalOrder}
+                                  onError={payPalButtonError}
+                                />
+                              )}
                             </PayPalScriptProvider>
                           </div>
                         )}
