@@ -1,4 +1,5 @@
 const nodemailer = require('nodemailer');
+const { buildPayPalInvoicePdfAttachment } = require('./invoicePdfService');
 
 const emailPass = (process.env.EMAIL_PASSWORD || process.env.EMAIL_PASS || '').replace(/\s+/g, '');
 
@@ -75,7 +76,9 @@ const sendOrderConfirmation = async (order) => {
     // Fattura Stripe in PDF allegata direttamente a questa email.
     let invoiceAttachment = null;
     try {
-        invoiceAttachment = await downloadInvoicePdfAttachment(order);
+        invoiceAttachment = order.paymentMethod === 'paypal'
+            ? buildPayPalInvoicePdfAttachment(order)
+            : await downloadInvoicePdfAttachment(order);
     } catch (error) {
         console.error(`Invoice PDF attachment failed for order ${orderNumber}:`, error.message);
     }
@@ -121,8 +124,8 @@ const sendOrderConfirmation = async (order) => {
                         <h3 style="margin: 0 0 10px; font-size: 16px; color: #333;">Fattura</h3>
                         <p style="margin: 0; font-size: 14px; color: #555; line-height: 1.6;">${order.paymentMethod === 'paypal'
                             ? (order.paypalInvoiceUrl
-                                ? `La fattura PayPal del tuo acquisto è <strong>già pagata</strong> e puoi aprirla da qui: <a href="${order.paypalInvoiceUrl}" style="color: #16a34a; font-weight: bold; text-decoration: none;">Apri la fattura PayPal</a>. Non è richiesto nessun altro pagamento`
-                                : 'La fattura PayPal del tuo acquisto, già pagata, ti viene inviata via email all\'indirizzo usato al checkout')
+                                ? `La fattura PayPal del tuo acquisto è <strong>allegata a questa email in PDF</strong>, già pagata, e puoi aprirla anche da qui: <a href="${order.paypalInvoiceUrl}" style="color: #16a34a; font-weight: bold; text-decoration: none;">Apri la fattura PayPal</a>. Non è richiesto nessun altro pagamento`
+                                : 'La fattura PayPal del tuo acquisto è <strong>allegata a questa email in PDF</strong> ed è già pagata')
                             : `${invoiceAttachment ? 'La fattura Stripe del tuo acquisto è <strong>allegata a questa email in PDF</strong>' : 'La fattura Stripe del tuo acquisto ti viene inviata via email in PDF all\'indirizzo usato al checkout'}${order.invoiceUrl ? ` e puoi aprirla anche da qui: <a href="${order.invoiceUrl}" style="color: #16a34a; font-weight: bold; text-decoration: none;">Apri la fattura</a>` : ''}`}.</p>
                     </div>
 
@@ -344,7 +347,7 @@ const sendPayPalInvoiceEmail = async (order) => {
                 </div>
                 <div style="padding: 30px;">
                     <p style="margin: 0; font-size: 14px; color: #555; line-height: 1.6;">
-                        La fattura PayPal del tuo acquisto è <strong>già pagata</strong>: puoi aprirla da qui:
+                        La fattura PayPal del tuo acquisto è <strong>allegata a questa email in PDF</strong> ed è già pagata: puoi aprirla anche da qui:
                         <a href="${order.paypalInvoiceUrl}" style="color: #16a34a; font-weight: bold; text-decoration: none;">Apri la fattura PayPal</a>.
                         Non è richiesto nessun altro pagamento.
                     </p>
@@ -354,12 +357,13 @@ const sendPayPalInvoiceEmail = async (order) => {
                     &copy; ${new Date().getFullYear()} Matty47ghigo Studios. Tutti i diritti riservati.
                 </div>
             </div>
-        `
+        `,
+        attachments: [buildPayPalInvoicePdfAttachment(order)].filter(Boolean)
     };
 
     try {
         await transporter.sendMail(mailOptions);
-        console.log(`PayPal invoice email sent for order ${order.orderNumber}`);
+        console.log(`PayPal invoice email sent for order ${order.orderNumber} with PDF attached`);
         return { success: true };
     } catch (error) {
         console.error('PayPal invoice email sending failed:', error);
