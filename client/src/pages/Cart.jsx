@@ -12,6 +12,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { useCart } from "../context/CartContext";
+import PayPalPayLaterMessage from "../components/PayPalPayLaterMessage";
 
 const Cart = () => {
   const navigate = useNavigate();
@@ -751,6 +752,8 @@ const Cart = () => {
                     </span>
                   </div>
                 </div>
+
+                <PayPalPayLaterMessage amount={getTotal()} placement="cart" />
 
                 {/* Checkout Button */}
                 <button

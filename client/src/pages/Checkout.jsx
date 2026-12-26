@@ -24,6 +24,7 @@ import EmailSpamNotice from "../components/EmailSpamNotice";
 import { PayPalScriptProvider, PayPalButtons } from "@paypal/react-paypal-js";
 import { startGoogleLogin, startGitHubLogin, startDiscordLogin, parseTelegramAuthMessage } from "../utils/googleAuth";
 import TelegramBotLogin from "../components/TelegramBotLogin";
+import PayPalPayLaterMessage from "../components/PayPalPayLaterMessage";
 
 const Checkout = () => {
   const navigate = useNavigate();
@@ -1681,6 +1682,7 @@ const Checkout = () => {
                           )}
                         </button>
                       </div>
+                      <PayPalPayLaterMessage amount={getTotal()} placement="checkout" />
 
                       <div
                         style={{
@@ -1736,6 +1738,7 @@ const Checkout = () => {
                                 "client-id":
                                   "BAAtQZpxPji1elECclueKHUDCZjmMK8dJu0CCfHKP7I-rud-xeIDyWP06suiXQTZKDbeMCW_LZFOOoMVh0",
                                 currency: "EUR",
+                                components: "buttons,messages",
                               }}
                             >
                               <PayPalButtons

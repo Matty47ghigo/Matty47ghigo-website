@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
+import PayPalPayLaterMessage from '../components/PayPalPayLaterMessage';
 
 // Button colors by category
 const categoryColors = {
@@ -824,6 +825,9 @@ const Shop = () => {
                                         {product.priceDisplay}
                                     </div>
                                 </div>
+                                {!product.isSubscription && (
+                                    <PayPalPayLaterMessage amount={product.price} placement="product" />
+                                )}
 
                                 {/* Billing Period Selection (for subscription products) */}
                                 {product.isSubscription && (
