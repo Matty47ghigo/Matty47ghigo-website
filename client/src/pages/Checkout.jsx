@@ -1736,7 +1736,7 @@ const Checkout = () => {
                             <PayPalScriptProvider
                               options={{
                                 "client-id":
-                                  "BAAtQZpxPji1elECclueKHUDCZjmMK8dJu0CCfHKP7I-rud-xeIDyWP06suiXQTZKDbeMCW_LZFOOoMVh0",
+                                  "BAAaYtiO2jkaYrWjnmbyxaCnKQLn4yQzRzjVhFOe3NlWVqrz0e8j8nQP2O8iVIqlYrLQXaatL6ZzSCiVto",
                                 currency: "EUR",
                                 components: "buttons,messages",
                               }}

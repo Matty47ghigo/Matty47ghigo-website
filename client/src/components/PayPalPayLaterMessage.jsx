@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 
 // Client ID pubblico PayPal (già usato dal checkout): non è un secret.
 const PAYPAL_CLIENT_ID =
-  'BAAtQZpxPji1elECclueKHUDCZjmMK8dJu0CCfHKP7I-rud-xeIDyWP06suiXQTZKDbeMCW_LZFOOoMVh0';
+  'BAAaYtiO2jkaYrWjnmbyxaCnKQLn4yQzRzjVhFOe3NlWVqrz0e8j8nQP2O8iVIqlYrLQXaatL6ZzSCiVto';
 
 let sdkPromise = null;
 

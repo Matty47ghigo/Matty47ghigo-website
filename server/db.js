@@ -301,6 +301,14 @@ const OrderSchema = new mongoose.Schema({
     // al cliente: evita doppioni tra conferma e webhook invoice.paid,
     // ma un rinnovo (nuovo id) viene inviato di nuovo.
     invoicePdfEmailedId: String,
+    // Fattura PayPal creata dopo il pagamento (come Stripe): id, stato
+    // (PAID/MARKED_AS_PAID), link cliente e numero. Salvati appena la
+    // fattura esiste, cosi' un retry la riprende senza doppioni.
+    paypalInvoiceId: String,
+    paypalInvoiceStatus: String,
+    paypalInvoiceUrl: String,
+    paypalInvoiceNumber: String,
+    paypalInvoiceEmailedId: String,
     notes: String,
     expiresAt: Date,
     completedAt: Date,

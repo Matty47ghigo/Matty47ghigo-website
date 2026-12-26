@@ -119,7 +119,11 @@ const sendOrderConfirmation = async (order) => {
 
                     <div style="margin-top: 30px; padding: 20px; background-color: #f0fdf4; border-radius: 8px; border-left: 4px solid #22c55e;">
                         <h3 style="margin: 0 0 10px; font-size: 16px; color: #333;">Fattura</h3>
-                        <p style="margin: 0; font-size: 14px; color: #555; line-height: 1.6;">${invoiceAttachment ? 'La fattura Stripe del tuo acquisto è <strong>allegata a questa email in PDF</strong>' : 'La fattura Stripe del tuo acquisto ti viene inviata via email in PDF all\'indirizzo usato al checkout'}${order.invoiceUrl ? ` e puoi aprirla anche da qui: <a href="${order.invoiceUrl}" style="color: #16a34a; font-weight: bold; text-decoration: none;">Apri la fattura</a>` : ''}.</p>
+                        <p style="margin: 0; font-size: 14px; color: #555; line-height: 1.6;">${order.paymentMethod === 'paypal'
+                            ? (order.paypalInvoiceUrl
+                                ? `La fattura PayPal del tuo acquisto è <strong>già pagata</strong> e puoi aprirla da qui: <a href="${order.paypalInvoiceUrl}" style="color: #16a34a; font-weight: bold; text-decoration: none;">Apri la fattura PayPal</a>. Non è richiesto nessun altro pagamento`
+                                : 'La fattura PayPal del tuo acquisto, già pagata, ti viene inviata via email all\'indirizzo usato al checkout')
+                            : `${invoiceAttachment ? 'La fattura Stripe del tuo acquisto è <strong>allegata a questa email in PDF</strong>' : 'La fattura Stripe del tuo acquisto ti viene inviata via email in PDF all\'indirizzo usato al checkout'}${order.invoiceUrl ? ` e puoi aprirla anche da qui: <a href="${order.invoiceUrl}" style="color: #16a34a; font-weight: bold; text-decoration: none;">Apri la fattura</a>` : ''}`}.</p>
                     </div>
 
                     <div style="margin-top: 30px; padding: 20px; background-color: #f8f9fa; border-radius: 8px; border-left: 4px solid #00d2ff;">
@@ -147,7 +151,7 @@ const sendOrderConfirmation = async (order) => {
     try {
         await transporter.sendMail(mailOptions);
         console.log(`Confirmation email sent for order ${orderNumber}${invoiceAttachment ? ' with invoice PDF attached' : ''}`);
-        return { success: true, invoiceAttached: Boolean(invoiceAttachment) };
+        return { success: true, invoiceAttached: Boolean(invoiceAttachment), paypalInvoiceLinked: Boolean(order.paypalInvoiceUrl) };
     } catch (error) {
         console.error('Email sending failed:', error);
         return { success: false, error: error.message };
@@ -316,5 +320,52 @@ const sendInvoicePdfEmail = async (order) => {
     }
 };
 
-module.exports = { sendOrderConfirmation, sendInvoicePdfEmail,
+/**
+ * Invia al cliente il link alla fattura PayPal gia' pagata.
+ * Usata quando la fattura PayPal viene creata dopo la conferma ordine
+ * (primo tentativo fallito e retry riuscito): niente doppioni, il flag
+ * paypalInvoiceEmailedId e' gestito da chi chiama.
+ */
+const sendPayPalInvoiceEmail = async (order) => {
+    const billingInfo = order.billingInfo || {};
+    const to = order.receiptEmail || billingInfo.receiptEmail || billingInfo.email;
+    if (!to) return { success: false, error: 'Email cliente mancante' };
+    if (!order.paypalInvoiceUrl) return { success: false, error: 'Link fattura PayPal non disponibile' };
+
+    const mailOptions = {
+        from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
+        to,
+        subject: `Fattura PayPal - Ordine #${order.orderNumber} - Matty47ghigo Studios`,
+        html: `
+            <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e0e0e0; border-radius: 12px; overflow: hidden; background-color: #ffffff;">
+                <div style="background: linear-gradient(135deg, #00d2ff 0%, #3a7bd5 100%); padding: 30px; text-align: center; color: white;">
+                    <h1 style="margin: 0; font-size: 24px;">La tua fattura PayPal</h1>
+                    <p style="margin: 10px 0 0; opacity: 0.9;">Ordine #${order.orderNumber} - Matty47ghigo Studios</p>
+                </div>
+                <div style="padding: 30px;">
+                    <p style="margin: 0; font-size: 14px; color: #555; line-height: 1.6;">
+                        La fattura PayPal del tuo acquisto è <strong>già pagata</strong>: puoi aprirla da qui:
+                        <a href="${order.paypalInvoiceUrl}" style="color: #16a34a; font-weight: bold; text-decoration: none;">Apri la fattura PayPal</a>.
+                        Non è richiesto nessun altro pagamento.
+                    </p>
+                    <p style="margin: 16px 0 0; font-size: 14px; color: #555; line-height: 1.6;">Grazie per il tuo acquisto!</p>
+                </div>
+                <div style="padding: 20px; text-align: center; color: #999; font-size: 12px; border-top: 1px solid #eee;">
+                    &copy; ${new Date().getFullYear()} Matty47ghigo Studios. Tutti i diritti riservati.
+                </div>
+            </div>
+        `
+    };
+
+    try {
+        await transporter.sendMail(mailOptions);
+        console.log(`PayPal invoice email sent for order ${order.orderNumber}`);
+        return { success: true };
+    } catch (error) {
+        console.error('PayPal invoice email sending failed:', error);
+        return { success: false, error: error.message };
+    }
+};
+
+module.exports = { sendOrderConfirmation, sendInvoicePdfEmail, sendPayPalInvoiceEmail,
     sendNewOrderAdminNotification };

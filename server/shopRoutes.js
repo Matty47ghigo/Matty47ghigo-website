@@ -10,7 +10,7 @@ const { verifyToken, requirePermission } = require('./authMiddleware');
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || 'sk_live_placeholder');
 
 // ============ STRIPE CHECKOUT ROUTES ============
-const { sendOrderConfirmation, sendInvoicePdfEmail, sendNewOrderAdminNotification } = require('./services/emailService');
+const { sendOrderConfirmation, sendInvoicePdfEmail, sendPayPalInvoiceEmail, sendNewOrderAdminNotification } = require('./services/emailService');
 const payPalService = require('./services/payPalService');
 const { parseConsultationGiftCode, isIssuableGiftCode, MAX_FREE_CONSULTATION_HOURS, isConsultationItem, validateConsultationHours } = require('./utils/consultationGifts');
 
@@ -363,17 +363,50 @@ const ensureInvoicePdfEmailed = async (order) => {
     return true;
 };
 
+// Fattura PayPal dopo il pagamento, come Stripe: creata e marcata pagata
+// prima della conferma, cosi' il link entra nella stessa email. Se la
+// creazione fallisce (es. Invoicing non attivo sull'app PayPal) l'ordine
+// resta valido e si riprova alla prossima finalizzazione; se la fattura
+// arriva dopo la conferma, il link parte in una email separata, una volta.
+const ensurePayPalInvoice = async (order, captureData = null) => {
+    if (!order || order.paymentMethod !== 'paypal' || order.status !== 'completed') return false;
+    if (!(Number(order.total) > 0)) return false;
+    if (order.paypalInvoiceId && ['PAID', 'MARKED_AS_PAID'].includes(order.paypalInvoiceStatus)) return true;
+    try {
+        const invoice = await payPalService.createPaidInvoiceForOrder(order, captureData, async (inv) => {
+            order.paypalInvoiceId = inv.id;
+            order.paypalInvoiceStatus = inv.status;
+            order.paypalInvoiceNumber = inv.detail?.invoice_number || order.orderNumber;
+            order.paypalInvoiceUrl = inv.detail?.metadata?.recipient_view_url || order.paypalInvoiceUrl;
+            await order.save();
+        });
+        if (!invoice) return false;
+        order.paypalInvoiceId = invoice.id;
+        order.paypalInvoiceStatus = invoice.status;
+        order.paypalInvoiceNumber = invoice.detail?.invoice_number || order.orderNumber;
+        order.paypalInvoiceUrl = invoice.detail?.metadata?.recipient_view_url || order.paypalInvoiceUrl;
+        await order.save();
+        return ['PAID', 'MARKED_AS_PAID'].includes(invoice.status);
+    } catch (error) {
+        console.error(`PayPal invoice failed for order ${order.orderNumber}:`, error.message);
+        return false;
+    }
+};
+
 // Finalizza un ordine pagato: conferma al cliente + notifica all'admin.
 // Punto unico di finalizzazione (webhook Stripe, verify-session, capture
 // PayPal, ordini gratuiti a 0 euro): si attiva solo con status 'completed',
 // mai per carrelli abbandonati o sessioni non pagate. I due invii hanno
 // flag separati (emailSent / adminEmailSent): se uno fallisce, l'altro non
 // viene rimandato e il fallito viene riprovato alla prossima finalizzazione.
-const finalizeOrder = async (order) => {
+const finalizeOrder = async (order, captureData = null) => {
     if (order.status !== 'completed') return;
     // Solo ora (ordine pagato/completato) il codice risulta consumato
     // per questo utente e non potra piu riutilizzarlo.
     try { await redeemDiscountForOrder(order); } catch (e) { console.error('Discount redemption error:', e); }
+    // Fattura PayPal pagata prima della conferma: il link entra nella
+    // stessa email, come il PDF Stripe. Un fallimento non blocca l'ordine.
+    await ensurePayPalInvoice(order, captureData);
     let changed = false;
     if (!order.emailSent) {
         console.log(`Sending confirmation email for order ${order.orderNumber}`);
@@ -385,6 +418,10 @@ const finalizeOrder = async (order) => {
             if (result.invoiceAttached && order.invoiceId) {
                 order.invoicePdfEmailedId = order.invoiceId;
             }
+            // Link fattura PayPal gia' nella conferma: niente seconda email.
+            if (result.paypalInvoiceLinked && order.paypalInvoiceId) {
+                order.paypalInvoiceEmailedId = order.paypalInvoiceId;
+            }
             changed = true;
         }
     }
@@ -394,6 +431,17 @@ const finalizeOrder = async (order) => {
     if (order.emailSent && !order.importedFromStripe) {
         try { await ensureInvoicePdfEmailed(order); }
         catch (e) { console.error('Invoice PDF email error:', e); }
+        // Fattura PayPal creata dopo la conferma: link in email separata.
+        if (order.paypalInvoiceId && order.paypalInvoiceUrl
+            && order.paypalInvoiceEmailedId !== order.paypalInvoiceId) {
+            try {
+                const result = await sendPayPalInvoiceEmail(order);
+                if (result.success) {
+                    order.paypalInvoiceEmailedId = order.paypalInvoiceId;
+                    changed = true;
+                }
+            } catch (e) { console.error('PayPal invoice email error:', e); }
+        }
     }
     if (!order.adminEmailSent) {
         console.log(`Sending new-order admin notification for order ${order.orderNumber}`);
@@ -859,7 +907,7 @@ router.post('/paypal/capture-order', async (req, res) => {
 
             if (order) {
                 console.log(`Finalizing PayPal order ${order.orderNumber}`);
-                await finalizeOrder(order);
+                await finalizeOrder(order, captureData);
             }
 
             res.json(captureData);
