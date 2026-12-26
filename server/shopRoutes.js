@@ -83,9 +83,9 @@ async function assertDiscountAvailable(user, code) {
     if (record?.status === 'redeemed') {
         throw discountError(`Hai già usato il codice ${code}: ogni sconto vale una sola volta per utente registrato.`, 409);
     }
-    if (record?.status === 'reserved' && record.expiresAt && record.expiresAt > new Date()) {
-        throw discountError(`Il codice ${code} è già in uso in un tuo checkout in corso. Completalo o attendi la scadenza della prenotazione (30 minuti).`, 409);
-    }
+    // Una prenotazione dello stesso utente non blocca i retry: se il
+    // popup PayPal si chiude o il primo tentativo fallisce, lo stesso
+    // checkout deve poter riprovare subito (reserveDiscount la rinnova).
     // Consulenza gratuita newsletter: il codice e legato all'email iscritta
     // e verificata, quindi l'account deve avere la stessa email.
     if (parseConsultationGiftCode(code)) {
@@ -117,12 +117,12 @@ async function reserveDiscount(user, code, extra = {}) {
         if (e.code !== 11000) throw e;
     }
     const updated = await DiscountRedemption.findOneAndUpdate(
-        { userId: user._id, code, $or: [{ status: 'released' }, { status: 'reserved', expiresAt: { $lte: now } }] },
+        { userId: user._id, code, $or: [{ status: 'released' }, { status: 'reserved' }] },
         { $set: fields },
         { new: true }
     );
     if (!updated) {
-        throw discountError(`Hai già usato il codice ${code}, oppure è in uso in un tuo checkout in corso: ogni sconto vale una sola volta per utente registrato.`, 409);
+        throw discountError(`Hai già usato il codice ${code}: ogni sconto vale una sola volta per utente registrato.`, 409);
     }
     return updated;
 }

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -62,6 +62,7 @@ const Checkout = () => {
   const [paymentMethod, setPaymentMethod] = useState("stripe");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const payPalCreateErrorRef = useRef("");
   const [success, setSuccess] = useState("");
 
   // Check if user is already logged in
@@ -325,6 +326,7 @@ const Checkout = () => {
   };
 
   const createPayPalOrder = async () => {
+    payPalCreateErrorRef.current = "";
     try {
       const user = JSON.parse(localStorage.getItem("user"));
       const orderData = {
@@ -348,7 +350,9 @@ const Checkout = () => {
       return res.data.id;
     } catch (err) {
       console.error("PayPal create error:", err);
-      setError(err.response?.data?.error || "Errore creazione ordine PayPal");
+      const message = err.response?.data?.error || "Errore creazione ordine PayPal";
+      payPalCreateErrorRef.current = message;
+      setError(message);
       return null;
     }
   };
@@ -374,7 +378,9 @@ const Checkout = () => {
 
   const payPalButtonError = (err) => {
     console.error("PayPal Button error:", err);
-    setError("Errore servizio PayPal");
+    // Se la creazione ordine ha gia' dato un errore preciso (es. coupon),
+    // non coprirlo con il generico "Errore servizio PayPal".
+    if (!payPalCreateErrorRef.current) setError("Errore servizio PayPal");
   };
 
   if (cart.length === 0) {
