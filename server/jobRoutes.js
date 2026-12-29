@@ -323,7 +323,6 @@ router.post('/jobs/applications', jsonApplication, async (req, res) => {
 // --- Dashboard: badge nuove candidature ---
 router.get('/admin/jobs/unread-count', verifyToken, requirePermission('jobs.view'), async (req, res) => {
     try {
-        await syncJobEmails().catch(() => {});
         const [newCount, unreadReplies] = await Promise.all([
             JobApplication.countDocuments({ status: 'new' }),
             JobApplication.aggregate([{ $group: { _id: null, total: { $sum: '$unreadCandidateMessages' } } }]),
@@ -338,7 +337,7 @@ router.get('/admin/jobs/unread-count', verifyToken, requirePermission('jobs.view
 // --- Dashboard: sincronizza risposte email candidato (manuale) ---
 router.post('/admin/jobs/sync-email', verifyToken, requirePermission('jobs.view'), async (req, res) => {
     try {
-        const result = await syncJobEmails({ force: true });
+        const result = await syncJobEmails({ force: req.body?.force !== false });
         return res.json({
             message: result.error
                 ? `Sincronizzazione non riuscita: ${result.error}`
@@ -424,7 +423,6 @@ router.delete('/admin/jobs/positions/:id', verifyToken, isAdmin, async (req, res
 // --- Dashboard: candidature (filtro posizione/stato) ---
 router.get('/admin/jobs/applications', verifyToken, requirePermission('jobs.view'), async (req, res) => {
     try {
-        await syncJobEmails().catch(() => {});
         const filter = {};
         if (req.query.positionId && isValidId(req.query.positionId)) {
             filter.positionId = req.query.positionId;
@@ -432,17 +430,38 @@ router.get('/admin/jobs/applications', verifyToken, requirePermission('jobs.view
         if (APPLICATION_STATUSES.includes(req.query.status)) {
             filter.status = req.query.status;
         }
-        const applications = await JobApplication.find(filter)
-            .sort({ createdAt: -1 })
-            .limit(300)
-            .lean();
+        // Elenco leggero: niente conversazione/note/testi lunghi, solo
+        // i campi della lista. Il dettaglio completo si carica aprendo
+        // la candidatura. La sync email NON blocca piu' l'elenco: la
+        // avvia il client in background dopo il primo render.
+        const [applications, grouped] = await Promise.all([
+            JobApplication.find(filter)
+                .select('positionId positionTitle name email status skills cvFileName unreadCandidateMessages lastCandidateReplyAt createdAt updatedAt')
+                .sort({ createdAt: -1 })
+                .limit(300)
+                .lean(),
+            JobApplication.aggregate([{ $group: { _id: '$status', total: { $sum: 1 } } }]),
+        ]);
         const counts = { new: 0, reviewing: 0, interview: 0, accepted: 0, rejected: 0 };
-        const all = await JobApplication.find().select('status').lean();
-        for (const a of all) if (counts[a.status] !== undefined) counts[a.status] += 1;
-        return res.json({ applications: applications.map(serializeApplication), counts });
+        for (const g of grouped) if (counts[g._id] !== undefined) counts[g._id] = g.total;
+        return res.json({ applications, counts });
     } catch (error) {
         console.error('Admin job applications error:', error);
         return res.status(500).json({ message: 'Errore caricamento candidature' });
+    }
+});
+
+// Dettaglio completo di una candidatura (conversazione inclusa):
+// caricato solo quando Mattia la apre, non nell'elenco.
+router.get('/admin/jobs/applications/:id', verifyToken, requirePermission('jobs.view'), async (req, res) => {
+    try {
+        if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Candidatura non trovata' });
+        const application = await JobApplication.findById(req.params.id).lean();
+        if (!application) return res.status(404).json({ message: 'Candidatura non trovata' });
+        return res.json({ application: serializeApplication(application) });
+    } catch (error) {
+        console.error('Admin job application detail error:', error);
+        return res.status(500).json({ message: 'Errore caricamento candidatura' });
     }
 });
 

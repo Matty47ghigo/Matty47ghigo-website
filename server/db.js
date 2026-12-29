@@ -632,6 +632,10 @@ const JobApplicationSchema = new mongoose.Schema({
 JobApplicationSchema.index({ status: 1, createdAt: -1 });
 JobApplicationSchema.index({ positionId: 1, email: 1, createdAt: -1 });
 JobApplicationSchema.index({ ipHash: 1, createdAt: -1 });
+JobApplicationSchema.index({ positionId: 1, status: 1, createdAt: -1 });
+JobApplicationSchema.index({ email: 1, createdAt: -1 });
+JobApplicationSchema.index({ outboundMessageIds: 1 });
+JobApplicationSchema.index({ inboundMessageIds: 1 });
 
 // File CV (max 3MB, PDF/DOC/DOCX validati lato server): scaricabile
 // solo da dashboard con permesso jobs.view, nessun URL pubblico.

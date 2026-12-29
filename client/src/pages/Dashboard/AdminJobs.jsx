@@ -83,25 +83,40 @@ export default function AdminJobs() {
       if (filterPosition) params.positionId = filterPosition;
       if (filterStatus) params.status = filterStatus;
       const [posRes, appRes] = await Promise.all([
-        api.get("/api/admin/jobs/positions"),
-        api.get("/api/admin/jobs/applications", { params }),
+        api.get("/api/admin/jobs/positions", { timeout: 20000 }),
+        api.get("/api/admin/jobs/applications", { params, timeout: 20000 }),
       ]);
       setPositions(posRes.data.positions || []);
       setApplications(appRes.data.applications || []);
       setCounts(appRes.data.counts || { new: 0 });
+      setError("");
+      return true;
     } catch (err) {
-      setError(err.response?.data?.message || "Errore caricamento candidature.");
+      setError(err.response?.data?.message || "Errore caricamento candidature: controlla la connessione e premi Riprova.");
+      return false;
     } finally {
       setLoading(false);
     }
   }, [filterPosition, filterStatus]);
 
   useEffect(() => {
-    load();
-    // Risposte email candidato sincronizzate dal server (apertura
-    // dashboard + ogni minuto mentre resta aperta, come Preventivi).
-    const timer = setInterval(load, 60000);
-    return () => clearInterval(timer);
+    let cancelled = false;
+    // Prima l'elenco (rapido), poi la sync email in background:
+    // non deve bloccare il primo caricamento.
+    load().then(async (ok) => {
+      if (!ok || cancelled) return;
+      try {
+        const res = await api.post("/api/admin/jobs/sync-email", { force: false }, { timeout: 60000 });
+        if (!cancelled && res.data.imported > 0) { load(); refreshBadge(); }
+      } catch { /* sync in background: silenzio, resta il pulsante manuale */ }
+    });
+    const timer = setInterval(async () => {
+      try {
+        const res = await api.post("/api/admin/jobs/sync-email", { force: false }, { timeout: 60000 });
+        if (res.data.imported > 0) { load(); refreshBadge(); }
+      } catch { /* idem */ }
+    }, 60000);
+    return () => { cancelled = true; clearInterval(timer); };
   }, [load]);
 
   const syncEmail = async () => {
@@ -111,9 +126,8 @@ export default function AdminJobs() {
       setNotice(res.data.message || "Email sincronizzate.");
       await load(); refreshBadge();
       if (selected) {
-        const fresh = await api.get("/api/admin/jobs/applications");
-        const mine = (fresh.data.applications || []).find((a) => a._id === selected._id);
-        if (mine) setSelected(mine);
+        const fresh = await api.get(`/api/admin/jobs/applications/${selected._id}`);
+        if (fresh.data.application) setSelected(fresh.data.application);
       }
     } catch (err) {
       setError(err.response?.data?.message || "Sincronizzazione email non riuscita.");
@@ -205,13 +219,16 @@ export default function AdminJobs() {
   };
 
   const openApplication = async (application) => {
-    if (application.unreadCandidateMessages > 0) {
-      try {
-        const res = await api.post(`/api/admin/jobs/applications/${application._id}/read`);
-        application = res.data.application;
-        load(); refreshBadge();
-      } catch { /* badge resta, candidatura si apre comunque */ }
-    }
+    // L'elenco e' leggero: il dettaglio completo (conversazione,
+    // note, testi) si carica ora, aprendo la candidatura.
+    try {
+      const res = application.unreadCandidateMessages > 0
+        ? await api.post(`/api/admin/jobs/applications/${application._id}/read`)
+        : await api.get(`/api/admin/jobs/applications/${application._id}`);
+      application = res.data.application;
+      if (application.unreadCandidateMessages === 0) load();
+      refreshBadge();
+    } catch { setError("Dettaglio candidatura non caricato: riprova."); return; }
     setDeleteAppConfirm("");
     setSelected(application);
     setNotesDraft(application.notes || "");
@@ -329,12 +346,13 @@ export default function AdminJobs() {
         Crea gli annunci di lavoro per categoria (Team Media, Team Sviluppo…), con posti disponibili e cosa cerchi. Metti e metti «Aperta sul sito» solo quelle che
         vuoi pubblicare su <b style={{ color: "white" }}>/candidature</b>: bozze e
         chiuse non si vedono. Le candidature arrivano qui con CV scaricabile e
-        notifica email sulla tua mail principale. Se il candidato risponde via email, la risposta arriva qui nella sua candidatura (sync all'apertura, ogni minuto e col pulsante sopra) e puoi rispondergli dalla dashboard.
+        notifica email sulla tua mail principale. Se il candidato risponde via email, la risposta arriva qui nella sua candidatura (sync in background all'apertura, ogni minuto e col pulsante sopra) e puoi rispondergli dalla dashboard.
       </p>
 
       {error && (
         <div role="alert" style={{ background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.4)", color: "#fca5a5", borderRadius: "0.75rem", padding: "0.9rem 1rem", marginBottom: "1rem" }}>
-          {error}
+          {error}{" "}
+          <button type="button" onClick={() => { setLoading(true); load(); }} style={{ background: "transparent", border: "1px solid rgba(239,68,68,0.6)", color: "#fca5a5", borderRadius: "0.6rem", padding: "0.35rem 0.9rem", cursor: "pointer", fontWeight: 800 }}>Riprova</button>
         </div>
       )}
       {notice && (
