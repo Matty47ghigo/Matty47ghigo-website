@@ -516,6 +516,18 @@ const sendJobCandidateReplyNotificationEmail = async (application, content) => {
 // stessa email del codice 2FA, testo gia' generico.
 const sendEmailVerificationCodeEmail = async (email, name, code) => send2FACodeEmail(email, name || 'utente', code);
 
+
+// Notifiche Team Media: nessun dato sensibile, si risponde dalla
+// chat interna in Dashboard (sezione dedicata del membro).
+const sendTeamMediaNotificationEmail = async (to, subject, body) => {
+    await transporter.sendMail({
+        from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
+        to,
+        subject,
+        html: `<div style="font-family:sans-serif;max-width:560px;margin:auto"><h2>${escapeHtml(subject)}</h2><p>${textToHtml(body)}</p><p>Si risponde dalla chat interna in Dashboard, sezione Team Media:</p><p><a href="https://matty47ghigo-studios.it/dashboard/team-media">Apri la sezione Team Media</a></p></div>`
+    });
+};
+
 module.exports = {
     sendVerificationEmail,
     sendTicketClosedEmail,
@@ -533,5 +545,6 @@ module.exports = {
     sendJobApplicationConfirmationEmail,
     sendJobCandidateReplyEmail,
     sendJobAcceptedEmail,
-    sendJobCandidateReplyNotificationEmail
+    sendJobCandidateReplyNotificationEmail,
+    sendTeamMediaNotificationEmail
 };

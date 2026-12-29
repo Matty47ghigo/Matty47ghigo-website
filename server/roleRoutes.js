@@ -5,6 +5,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const { User, StaffRole, PERMISSIONS, isAdminEmail } = require('./db');
 const { logActivity } = require('./activityLog');
+const { sendTeamMediaNotificationEmail } = require('./email');
 const { verifyToken, isAdmin, getAccess, sanitizeUser } = require('./authMiddleware');
 
 const router = express.Router();
@@ -154,6 +155,10 @@ router.put('/admin/users/:id/staff-role', verifyToken, isAdmin, async (req, res)
         target.staffRoleId = role ? role._id : null;
         target.isAdmin = false;
         await target.save();
+        if (role && (role.permissions || []).includes('teammedia.use')) {
+            sendTeamMediaNotificationEmail('business.matty47ghigo@gmail.com', 'Membro Team Media attivato', `${target.name || ''} ${target.surname || ''} (${target.email}) e' stato attivato nel Team Media con ruolo ${role.name}.`).catch(() => {});
+            if (target.email) sendTeamMediaNotificationEmail(target.email, 'Benvenuto nel Team Media', `Il tuo ruolo ${role.name} e' attivo. Nella tua sezione dedicata trovi solo le tue bozze e la chat con Mattia.`).catch(() => {});
+        }
         logActivity({ category: 'assistenza', type: 'staff_role_assigned', description: role ? `Ruolo ${role.name} assegnato a ${target.name || ''} ${target.surname || ''}`.trim() : `Ruolo personale rimosso a ${target.name || ''} ${target.surname || ''}`.trim(), actor: req.user, targetUserId: target._id });
         res.json({
             _id: target._id,

@@ -5,7 +5,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const { User, StaffRole, MediaDraft, MediaMessage, JobApplication, MigrationMarker } = require('./db');
 const { verifyToken, getAccess } = require('./authMiddleware');
-const { sendAdminNotification } = require('./email');
+const { sendTeamMediaNotificationEmail } = require('./email');
 
 const router = express.Router();
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(String(id || ''));
@@ -79,7 +79,7 @@ router.post('/team-media/drafts', verifyToken, requireTeamMedia, async (req, res
         status: 'submitted',
     });
     if (!req.access.isOwner) {
-        sendAdminNotification(draft.authorName, `Nuova bozza Team Media: ${draft.title}`, 'Una nuova bozza social e\' in attesa di approvazione nella Dashboard, sezione Team Media.', 'team-media').catch(() => {});
+        sendTeamMediaNotificationEmail('business.matty47ghigo@gmail.com', `Nuova bozza Team Media: ${draft.title}`, `${draft.authorName} ha inviato una bozza social in attesa di approvazione.`).catch(() => {});
     }
     res.status(201).json({ draft: draftView(draft) });
 });
@@ -108,6 +108,10 @@ router.patch('/team-media/drafts/:id', verifyToken, requireTeamMedia, async (req
     }
     draft.updatedAt = new Date();
     await draft.save();
+    if (req.access.isOwner && req.body?.status !== undefined && String(draft.authorId) !== String(req.userId)) {
+        const member = await User.findById(draft.authorId).select('email').lean();
+        if (member?.email) sendTeamMediaNotificationEmail(member.email, `Bozza aggiornata: ${draft.title}`, 'Mattia ha aggiornato lo stato della tua bozza Team Media. Controlla la sezione dedicata e rispondi dalla chat interna.').catch(() => {});
+    }
     res.json({ draft: draftView(draft) });
 });
 
@@ -153,7 +157,11 @@ router.post('/team-media/messages', verifyToken, requireTeamMedia, async (req, r
         text: text.slice(0, 3000),
     });
     if (!req.access.isOwner) {
-        sendAdminNotification(msg.authorName, 'Nuovo messaggio Team Media', 'Un membro del Team Media ti ha scritto nella chat interna della Dashboard.', 'team-media').catch(() => {});
+        sendTeamMediaNotificationEmail('business.matty47ghigo@gmail.com', 'Nuovo messaggio Team Media', `${msg.authorName} ti ha scritto nella chat interna Team Media.`).catch(() => {});
+    }
+    if (req.access.isOwner) {
+        const member = await User.findById(memberId).select('email').lean();
+        if (member?.email) sendTeamMediaNotificationEmail(member.email, 'Mattia ti ha risposto — Team Media', 'Mattia ti ha scritto nella chat interna Team Media.').catch(() => {});
     }
     res.status(201).json({ message: msg });
 });
