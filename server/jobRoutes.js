@@ -474,6 +474,10 @@ router.patch('/admin/jobs/applications/:id', verifyToken, requirePermission('job
             if (!APPLICATION_STATUSES.includes(req.body.status)) {
                 return res.status(400).json({ message: 'Stato candidatura non valido.' });
             }
+            // Accettata e' permanente: non torna mai a valutazione.
+            if (application.status === 'accepted' && req.body.status !== 'accepted') {
+                return res.status(400).json({ message: 'Candidatura gia\' Accettata: lo stato resta Accettata e non puo\' tornare indietro.' });
+            }
             application.status = req.body.status;
         }
         if (req.body?.notes !== undefined) {

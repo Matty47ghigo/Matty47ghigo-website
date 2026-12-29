@@ -23,6 +23,7 @@ const PERMISSIONS = [
     'jobs.view', 'jobs.manage',
     'analytics.view',
     'maintenance.manage',
+    'teammedia.use',
 ];
 
 // --- Schemas ---
@@ -757,6 +758,32 @@ ActivityLogSchema.index({ category: 1, createdAt: -1 });
 ActivityLogSchema.index({ actorId: 1, createdAt: -1 });
 ActivityLogSchema.index({ dedupeKey: 1 }, { unique: true, partialFilterExpression: { dedupeKey: { $type: 'string' } } });
 
+
+// Team Media: bozze social e chat interna. Il membro con permesso
+// teammedia.use vede solo le proprie bozze e la propria chat.
+const MediaDraftSchema = new mongoose.Schema({
+    authorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    authorName: { type: String, default: '' },
+    title: { type: String, required: true, trim: true, maxlength: 160 },
+    caption: { type: String, default: '', trim: true, maxlength: 5000 },
+    attachmentName: { type: String, default: '', maxlength: 200 },
+    attachmentUrl: { type: String, default: '', trim: true, maxlength: 500 },
+    proposedDate: { type: Date, default: null },
+    status: { type: String, enum: ['submitted','approved','changes_requested','rejected'], default: 'submitted', index: true },
+    reviewComment: { type: String, default: '', trim: true, maxlength: 2000 },
+    reviewedAt: { type: Date, default: null },
+    createdAt: { type: Date, default: Date.now },
+    updatedAt: { type: Date, default: Date.now }
+});
+const MediaMessageSchema = new mongoose.Schema({
+    memberId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    draftId: { type: mongoose.Schema.Types.ObjectId, ref: 'MediaDraft', default: null },
+    fromOwner: { type: Boolean, default: false },
+    authorName: { type: String, default: '' },
+    text: { type: String, required: true, trim: true, maxlength: 3000 },
+    createdAt: { type: Date, default: Date.now, index: true }
+});
+
 // --- Models ---
 
 const User = mongoose.model('User', UserSchema);
@@ -788,6 +815,8 @@ const SocialCompletion = mongoose.model('SocialCompletion', SocialCompletionSche
 const PhoneUnlinkBackup = mongoose.model('PhoneUnlinkBackup', PhoneUnlinkBackupSchema);
 const MigrationMarker = mongoose.model('MigrationMarker', MigrationMarkerSchema);
 const ActivityLog = mongoose.model('ActivityLog', ActivityLogSchema);
+const MediaDraft = mongoose.model('MediaDraft', MediaDraftSchema);
+const MediaMessage = mongoose.model('MediaMessage', MediaMessageSchema);
 
 // --- Helpers ---
 
@@ -1042,6 +1071,8 @@ module.exports = {
     PhoneUnlinkBackup,
     MigrationMarker,
     ActivityLog,
+    MediaDraft,
+    MediaMessage,
     PERMISSIONS,
     getAdminStatus,
     incrementVisitors,

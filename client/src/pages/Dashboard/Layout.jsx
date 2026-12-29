@@ -54,6 +54,7 @@ import AdminMaintenance from "./AdminMaintenance";
 import AdminQuotes from "./AdminQuotes";
 import AdminJobs from "./AdminJobs";
 import AdminHolidays from "./AdminHolidays";
+import TeamMedia from "./TeamMedia";
 import api from "../../utils/api";
 
 const DashboardLayout = () => {
@@ -164,6 +165,7 @@ const DashboardLayout = () => {
   const staffItems = [
     { name: "Preventivi", path: "/dashboard/quotes", icon: FileText, perm: "quotes.view", badge: newQuotes },
     { name: "Candidature", path: "/dashboard/jobs", icon: Briefcase, perm: "jobs.view", badge: newJobs },
+    { name: "Team Media", path: "/dashboard/team-media", icon: Mail, perm: "teammedia.use" },
     { name: "Ordini Shop", path: "/dashboard/admin-orders", icon: ShoppingCart, perm: "orders.view" },
     { name: "Prodotti", path: "/dashboard/admin-products", icon: Package, perm: "products.view" },
     { name: "Coupon", path: "/dashboard/coupons", icon: Tag, perm: "coupons.view" },
@@ -376,6 +378,7 @@ const DashboardLayout = () => {
             <Route path="/downloads" element={isOwner ? <Navigate to="/dashboard/admin-downloads" replace /> : <Downloads />} />
             {can("quotes.view") && <Route path="/quotes" element={<AdminQuotes />} />}
             {can("jobs.view") && <Route path="/jobs" element={<AdminJobs />} />}
+            {can("teammedia.use") && <Route path="/team-media" element={<TeamMedia />} />}
             {can("orders.view") && <Route path="/admin-orders" element={<AdminOrders />} />}
             {can("products.view") && <Route path="/admin-products" element={<AdminProducts />} />}
             {can("coupons.view") && <Route path="/coupons" element={<AdminCoupons />} />}

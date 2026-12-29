@@ -18,6 +18,7 @@ const roleRoutes = require('./roleRoutes');
 const quoteRoutes = require('./quoteRoutes');
 const holidayRoutes = require('./holidayRoutes');
 const jobRoutes = require('./jobRoutes');
+const teamMediaRoutes = require('./teamMediaRoutes');
 const { router: maintenanceRoutes, maintenanceMiddleware } = require('./maintenanceRoutes');
 const { authenticator } = require('otplib');
 const {
@@ -84,6 +85,7 @@ app.use('/api', jobRoutes);
 app.use(bodyParser.json());
 
 app.use('/api', roleRoutes);
+app.use('/api', teamMediaRoutes);
 app.use('/api/shop', shopRoutes);
 app.use('/api/newsletter', newsletterRoutes);
 app.use('/api', quoteRoutes);
