@@ -20,6 +20,8 @@ export default function TeamMedia() {
   const [messages, setMessages] = useState([]);
   const [chatText, setChatText] = useState("");
   const [error, setError] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState("");
+  const [deletingId, setDeletingId] = useState("");
 
   const loadDrafts = useCallback(async () => {
     try {
@@ -53,6 +55,16 @@ export default function TeamMedia() {
       await api.patch(`/api/team-media/drafts/${id}`, { status, reviewComment: comments[id] || "" });
       loadDrafts();
     } catch (err) { setError(err.response?.data?.message || "Aggiornamento non riuscito"); }
+  };
+
+  const deleteDraft = async (id) => {
+    setDeletingId(id); setError("");
+    try {
+      await api.delete(`/api/team-media/drafts/${id}`);
+      setDrafts((prev) => prev.filter((d) => d._id !== id));
+      setConfirmDeleteId("");
+    } catch (err) { setError(err.response?.data?.message || "Eliminazione non riuscita"); }
+    setDeletingId("");
   };
 
   const sendChat = async (e) => {
@@ -95,6 +107,15 @@ export default function TeamMedia() {
               <button style={{ ...btn, background: "#f97316", color: "#000" }} onClick={() => review(d._id, "changes_requested")}>Chiedi modifica</button>
               <button style={{ ...btn, background: "#f87171", color: "#000" }} onClick={() => review(d._id, "rejected")}>Rifiuta</button>
             </div>
+          )}
+          {confirmDeleteId === d._id ? (
+            <div style={{ marginTop: 8 }}>
+              <span style={{ marginRight: 8 }}>Eliminare definitivamente questa bozza?</span>
+              <button style={{ ...btn, background: "#f87171", color: "#000" }} disabled={deletingId === d._id} onClick={() => deleteDraft(d._id)}>{deletingId === d._id ? "Elimino..." : "Sì, elimina"}</button>
+              <button style={{ ...btn, background: "rgba(255,255,255,0.12)", color: "inherit" }} disabled={deletingId === d._id} onClick={() => setConfirmDeleteId("")}>Annulla</button>
+            </div>
+          ) : (
+            <button style={{ ...btn, background: "transparent", color: "#f87171", border: "1px solid #f87171" }} onClick={() => setConfirmDeleteId(d._id)}>Elimina bozza</button>
           )}
         </div>
       ))}
