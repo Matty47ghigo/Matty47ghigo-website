@@ -67,6 +67,7 @@ export default function AdminJobs() {
   const [notesDraft, setNotesDraft] = useState("");
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [deleteAppConfirm, setDeleteAppConfirm] = useState("");
+  const [rejectConfirm, setRejectConfirm] = useState("");
   const [replySubject, setReplySubject] = useState("");
   const [replyMessage, setReplyMessage] = useState("");
   const [bookingUrl, setBookingUrl] = useState("https://cal.com/matty47ghigo/colloquio-conoscitivo");
@@ -227,11 +228,18 @@ export default function AdminJobs() {
 
   const updateApplication = async (patch) => {
     if (!selected) return;
+    // Rifiuta = elimina definitivamente: conferma in pagina (due tocchi).
+    if (patch.status === "rejected" && rejectConfirm !== selected._id) {
+      setRejectConfirm(selected._id);
+      setNotice(`Rifiutare elimina definitivamente la candidatura di ${selected.name} dal database, senza email automatica. Premi di nuovo «Conferma rifiuto ed eliminazione» per confermare.`);
+      return;
+    }
+    setRejectConfirm("");
     setError("");
     setNotice("");
     try {
       const res = await api.patch(`/api/admin/jobs/applications/${selected._id}`, patch);
-      setSelected(res.data.application);
+      if (res.data.deleted) setSelected(null); else setSelected(res.data.application);
       setNotice(res.data.message || "Candidatura aggiornata ✅");
       load();
       refreshBadge();
@@ -600,11 +608,14 @@ export default function AdminJobs() {
                 {canManage ? (
                   <>
                     <div style={{display:"flex",gap:"0.5rem",flexWrap:"wrap",marginTop:"1.75rem"}}>
-                      {[["new","In attesa"],["reviewing","In valutazione"],["interview","Colloquio"],["accepted","✅ Accettata"],["rejected","❌ Rifiutata"]].map(([v,l])=>(
-                        <button key={v} type="button" onClick={()=>updateApplication({status:v})} style={{padding:"0.65rem 1rem",borderRadius:"100px",cursor:"pointer",fontWeight:800,border:`1px solid ${selected.status===v?"#00e5ff":"var(--border-subtle)"}`,background:selected.status===v?"rgba(0,229,255,0.15)":"transparent",color:"white"}}>{l}</button>
+                      {[["new","In attesa"],["reviewing","In valutazione"],["interview","Colloquio"],["accepted","✅ Accettata"],...(user.isAdmin && selected.status!=="accepted" ? [["rejected", rejectConfirm===selected._id ? "⚠️ Conferma rifiuto ed eliminazione" : "❌ Rifiuta ed elimina"]] : [])].map(([v,l])=>(
+                        <button key={v} type="button" onClick={()=>updateApplication({status:v})} style={{padding:"0.65rem 1rem",borderRadius:"100px",cursor:"pointer",fontWeight:800,border:`1px solid ${v==="rejected"?"rgba(239,68,68,0.6)":selected.status===v?"#00e5ff":"var(--border-subtle)"}`,background:v==="rejected"?"rgba(239,68,68,0.12)":selected.status===v?"rgba(0,229,255,0.15)":"transparent",color:v==="rejected"?"#f87171":"white"}}>{l}</button>
                       ))}
+                      {user.isAdmin && selected.status==="accepted" && (
+                        <button type="button" onClick={()=>deleteApplication(selected)} style={{padding:"0.65rem 1rem",borderRadius:"100px",cursor:"pointer",fontWeight:800,border:"1px solid rgba(239,68,68,0.6)",background:"rgba(239,68,68,0.12)",color:"#f87171"}}>{deleteAppConfirm===selected._id ? "⚠️ Conferma eliminazione" : "🗑️ Elimina candidatura"}</button>
+                      )}
                     </div>
-                    <p style={{color:"var(--text-muted)",fontSize:"0.85rem",marginTop:"0.6rem"}}>Accettando: email automatica al candidato; a posti esauriti annuncio chiuso/nascosto.</p>
+                    <p style={{color:"var(--text-muted)",fontSize:"0.85rem",marginTop:"0.6rem"}}>Accettando: email automatica al candidato; a posti esauriti annuncio chiuso/nascosto. Accettata resta Accettata finché non la elimini tu con «Elimina candidatura». Rifiuta ed elimina cancella la candidatura dal database, senza email automatica.</p>
                     <div style={{display:"flex",gap:"0.5rem",flexWrap:"wrap",marginTop:"1rem"}}>
                       <button type="button" className="btn-secondary" style={{width:"auto",padding:"0.7rem 1.2rem"}} onClick={async()=>{try{const r=await api.post(`/api/admin/jobs/applications/${selected._id}/share-link`); const text=`Candidatura privata ${selected.name} per ${selected.positionTitle} (link scade in 7 giorni, solo per te/Pingu): ${r.data.url}`; await navigator.clipboard.writeText(text); setNotice("Link privato copiato (7 giorni, revocabile): incollalo a Pingu 🐧");}catch{setError("Creazione link privato non riuscita.");}}}>Condividi / Invia a Muse (link privato)</button>
                       <button type="button" className="btn-secondary" style={{width:"auto",padding:"0.7rem 1.2rem"}} onClick={async()=>{try{const r=await api.delete(`/api/admin/jobs/applications/${selected._id}/share-link`); setNotice(r.data.message);}catch{setError("Revoca non riuscita.");}}}>Revoca link privato</button>
@@ -617,7 +628,7 @@ export default function AdminJobs() {
                         value={selected.status}
                         onChange={(e) => updateApplication({ status: e.target.value })}
                       >
-                        {Object.entries(APPLICATION_STATUS).map(([value, st]) => (
+                        {Object.entries(APPLICATION_STATUS).filter(([value]) => value !== "rejected").map(([value, st]) => (
                           <option key={value} value={value} style={{ color: "black" }}>{st.label}</option>
                         ))}
                       </select>

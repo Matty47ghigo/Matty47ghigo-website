@@ -775,6 +775,16 @@ const MediaDraftSchema = new mongoose.Schema({
     createdAt: { type: Date, default: Date.now },
     updatedAt: { type: Date, default: Date.now }
 });
+// File allegato a una bozza Team Media (immagine/video, max 3MB):
+// su MongoDB, visibile solo ad admin e autore della bozza.
+const MediaDraftFileSchema = new mongoose.Schema({
+    draftId: { type: mongoose.Schema.Types.ObjectId, ref: 'MediaDraft', required: true, unique: true, index: true },
+    fileName: { type: String, required: true },
+    mimeType: { type: String, required: true },
+    size: { type: Number, required: true },
+    data: { type: Buffer, required: true },
+    createdAt: { type: Date, default: Date.now }
+});
 const MediaMessageSchema = new mongoose.Schema({
     memberId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     draftId: { type: mongoose.Schema.Types.ObjectId, ref: 'MediaDraft', default: null },
@@ -816,6 +826,7 @@ const PhoneUnlinkBackup = mongoose.model('PhoneUnlinkBackup', PhoneUnlinkBackupS
 const MigrationMarker = mongoose.model('MigrationMarker', MigrationMarkerSchema);
 const ActivityLog = mongoose.model('ActivityLog', ActivityLogSchema);
 const MediaDraft = mongoose.model('MediaDraft', MediaDraftSchema);
+const MediaDraftFile = mongoose.model('MediaDraftFile', MediaDraftFileSchema);
 const MediaMessage = mongoose.model('MediaMessage', MediaMessageSchema);
 
 // --- Helpers ---
@@ -1072,6 +1083,7 @@ module.exports = {
     MigrationMarker,
     ActivityLog,
     MediaDraft,
+    MediaDraftFile,
     MediaMessage,
     PERMISSIONS,
     getAdminStatus,

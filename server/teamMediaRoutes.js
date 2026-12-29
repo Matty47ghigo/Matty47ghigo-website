@@ -3,11 +3,40 @@
 // la propria chat; nessuna pubblicazione automatica.
 const express = require('express');
 const mongoose = require('mongoose');
-const { User, StaffRole, MediaDraft, MediaMessage, JobApplication, MigrationMarker } = require('./db');
+const { User, StaffRole, MediaDraft, MediaDraftFile, MediaMessage, JobApplication, MigrationMarker } = require('./db');
 const { verifyToken, getAccess } = require('./authMiddleware');
 const { sendTeamMediaNotificationEmail } = require('./email');
 
 const router = express.Router();
+// Bozze con file immagine/video in base64: limite proprio 4.4MB
+// (sotto il payload Vercel), file max 3MB come i CV candidature.
+const jsonLarge = express.json({ limit: '4.4mb' });
+const jsonSmall = express.json({ limit: '256kb' });
+const MAX_FILE_SIZE = 3 * 1024 * 1024;
+const FILE_TYPES = [
+    { ext: '.jpg', mime: 'image/jpeg', magic: (b) => b[0] === 0xff && b[1] === 0xd8 },
+    { ext: '.jpeg', mime: 'image/jpeg', magic: (b) => b[0] === 0xff && b[1] === 0xd8 },
+    { ext: '.png', mime: 'image/png', magic: (b) => b.subarray(0, 8).equals(Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a])) },
+    { ext: '.gif', mime: 'image/gif', magic: (b) => ['GIF87a','GIF89a'].includes(b.subarray(0,6).toString('latin1')) },
+    { ext: '.webp', mime: 'image/webp', magic: (b) => b.subarray(0,4).toString('latin1') === 'RIFF' && b.subarray(8,12).toString('latin1') === 'WEBP' },
+    { ext: '.mp4', mime: 'video/mp4', magic: (b) => b.subarray(4,8).toString('latin1') === 'ftyp' },
+    { ext: '.mov', mime: 'video/quicktime', magic: (b) => b.subarray(4,8).toString('latin1') === 'ftyp' },
+    { ext: '.webm', mime: 'video/webm', magic: (b) => b.subarray(0,4).equals(Buffer.from([0x1a,0x45,0xdf,0xa3])) },
+];
+const parseAttachmentFile = (file) => {
+    if (!file) return null;
+    const fileName = String(file.fileName || '').trim().slice(0, 255).replace(/[/\\"]/g, '_');
+    const dataBase64 = String(file.dataBase64 || '');
+    if (!fileName || !dataBase64) return { error: 'File non valido: ricarica immagine o video.' };
+    const type = FILE_TYPES.find((t) => fileName.toLowerCase().endsWith(t.ext));
+    if (!type) return { error: 'Allega solo immagini (JPG, PNG, GIF, WEBP) o video (MP4, MOV, WEBM).' };
+    let data;
+    try { data = Buffer.from(dataBase64, 'base64'); } catch { return { error: 'File non valido: ricarica immagine o video.' }; }
+    if (!data.length) return { error: 'File vuoto: ricarica immagine o video.' };
+    if (data.length > MAX_FILE_SIZE) return { error: 'File troppo grande: massimo 3 MB. Per video più grandi usa il link allegato.' };
+    if (!type.magic(data)) return { error: 'Il file caricato non sembra una vera immagine/video del formato dichiarato.' };
+    return { fileName, mimeType: type.mime, size: data.length, data };
+};
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(String(id || ''));
 
 // Una tantum: crea il ruolo Social Media Manager (permesso limitato)
@@ -50,24 +79,32 @@ async function requireTeamMedia(req, res, next) {
     } catch (e) { console.error(e); res.status(500).json({ message: 'Errore Team Media' }); }
 }
 
-const draftView = (d) => ({
+const draftView = (d, fileMeta) => ({
     _id: d._id, authorId: d.authorId, authorName: d.authorName, title: d.title,
     caption: d.caption, attachmentName: d.attachmentName, attachmentUrl: d.attachmentUrl,
+    attachmentFile: fileMeta ? { fileName: fileMeta.fileName, mimeType: fileMeta.mimeType, size: fileMeta.size } : null,
     proposedDate: d.proposedDate, status: d.status, reviewComment: d.reviewComment,
     reviewedAt: d.reviewedAt, createdAt: d.createdAt, updatedAt: d.updatedAt,
 });
+const fileMetaMap = async (drafts) => {
+    const files = await MediaDraftFile.find({ draftId: { $in: drafts.map((d) => d._id) } }).select('draftId fileName mimeType size').lean();
+    return new Map(files.map((f) => [String(f.draftId), f]));
+};
 
 router.get('/team-media/drafts', verifyToken, requireTeamMedia, async (req, res) => {
     const filter = req.access.isOwner ? {} : { authorId: req.userId };
     const drafts = await MediaDraft.find(filter).sort({ createdAt: -1 }).limit(200).lean();
-    res.json({ drafts: drafts.map(draftView), isOwner: req.access.isOwner });
+    const metas = await fileMetaMap(drafts);
+    res.json({ drafts: drafts.map((d) => draftView(d, metas.get(String(d._id)))), isOwner: req.access.isOwner });
 });
 
-router.post('/team-media/drafts', verifyToken, requireTeamMedia, async (req, res) => {
+router.post('/team-media/drafts', verifyToken, requireTeamMedia, jsonLarge, async (req, res) => {
     const title = String(req.body?.title || '').trim();
     if (title.length < 2) return res.status(400).json({ message: 'Inserisci un titolo per la bozza.' });
     const attachmentUrl = String(req.body?.attachmentUrl || '').trim();
     if (attachmentUrl && !/^https:\/\//i.test(attachmentUrl)) return res.status(400).json({ message: 'Il link allegato deve iniziare con https://' });
+    const file = parseAttachmentFile(req.body?.attachmentFile);
+    if (file?.error) return res.status(400).json({ message: file.error });
     const draft = await MediaDraft.create({
         authorId: req.userId,
         authorName: [req.user.name, req.user.surname].filter(Boolean).join(' ') || req.user.email,
@@ -78,13 +115,18 @@ router.post('/team-media/drafts', verifyToken, requireTeamMedia, async (req, res
         proposedDate: req.body?.proposedDate ? new Date(req.body.proposedDate) : null,
         status: 'submitted',
     });
+    let fileMeta = null;
+    if (file) {
+        try { fileMeta = await MediaDraftFile.create({ draftId: draft._id, ...file }); }
+        catch (e) { await draft.deleteOne().catch(() => {}); return res.status(500).json({ message: 'Salvataggio file non riuscito. Riprova.' }); }
+    }
     if (!req.access.isOwner) {
         sendTeamMediaNotificationEmail('business.matty47ghigo@gmail.com', `Nuova bozza Team Media: ${draft.title}`, `${draft.authorName} ha inviato una bozza social in attesa di approvazione.`).catch(() => {});
     }
-    res.status(201).json({ draft: draftView(draft) });
+    res.status(201).json({ draft: draftView(draft, fileMeta) });
 });
 
-router.patch('/team-media/drafts/:id', verifyToken, requireTeamMedia, async (req, res) => {
+router.patch('/team-media/drafts/:id', verifyToken, requireTeamMedia, jsonLarge, async (req, res) => {
     if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Bozza non trovata' });
     const draft = await MediaDraft.findById(req.params.id);
     if (!draft) return res.status(404).json({ message: 'Bozza non trovata' });
@@ -105,6 +147,15 @@ router.patch('/team-media/drafts/:id', verifyToken, requireTeamMedia, async (req
         if (req.body?.attachmentName !== undefined) draft.attachmentName = String(req.body.attachmentName).trim().slice(0, 200);
         if (req.body?.proposedDate !== undefined) draft.proposedDate = req.body.proposedDate ? new Date(req.body.proposedDate) : null;
         if (draft.status === 'changes_requested') draft.status = 'submitted';
+        if (req.body?.attachmentFile !== undefined) {
+            if (req.body.attachmentFile === null) {
+                await MediaDraftFile.deleteMany({ draftId: draft._id });
+            } else {
+                const file = parseAttachmentFile(req.body.attachmentFile);
+                if (file?.error) return res.status(400).json({ message: file.error });
+                await MediaDraftFile.findOneAndUpdate({ draftId: draft._id }, { draftId: draft._id, ...file }, { upsert: true });
+            }
+        }
     }
     draft.updatedAt = new Date();
     await draft.save();
@@ -112,7 +163,24 @@ router.patch('/team-media/drafts/:id', verifyToken, requireTeamMedia, async (req
         const member = await User.findById(draft.authorId).select('email').lean();
         if (member?.email) sendTeamMediaNotificationEmail(member.email, `Bozza aggiornata: ${draft.title}`, 'Mattia ha aggiornato lo stato della tua bozza Team Media. Controlla la sezione dedicata e rispondi dalla chat interna.').catch(() => {});
     }
-    res.json({ draft: draftView(draft) });
+    const metas = await fileMetaMap([draft]);
+    res.json({ draft: draftView(draft, metas.get(String(draft._id))) });
+});
+
+// File allegato: solo admin o autore della bozza, nessun URL pubblico.
+router.get('/team-media/drafts/:id/attachment', verifyToken, requireTeamMedia, async (req, res) => {
+    if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Bozza non trovata' });
+    const draft = await MediaDraft.findById(req.params.id).lean();
+    if (!draft) return res.status(404).json({ message: 'Bozza non trovata' });
+    if (!req.access.isOwner && String(draft.authorId) !== String(req.userId)) return res.status(403).json({ message: 'Accesso negato.' });
+    const file = await MediaDraftFile.findOne({ draftId: draft._id });
+    if (!file) return res.status(404).json({ message: 'Nessun file allegato a questa bozza' });
+    res.setHeader('Content-Type', file.mimeType);
+    res.setHeader('Content-Length', file.size);
+    res.setHeader('Content-Disposition', `inline; filename="${String(file.fileName).replace(/["\r\n]/g, '_')}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.end(file.data);
 });
 
 router.delete('/team-media/drafts/:id', verifyToken, requireTeamMedia, async (req, res) => {
@@ -120,6 +188,7 @@ router.delete('/team-media/drafts/:id', verifyToken, requireTeamMedia, async (re
     const draft = await MediaDraft.findById(req.params.id);
     if (!draft) return res.status(404).json({ message: 'Bozza non trovata' });
     if (!req.access.isOwner && String(draft.authorId) !== String(req.userId)) return res.status(403).json({ message: 'Accesso negato.' });
+    await MediaDraftFile.deleteMany({ draftId: draft._id });
     await draft.deleteOne();
     res.json({ message: 'Bozza eliminata.' });
 });
@@ -141,7 +210,7 @@ router.get('/team-media/messages', verifyToken, requireTeamMedia, async (req, re
     res.json({ messages, isOwner: req.access.isOwner });
 });
 
-router.post('/team-media/messages', verifyToken, requireTeamMedia, async (req, res) => {
+router.post('/team-media/messages', verifyToken, requireTeamMedia, jsonSmall, async (req, res) => {
     const text = String(req.body?.text || '').trim();
     if (!text) return res.status(400).json({ message: 'Scrivi un messaggio.' });
     let memberId = req.userId;

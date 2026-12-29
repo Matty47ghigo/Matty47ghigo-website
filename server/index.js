@@ -82,10 +82,13 @@ app.use('/api', downloadRoutes);
 // porta il CV in base64 con limite body proprio (4.4MB).
 app.use('/api', jobRoutes);
 
+// Team Media: prima del parser JSON globale, le bozze portano file
+// immagine/video in base64 con limite body proprio (4.4MB).
+app.use('/api', teamMediaRoutes);
+
 app.use(bodyParser.json());
 
 app.use('/api', roleRoutes);
-app.use('/api', teamMediaRoutes);
 app.use('/api/shop', shopRoutes);
 app.use('/api/newsletter', newsletterRoutes);
 app.use('/api', quoteRoutes);

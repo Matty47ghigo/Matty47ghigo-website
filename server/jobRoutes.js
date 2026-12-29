@@ -478,6 +478,18 @@ router.patch('/admin/jobs/applications/:id', verifyToken, requirePermission('job
             if (application.status === 'accepted' && req.body.status !== 'accepted') {
                 return res.status(400).json({ message: 'Candidatura gia\' Accettata: lo stato resta Accettata e non puo\' tornare indietro.' });
             }
+            // Rifiuta = elimina definitivamente (scelta Mattia 29/12/2026):
+            // solo proprietario, nessuna email automatica al candidato.
+            if (req.body.status === 'rejected') {
+                if (!req.access?.isOwner) {
+                    return res.status(403).json({ message: 'Solo Mattia puo\' rifiutare ed eliminare una candidatura.' });
+                }
+                await JobApplicationCv.deleteMany({ applicationId: application._id });
+                await JobApplicationAttachment.deleteMany({ applicationId: application._id });
+                await JobApplication.deleteOne({ _id: application._id });
+                logActivity({ category: 'candidature', type: 'application_rejected_deleted', description: `Candidatura di ${application.name} (${application.positionTitle}): rifiutata ed eliminata definitivamente`, actor: req.user, meta: { status: 'rejected' } });
+                return res.json({ message: 'Candidatura rifiutata ed eliminata definitivamente.', deleted: true });
+            }
             application.status = req.body.status;
         }
         if (req.body?.notes !== undefined) {
