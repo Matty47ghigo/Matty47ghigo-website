@@ -31,7 +31,7 @@ const PERMISSION_LABELS = {
     'jobs.view': 'Candidature: vedere posizioni e candidature (CV incluso)',
     'jobs.manage': 'Candidature: creare/modificare posizioni e gestire candidature',
     'analytics.view': 'Analytics: vedere le statistiche',
-    'teammedia.use': 'Team Media: sezione comune, chat di gruppo, progetti a pipeline e proprie bozze',
+    'teammedia.use': 'Team Media: sezione comune, chat di gruppo e progetti a pipeline',
     'maintenance.manage': 'Manutenzione: attivare/disattivare la manutenzione del sito',
 };
 
