@@ -31,7 +31,7 @@ const PERMISSION_LABELS = {
     'jobs.view': 'Candidature: vedere posizioni e candidature (CV incluso)',
     'jobs.manage': 'Candidature: creare/modificare posizioni e gestire candidature',
     'analytics.view': 'Analytics: vedere le statistiche',
-    'teammedia.use': 'Team Media: bozze social e chat interna (solo le proprie)',
+    'teammedia.use': 'Team Media: sezione comune, chat di gruppo, progetti a pipeline e proprie bozze',
     'maintenance.manage': 'Manutenzione: attivare/disattivare la manutenzione del sito',
 };
 
@@ -157,7 +157,7 @@ router.put('/admin/users/:id/staff-role', verifyToken, isAdmin, async (req, res)
         await target.save();
         if (role && (role.permissions || []).includes('teammedia.use')) {
             sendTeamMediaNotificationEmail('business.matty47ghigo@gmail.com', 'Membro Team Media attivato', `${target.name || ''} ${target.surname || ''} (${target.email}) e' stato attivato nel Team Media con ruolo ${role.name}.`).catch(() => {});
-            if (target.email) sendTeamMediaNotificationEmail(target.email, 'Benvenuto nel Team Media', `Il tuo ruolo ${role.name} e' attivo. Nella tua sezione dedicata trovi solo le tue bozze e la chat con Mattia.`).catch(() => {});
+            if (target.email) sendTeamMediaNotificationEmail(target.email, 'Benvenuto nel Team Media', `Il tuo ruolo ${role.name} e' attivo. Nella sezione comune trovi la chat di gruppo, i progetti condivisi del Team Media e le tue bozze.`).catch(() => {});
         }
         logActivity({ category: 'assistenza', type: 'staff_role_assigned', description: role ? `Ruolo ${role.name} assegnato a ${target.name || ''} ${target.surname || ''}`.trim() : `Ruolo personale rimosso a ${target.name || ''} ${target.surname || ''}`.trim(), actor: req.user, targetUserId: target._id });
         res.json({

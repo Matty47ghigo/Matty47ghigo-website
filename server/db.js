@@ -763,8 +763,10 @@ ActivityLogSchema.index({ actorId: 1, createdAt: -1 });
 ActivityLogSchema.index({ dedupeKey: 1 }, { unique: true, partialFilterExpression: { dedupeKey: { $type: 'string' } } });
 
 
-// Team Media: bozze social e chat interna. Il membro con permesso
-// teammedia.use vede solo le proprie bozze e la propria chat.
+// Team Media: sezione comune (chat di gruppo + progetti condivisi
+// a pipeline) piu' bozze singole e chat singola col proprietario.
+// Il membro con permesso teammedia.use vede l'area comune e, per le
+// bozze singole, solo le proprie.
 const MediaDraftSchema = new mongoose.Schema({
     authorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     authorName: { type: String, default: '' },
@@ -788,6 +790,59 @@ const MediaDraftFileSchema = new mongoose.Schema({
     size: { type: Number, required: true },
     data: { type: Buffer, required: true },
     createdAt: { type: Date, default: Date.now }
+});
+// Progetto condiviso Team Media: passa Strategist -> Copywriter ->
+// Designer -> Social Media Manager -> Mattia. Le fasi di ruoli senza
+// membri vengono saltate (vedi teamMediaPipeline.js): oggi collabora
+// solo il Social Media Manager, quindi Mattia -> SMM -> Mattia.
+const MediaProjectContributionSchema = new mongoose.Schema({
+    text: { type: String, default: '', trim: true, maxlength: 5000 },
+    attachmentUrl: { type: String, default: '', trim: true, maxlength: 500 },
+    byId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    byName: { type: String, default: '' },
+    round: { type: Number, default: 1 },
+    updatedAt: { type: Date, default: null }
+}, { _id: false });
+const MediaProjectSchema = new mongoose.Schema({
+    title: { type: String, required: true, trim: true, maxlength: 160 },
+    brief: { type: String, default: '', trim: true, maxlength: 5000 },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    createdByName: { type: String, default: '' },
+    proposedDate: { type: Date, default: null },
+    // Fase corrente: strategist|copywriter|designer|social|owner|approved|rejected
+    stage: { type: String, default: 'social', index: true },
+    round: { type: Number, default: 1 },
+    contributions: {
+        strategist: { type: MediaProjectContributionSchema, default: () => ({}) },
+        copywriter: { type: MediaProjectContributionSchema, default: () => ({}) },
+        designer: { type: MediaProjectContributionSchema, default: () => ({}) },
+        social: { type: MediaProjectContributionSchema, default: () => ({}) }
+    },
+    history: [{
+        action: { type: String, default: '' },
+        fromStage: { type: String, default: '' },
+        toStage: { type: String, default: '' },
+        byId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        byName: { type: String, default: '' },
+        byRole: { type: String, default: '' },
+        comment: { type: String, default: '', trim: true, maxlength: 2000 },
+        round: { type: Number, default: 1 },
+        at: { type: Date, default: Date.now }
+    }],
+    reviewComment: { type: String, default: '', trim: true, maxlength: 2000 },
+    reviewedAt: { type: Date, default: null },
+    createdAt: { type: Date, default: Date.now },
+    updatedAt: { type: Date, default: Date.now }
+});
+// Chat di gruppo Team Media: Mattia scrive a tutti i ruoli insieme.
+const MediaGroupMessageSchema = new mongoose.Schema({
+    authorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    authorName: { type: String, default: '' },
+    authorRole: { type: String, default: '' },
+    fromOwner: { type: Boolean, default: false },
+    projectId: { type: mongoose.Schema.Types.ObjectId, ref: 'MediaProject', default: null },
+    text: { type: String, required: true, trim: true, maxlength: 3000 },
+    createdAt: { type: Date, default: Date.now, index: true }
 });
 const MediaMessageSchema = new mongoose.Schema({
     memberId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
@@ -832,6 +887,8 @@ const ActivityLog = mongoose.model('ActivityLog', ActivityLogSchema);
 const MediaDraft = mongoose.model('MediaDraft', MediaDraftSchema);
 const MediaDraftFile = mongoose.model('MediaDraftFile', MediaDraftFileSchema);
 const MediaMessage = mongoose.model('MediaMessage', MediaMessageSchema);
+const MediaProject = mongoose.model('MediaProject', MediaProjectSchema);
+const MediaGroupMessage = mongoose.model('MediaGroupMessage', MediaGroupMessageSchema);
 
 // --- Helpers ---
 
@@ -1089,6 +1146,8 @@ module.exports = {
     MediaDraft,
     MediaDraftFile,
     MediaMessage,
+    MediaProject,
+    MediaGroupMessage,
     PERMISSIONS,
     getAdminStatus,
     incrementVisitors,
