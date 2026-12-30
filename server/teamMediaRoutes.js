@@ -12,7 +12,7 @@ const mongoose = require('mongoose');
 const { User, StaffRole, MediaProject, MediaGroupMessage, JobApplication, MigrationMarker } = require('./db');
 const pipeline = require('./teamMediaPipeline');
 const { verifyToken, getAccess } = require('./authMiddleware');
-const { sendTeamMediaNotificationEmail } = require('./email');
+const { sendTeamMediaNotificationEmail, TEAM_MEDIA_ADMIN_EMAIL } = require('./email');
 
 const router = express.Router();
 const jsonSmall = express.json({ limit: '256kb' });
@@ -134,7 +134,7 @@ router.post('/team-media/projects', verifyToken, requireTeamMedia, jsonSmall, as
     if (req.access.isOwner) {
         notifyMembers(members, `Nuovo progetto Team Media: ${project.title}`, 'Mattia ha creato un progetto nella sezione comune Team Media. Controlla a chi tocca e rispondi dalla chat di gruppo.');
     } else {
-        sendTeamMediaNotificationEmail('business.matty47ghigo@gmail.com', `Nuovo progetto Team Media: ${project.title}`, `${authorName} ha creato un progetto nella sezione comune Team Media.`).catch(() => {});
+        sendTeamMediaNotificationEmail(TEAM_MEDIA_ADMIN_EMAIL, `Nuovo progetto Team Media: ${project.title}`, `${authorName} ha creato un progetto nella sezione comune Team Media.`).catch(() => {});
     }
     res.status(201).json({ project: projectView(project.toObject(), presentStages) });
 });
@@ -165,7 +165,7 @@ router.patch('/team-media/projects/:id/advance', verifyToken, requireTeamMedia, 
     await project.save();
     const nextLabel = toStage === 'owner' ? 'Mattia' : pipeline.stageByKey(toStage)?.label;
     if (toStage === 'owner') {
-        sendTeamMediaNotificationEmail('business.matty47ghigo@gmail.com', `Progetto pronto da approvare: ${project.title}`, 'Il progetto Team Media ha completato il giro ed e\' tornato a te per l\'approvazione.').catch(() => {});
+        sendTeamMediaNotificationEmail(TEAM_MEDIA_ADMIN_EMAIL, `Progetto pronto da approvare: ${project.title}`, 'Il progetto Team Media ha completato il giro ed e\' tornato a te per l\'approvazione.').catch(() => {});
     } else {
         notifyMembers(members.filter((m) => m.stage === toStage), `Tocca a te — progetto Team Media: ${project.title}`, `Il progetto e' passato alla fase ${nextLabel}. Controlla la sezione comune e rispondi dalla chat di gruppo.`, req.userId);
     }
@@ -228,7 +228,7 @@ router.post('/team-media/group-messages', verifyToken, requireTeamMedia, jsonSma
     if (req.access.isOwner) {
         notifyMembers(members, 'Nuovo messaggio nella chat di gruppo Team Media', 'Mattia ha scritto a tutto il Team Media nella chat di gruppo.');
     } else {
-        sendTeamMediaNotificationEmail('business.matty47ghigo@gmail.com', 'Nuovo messaggio chat di gruppo Team Media', `${authorName} ha scritto nella chat di gruppo Team Media.`).catch(() => {});
+        sendTeamMediaNotificationEmail(TEAM_MEDIA_ADMIN_EMAIL, 'Nuovo messaggio chat di gruppo Team Media', `${authorName} ha scritto nella chat di gruppo Team Media.`).catch(() => {});
         notifyMembers(members, 'Nuovo messaggio nella chat di gruppo Team Media', `${authorName} ha scritto nella chat di gruppo Team Media.`, req.userId);
     }
     res.status(201).json({ message: msg });

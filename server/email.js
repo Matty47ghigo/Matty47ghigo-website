@@ -518,13 +518,16 @@ const sendEmailVerificationCodeEmail = async (email, name, code) => send2FACodeE
 
 
 // Notifiche Team Media: nessun dato sensibile, si risponde dalla
-// chat interna in Dashboard (sezione dedicata del membro).
+// chat di gruppo in Dashboard (sezione comune Team Media).
+// Destinatario delle notifiche per Mattia, admin principale
+// (scelta sua del 30/12/2026: mail personale, non business).
+const TEAM_MEDIA_ADMIN_EMAIL = 'mattiaghigo60@gmail.com';
 const sendTeamMediaNotificationEmail = async (to, subject, body) => {
     await transporter.sendMail({
         from: '"Matty47ghigo Studios" <business.matty47ghigo@gmail.com>',
         to,
         subject,
-        html: `<div style="font-family:sans-serif;max-width:560px;margin:auto"><h2>${escapeHtml(subject)}</h2><p>${textToHtml(body)}</p><p>Si risponde dalla chat interna in Dashboard, sezione Team Media:</p><p><a href="https://matty47ghigo-studios.it/dashboard/team-media">Apri la sezione Team Media</a></p></div>`
+        html: `<div style="font-family:sans-serif;max-width:560px;margin:auto"><h2>${escapeHtml(subject)}</h2><p>${textToHtml(body)}</p><p>Si risponde dalla chat di gruppo in Dashboard, sezione comune Team Media:</p><p><a href="https://matty47ghigo-studios.it/dashboard/team-media">Apri la sezione Team Media</a></p></div>`
     });
 };
 
@@ -546,5 +549,6 @@ module.exports = {
     sendJobCandidateReplyEmail,
     sendJobAcceptedEmail,
     sendJobCandidateReplyNotificationEmail,
-    sendTeamMediaNotificationEmail
+    sendTeamMediaNotificationEmail,
+    TEAM_MEDIA_ADMIN_EMAIL
 };
