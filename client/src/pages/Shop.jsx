@@ -22,6 +22,7 @@ import {
 import { Link, useNavigate } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
 import PayPalPayLaterMessage from '../components/PayPalPayLaterMessage';
+import { flyToCart } from '../utils/uiAnimations';
 
 // Button colors by category
 const categoryColors = {
@@ -262,6 +263,7 @@ const Shop = () => {
     // Catalogo da API (modificabile in admin); fallback hardcoded se API non risponde
     const [products, setProducts] = useState(fallbackProducts);
     const [categories, setCategories] = useState(baseCategories);
+    const [productsLoading, setProductsLoading] = useState(true);
     useEffect(() => {
         fetch('/api/products').then(r => r.ok ? r.json() : Promise.reject(new Error(r.status))).then(list => {
             if (!Array.isArray(list) || !list.length) return;
@@ -301,7 +303,7 @@ const Shop = () => {
             });
             // Nuove categorie create in admin compaiono da sole appena hanno prodotti
             setProducts(merged); setCategories(cats.filter(c => merged[c.id]?.length));
-        }).catch(() => { /* resta il fallback */ });
+        }).catch(() => { /* resta il fallback */ }).finally(() => setProductsLoading(false));
     }, []);
 
     // Load user from localStorage on mount and listen for changes
@@ -743,6 +745,11 @@ const Shop = () => {
             {/* Products Section */}
             <section style={{ paddingBottom: '6rem', position: 'relative', zIndex: 1 }}>
                 <div className="container" style={{ maxWidth: '1400px', margin: '0 auto', padding: '0 1.5rem' }}>
+                    {productsLoading && (
+                        <div className="ui-skeleton-grid" aria-hidden="true" style={{ marginBottom: '1.5rem' }}>
+                            {[0,1,2,3,4,5].map(i => <div key={i} className="ui-skeleton" style={{ minHeight: 220 }} />)}
+                        </div>
+                    )}
                     <motion.div
                         key={activeCategory}
                         initial={{ opacity: 0, y: 20 }}
@@ -759,7 +766,7 @@ const Shop = () => {
                                 key={product.id}
                                 initial={{ opacity: 0, y: 20 }}
                                 animate={{ opacity: 1, y: 0 }}
-                                transition={{ delay: idx * 0.1 }}
+                                transition={{ delay: Math.min(idx * 0.2, activeProducts.length > 10 ? idx * Math.max(0.03, 2 / activeProducts.length) : idx * 0.2) }}
                                 className="card"
                                 style={{
                                     background: 'rgba(255,255,255,0.02)',
@@ -1056,7 +1063,7 @@ const Shop = () => {
 
                                 {/* Add to Cart Button with Category Colors */}
                                 <button
-                                    onClick={() => handleAddToCart(product)}
+                                    onClick={(e) => { flyToCart(e.currentTarget); handleAddToCart(product); }}
                                     disabled={addingToCart === product.id}
                                     style={{
                                         display: 'flex',

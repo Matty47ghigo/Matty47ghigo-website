@@ -17,6 +17,8 @@ import MaintenanceGate from "./components/MaintenanceGate";
 import HolidayEffects from "./components/HolidayEffects";
 import axios from "axios";
 import "./index.css";
+import "./animations.css";
+import { installUiAnimations } from "./utils/uiAnimations";
 
 // Global axios configuration
 axios.interceptors.request.use(
@@ -63,6 +65,7 @@ function App() {
   const [analyticsEnabled, setAnalyticsEnabled] = React.useState(() =>
     hasAnalyticsConsent(),
   );
+  React.useEffect(() => { installUiAnimations(); }, []);
   React.useEffect(() => {
     const onChange = (e) =>
       setAnalyticsEnabled(e?.detail?.analytics === true);
